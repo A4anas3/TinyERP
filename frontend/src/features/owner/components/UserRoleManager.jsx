@@ -1,0 +1,233 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RefreshCw, ShieldAlert, UserPlus, X } from 'lucide-react';
+import { DataTable } from '@/components/erp/DataTable';
+import { ErrorState } from '@/components/erp/States';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/field';
+import { useToast } from '@/context/ToastContext';
+import { AppError } from '@/types/api';
+import { ownerApi } from '../api';
+
+const ASSIGNABLE_ROLES = ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT', 'USER', 'ADMIN'];
+
+function roleBadgeTone(role) {
+  switch (role) {
+    case 'OWNER':
+    case 'ADMIN':
+      return 'danger';
+    case 'STAFF':
+      return 'warning';
+    case 'INSTRUCTOR':
+      return 'info';
+    case 'LEARNER':
+    case 'PARENT':
+      return 'success';
+    default:
+      return 'neutral';
+  }
+}
+
+export function UserRoleManager() {
+  const qc = useQueryClient();
+  const { pushToast } = useToast();
+  const [page, setPage] = useState(0);
+  const [size] = useState(20);
+  const [selectedRoles, setSelectedRoles] = useState({});
+
+  const usersQuery = useQuery({
+    queryKey: ['owner', 'auth-users', { page, size }],
+    queryFn: ({ signal }) => ownerApi.listAuthUsers({ page, size }, signal),
+    retry: (failureCount, err) => {
+      if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
+    placeholderData: (prev) => prev,
+  });
+
+  const grantMut = useMutation({
+    mutationFn: ({ userId, role }) => ownerApi.grantAuthUserRole(userId, role),
+    onSuccess: (updated, vars) => {
+      pushToast({
+        title: `Assigned ${vars.role}`,
+        description: `${updated.email} now has roles: ${updated.roles.join(', ')}`,
+        tone: 'success',
+      });
+      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+    },
+    onError: (err, vars) => {
+      const msg = err instanceof AppError ? err.message : `Failed to assign ${vars.role}.`;
+      pushToast({ title: 'Could not assign role', description: msg, tone: 'error' });
+    },
+  });
+
+  const revokeMut = useMutation({
+    mutationFn: ({ userId, role }) => ownerApi.revokeAuthUserRole(userId, role),
+    onSuccess: (updated, vars) => {
+      pushToast({
+        title: `Removed ${vars.role}`,
+        description: `${updated.email} now has roles: ${updated.roles.join(', ') || 'none'}`,
+        tone: 'success',
+      });
+      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+    },
+    onError: (err, vars) => {
+      const msg = err instanceof AppError ? err.message : `Failed to remove ${vars.role}.`;
+      pushToast({ title: 'Could not remove role', description: msg, tone: 'error' });
+    },
+  });
+
+  const isAuthAdminDenied =
+    usersQuery.isError &&
+    usersQuery.error instanceof AppError &&
+    (usersQuery.error.status === 401 || usersQuery.error.status === 403);
+
+  const columns = [
+    {
+      key: 'user',
+      header: 'User',
+      render: (u) => (
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-black">{u.fullName || 'Unnamed user'}</p>
+          <p className="truncate text-xs text-slate-600">{u.email}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (u) => (
+        <div className="flex flex-wrap gap-1">
+          {u.enabled ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Disabled</Badge>}
+          {!u.emailVerified && <Badge tone="warning">Unverified</Badge>}
+        </div>
+      ),
+    },
+    {
+      key: 'roles',
+      header: 'Assigned Roles',
+      render: (u) => (
+        <div className="flex flex-wrap gap-1">
+          {(u.roles ?? []).length === 0 ? (
+            <span className="text-xs text-slate-500">None</span>
+          ) : (
+            u.roles.map((role) => (
+              <span key={role} className="inline-flex items-center gap-1">
+                <Badge tone={roleBadgeTone(role)}>{role}</Badge>
+                <button
+                  type="button"
+                  aria-label={`Remove ${role} from ${u.email}`}
+                  disabled={revokeMut.isPending}
+                  onClick={() => revokeMut.mutate({ userId: u.id, role })}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200 hover:text-black disabled:opacity-50"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'assign',
+      header: 'Assign Role',
+      render: (u) => {
+        const chosen = selectedRoles[u.id] ?? 'STAFF';
+        const alreadyHas = (u.roles ?? []).includes(chosen);
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label={`Role to assign for ${u.email}`}
+              value={chosen}
+              onChange={(e) => setSelectedRoles((prev) => ({ ...prev, [u.id]: e.target.value }))}
+              className="h-8 w-36 text-xs"
+            >
+              {ASSIGNABLE_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={grantMut.isPending || alreadyHas}
+              onClick={() => grantMut.mutate({ userId: u.id, role: chosen })}
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Assign Role
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const pageInfo = usersQuery.data
+    ? {
+        items: usersQuery.data.items ?? [],
+        page: usersQuery.data.page ?? 0,
+        size: usersQuery.data.size ?? size,
+        totalItems: usersQuery.data.totalElements ?? usersQuery.data.totalItems ?? 0,
+        totalPages: usersQuery.data.totalPages ?? 0,
+      }
+    : undefined;
+
+  return (
+    <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-bold text-black">Assign Roles to Auth Users</h2>
+          <p className="text-xs text-slate-600">
+            Grant or revoke school roles (<code>OWNER</code>, <code>STAFF</code>, <code>INSTRUCTOR</code>,{' '}
+            <code>LEARNER</code>, <code>PARENT</code>) and auth roles (<code>USER</code>, <code>ADMIN</code>).
+            Changes apply on the user&apos;s next login or token refresh.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => void usersQuery.refetch()}
+          disabled={usersQuery.isFetching}
+        >
+          <RefreshCw className={usersQuery.isFetching ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+          Refresh
+        </Button>
+      </div>
+
+      {isAuthAdminDenied ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+        >
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div>
+            <p className="font-semibold">auth-service ADMIN role required</p>
+            <p className="mt-0.5">
+              Your current login does not hold the <code>ADMIN</code> role in <code>auth-service</code>, so user
+              role assignment cannot be loaded. Sign in with an account that holds both <code>OWNER</code> and{' '}
+              <code>ADMIN</code> roles (or assign roles via <code>POST /admin/users/{'{id}'}/roles</code>).
+            </p>
+          </div>
+        </div>
+      ) : usersQuery.isError ? (
+        <ErrorState error={usersQuery.error} onRetry={() => void usersQuery.refetch()} />
+      ) : (
+        <DataTable
+          columns={columns}
+          data={pageInfo?.items ?? []}
+          rowKey={(u) => u.id}
+          loading={usersQuery.isLoading}
+          pageInfo={pageInfo}
+          onPageChange={setPage}
+        />
+      )}
+    </section>
+  );
+}

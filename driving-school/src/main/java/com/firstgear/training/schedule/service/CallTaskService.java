@@ -183,6 +183,10 @@ public class CallTaskService {
         if (!task.isOpen()) {
             throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
         }
+        if (task.isClaimedByAnother(caller, now)) {
+            throw new ConflictException("CALL_TASK_TAKEN",
+                    "This call task is reserved by " + task.getClaimedByEmail() + ".");
+        }
         task.setStatus(CallTaskStatus.CLOSED);
         task.setClosedAt(now);
         task.setClosedByEmail(caller);

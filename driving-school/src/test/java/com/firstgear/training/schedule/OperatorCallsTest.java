@@ -330,4 +330,116 @@ class OperatorCallsTest extends IntegrationTestBase {
                 .andExpect(jsonPath("$.callLog.countedAsUsed").value(false))
                 .andExpect(jsonPath("$.lesson.status").value("CANCELLED"));
     }
+
+    @Test
+    void manualCloseRespectsOtherOperatorClaim() throws Exception {
+        TrainingTestFixtures.createInstructorWithShiftAndRate(
+                jdbcTemplate, "INS-01", "Ramesh", "ramesh@firstgear.test",
+                InstructorGender.MALE, true, false, new BigDecimal("200.00"), BusinessTime.today().minusDays(1));
+        TrainingTestFixtures.createVehicle(vehicleCopyService, "CAR-01", "MH12AA0001", "CAR", true, "AVAILABLE");
+        UUID pkg = TrainingTestFixtures.createLearnerAndActivatePackage(
+                packageService, jdbcTemplate, "ClaimClose", "9922000081", "cc@test.local",
+                "CAR_LEARNER", "CAR", 20, 45, false, false, true, tomorrow.plusMonths(5), null, null, null, false);
+        Lesson l = bookingTx.bookLesson(pkg, BusinessTime.toInstant(tomorrow, LocalTime.of(10, 0)),
+                null, null, false, false, null, BookedVia.APP, "cc@test.local", false).lesson();
+        var task = callTaskRepository.findOpenByLessonId(l.getId()).orElseThrow();
+
+        // Operator 1 claims the task
+        mockMvc.perform(post("/api/v1/call-tasks/" + task.getId() + "/claim")
+                        .header("Authorization", TestTokens.bearer("STAFF", "op1@firstgear.test")))
+                .andExpect(status().isOk());
+
+        // Operator 2 cannot manually close Operator 1's claimed task
+        mockMvc.perform(post("/api/v1/call-tasks/" + task.getId() + "/close")
+                        .header("Authorization", TestTokens.bearer("STAFF", "op2@firstgear.test"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Not needed\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CALL_TASK_TAKEN"));
+
+        var stillOpen = callTaskRepository.findById(task.getId()).orElseThrow();
+        assertThat(stillOpen.isOpen()).isTrue();
+        assertThat(stillOpen.getClaimedByEmail()).isEqualTo("op1@firstgear.test");
+
+        // Operator 1 can close their own claimed task
+        mockMvc.perform(post("/api/v1/call-tasks/" + task.getId() + "/close")
+                        .header("Authorization", TestTokens.bearer("STAFF", "op1@firstgear.test"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Confirmed in person\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+    }
+
+    @Test
+    void cancelledAndRescheduledCallsRollbackLessonWhenCallLogSaveFails() throws Exception {
+        TrainingTestFixtures.createInstructorWithShiftAndRate(
+                jdbcTemplate, "INS-01", "Ramesh", "ramesh@firstgear.test",
+                InstructorGender.MALE, true, false, new BigDecimal("200.00"), BusinessTime.today().minusDays(1));
+        TrainingTestFixtures.createVehicle(vehicleCopyService, "CAR-01", "MH12AA0001", "CAR", true, "AVAILABLE");
+        UUID pkg = TrainingTestFixtures.createLearnerAndActivatePackage(
+                packageService, jdbcTemplate, "AtomicTx", "9922000091", "tx@test.local",
+                "CAR_LEARNER", "CAR", 20, 45, false, false, true, tomorrow.plusMonths(5), null, null, null, false);
+        Instant originalSlot = BusinessTime.toInstant(tomorrow, LocalTime.of(10, 0));
+        Instant targetSlot = BusinessTime.toInstant(tomorrow, LocalTime.of(12, 0));
+        Lesson l = bookingTx.bookLesson(pkg, originalSlot,
+                null, null, false, false, null, BookedVia.APP, "tx@test.local", false).lesson();
+        var task = callTaskRepository.findOpenByLessonId(l.getId()).orElseThrow();
+
+        // Fail specifically on call_log insert (after lesson cancel/move has already flushed inside the tx).
+        jdbcTemplate.execute("""
+                CREATE OR REPLACE FUNCTION training.fail_test_call_log()
+                RETURNS trigger AS $$
+                BEGIN
+                    IF NEW.request_key IN ('atomic-cancel-fail', 'atomic-move-fail') THEN
+                        RAISE EXCEPTION 'Simulated call_log failure for %', NEW.request_key;
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql;
+                """);
+        jdbcTemplate.execute("""
+                CREATE TRIGGER trg_fail_test_call_log
+                BEFORE INSERT ON training.call_log
+                FOR EACH ROW EXECUTE FUNCTION training.fail_test_call_log();
+                """);
+        try {
+            // 1. CANCELLED call fails at call_log save -> lesson MUST stay BOOKED and task MUST stay PENDING
+            mockMvc.perform(post("/api/v1/call-tasks/" + task.getId() + "/calls")
+                            .header("Authorization", TestTokens.bearer("STAFF", "op1@firstgear.test"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new RecordCallRequest(
+                                    CallOutcome.CANCELLED, CallSpokeTo.LEARNER, "Cancel atomicity test",
+                                    null, null, null, "Learner asked", true, "Test", false, false,
+                                    l.getVersion(), "atomic-cancel-fail"))))
+                    .andExpect(status().is5xxServerError());
+
+            Lesson afterCancelFail = lessonRepository.findById(l.getId()).orElseThrow();
+            assertThat(afterCancelFail.getStatus().name()).isEqualTo("BOOKED");
+            assertThat(callTaskRepository.findById(task.getId()).orElseThrow().getStatus().name()).isEqualTo("PENDING");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM training.call_log WHERE request_key = 'atomic-cancel-fail'", Integer.class))
+                    .isZero();
+
+            // 2. RESCHEDULED call fails at call_log save -> lesson MUST stay at originalSlot and task MUST stay PENDING
+            mockMvc.perform(post("/api/v1/call-tasks/" + task.getId() + "/calls")
+                            .header("Authorization", TestTokens.bearer("STAFF", "op1@firstgear.test"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new RecordCallRequest(
+                                    CallOutcome.RESCHEDULED, CallSpokeTo.LEARNER, "Move atomicity test",
+                                    null, targetSlot, null, null, false, null, false, false,
+                                    l.getVersion(), "atomic-move-fail"))))
+                    .andExpect(status().is5xxServerError());
+
+            Lesson afterMoveFail = lessonRepository.findById(l.getId()).orElseThrow();
+            assertThat(afterMoveFail.getFromAt()).isEqualTo(originalSlot);
+            assertThat(afterMoveFail.getStatus().name()).isEqualTo("BOOKED");
+            assertThat(callTaskRepository.findById(task.getId()).orElseThrow().getStatus().name()).isEqualTo("PENDING");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM training.call_log WHERE request_key = 'atomic-move-fail'", Integer.class))
+                    .isZero();
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER IF EXISTS trg_fail_test_call_log ON training.call_log");
+            jdbcTemplate.execute("DROP FUNCTION IF EXISTS training.fail_test_call_log()");
+        }
+    }
 }

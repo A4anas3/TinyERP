@@ -274,6 +274,28 @@ public class BookingTx {
                                       String callerEmail,
                                       boolean staffRequest,
                                       boolean confirmNewTimeImmediately) {
+        return moveLessonInCurrentTx(
+                lessonId, newFromAt, requestedInstructorId, requestedVehicleId,
+                acceptLateCount, waiveLate, reason, confirmedWithLearner, expectedVersion,
+                movedByVia, callerEmail, staffRequest, confirmNewTimeImmediately, true
+        );
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public TxBookingResult moveLessonInCurrentTx(UUID lessonId,
+                                                 Instant newFromAt,
+                                                 UUID requestedInstructorId,
+                                                 UUID requestedVehicleId,
+                                                 boolean acceptLateCount,
+                                                 boolean waiveLate,
+                                                 String reason,
+                                                 boolean confirmedWithLearner,
+                                                 Long expectedVersion,
+                                                 BookedVia movedByVia,
+                                                 String callerEmail,
+                                                 boolean staffRequest,
+                                                 boolean confirmNewTimeImmediately,
+                                                 boolean closeCallTask) {
         Instant now = Instant.now();
         if (!newFromAt.isAfter(now)) {
             throw new BadRequestException("TIME_IN_PAST", "Cannot move a lesson to a past time.");
@@ -360,7 +382,9 @@ public class BookingTx {
                 pkg.setLateCancelCount(pkg.getLateCancelCount() + 1);
                 packageRepository.save(pkg);
             }
-            closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_MOVED, now, callerEmail);
+            if (closeCallTask) {
+                closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_MOVED, now, callerEmail);
+            }
             publishLessonClosedEvent(lesson, pkg, "LATE_CANCELLED", 0, null, lesson.getKind() == LessonKind.PACKAGE, now);
 
             LessonKind newKind = lesson.getKind();
@@ -473,7 +497,9 @@ public class BookingTx {
                 .build());
 
         if (!confirmNewTimeImmediately) {
-            closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_MOVED, now, callerEmail);
+            if (closeCallTask) {
+                closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_MOVED, now, callerEmail);
+            }
             if (pkg != null && movedByVia == BookedVia.APP) {
                 maybeCreateBookingCallTask(lesson, pkg, BookedVia.APP, false, now);
             }
@@ -492,6 +518,23 @@ public class BookingTx {
                                String callerEmail,
                                boolean staffRequest,
                                boolean forceNoCount) {
+        return cancelLessonInCurrentTx(
+                lessonId, cancelledBy, reason, acceptLateCount, waiveLate,
+                expectedVersion, callerEmail, staffRequest, forceNoCount, true
+        );
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Lesson cancelLessonInCurrentTx(UUID lessonId,
+                                          CancelledBy cancelledBy,
+                                          String reason,
+                                          boolean acceptLateCount,
+                                          boolean waiveLate,
+                                          Long expectedVersion,
+                                          String callerEmail,
+                                          boolean staffRequest,
+                                          boolean forceNoCount,
+                                          boolean closeCallTask) {
         Instant now = Instant.now();
         Lesson hint = lessonRepository.findById(lessonId)
                 .orElseThrow(() -> new ResourceNotFoundException("LESSON_NOT_FOUND", "Lesson not found."));
@@ -558,7 +601,9 @@ public class BookingTx {
                 .doneAt(now)
                 .build());
 
-        closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_CANCELLED, now, callerEmail);
+        if (closeCallTask) {
+            closeOpenCallTask(lesson.getId(), CallTaskClosedReason.LESSON_CANCELLED, now, callerEmail);
+        }
 
         if (countsAsUsed) {
             publishLessonClosedEvent(

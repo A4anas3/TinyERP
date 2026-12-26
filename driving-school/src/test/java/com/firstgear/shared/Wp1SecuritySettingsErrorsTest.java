@@ -210,11 +210,13 @@ class Wp1SecuritySettingsErrorsTest extends IntegrationTestBase {
         assertThat(props.allowedOrigins())
                 .containsExactly("http://localhost:3000", "http://100.85.230.18:5173");
 
-        mockMvc.perform(options("/api/v1/courses")
-                        .header("Origin", "http://localhost:3000")
-                        .header("Access-Control-Request-Method", "GET"))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"));
+        for (String origin : List.of("http://localhost:3000", "http://localhost:5173")) {
+            mockMvc.perform(options("/api/v1/courses")
+                            .header("Origin", origin)
+                            .header("Access-Control-Request-Method", "GET"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Access-Control-Allow-Origin", origin));
+        }
     }
 
     private long settingVersion(String key) {

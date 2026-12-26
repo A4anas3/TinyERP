@@ -1,0 +1,3 @@
+INSERT INTO roles (name)
+VALUES ('OWNER'), ('STAFF'), ('INSTRUCTOR'), ('LEARNER'), ('PARENT')
+ON CONFLICT (name) DO NOTHING;

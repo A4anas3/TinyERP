@@ -54,6 +54,7 @@ app:
     client-id: ${GOOGLE_CLIENT_ID:}
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
   security:
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
     # Only set true (or APP_SECURITY_TRUST_FORWARDED_FOR=true) when running strictly
     # behind a trusted reverse proxy that strips/overwrites client X-Forwarded-For headers.
     trust-forwarded-for: false

@@ -11,6 +11,7 @@ import com.firstgear.training.schedule.entity.BookedVia;
 import com.firstgear.training.schedule.entity.CallLog;
 import com.firstgear.training.schedule.entity.CallOutcome;
 import com.firstgear.training.schedule.entity.CallTask;
+import com.firstgear.training.schedule.entity.CallTaskClosedReason;
 import com.firstgear.training.schedule.entity.CallTaskStatus;
 import com.firstgear.training.schedule.entity.CallTaskType;
 import com.firstgear.training.schedule.entity.CancelledBy;
@@ -37,6 +38,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Handles saving an operator call outcome and applying the linked lesson change atomically (section 10.4).
@@ -85,42 +87,62 @@ public class CallOutcomeService {
     }
 
     private CallResultResponse handleCancelled(UUID taskId, RecordCallRequest req, String caller, Instant now) {
-        CallTask taskSnapshot = callTaskRepository.findById(taskId)
-                .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
-        if (!taskSnapshot.isOpen()) {
-            throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
-        }
-        if (taskSnapshot.isClaimedByAnother(caller, now)) {
-            throw new ConflictException("CALL_TASK_TAKEN",
-                    "This call task is reserved by " + taskSnapshot.getClaimedByEmail() + ".");
-        }
-        boolean schoolInitiated = taskSnapshot.getTaskType() == CallTaskType.NEW_TIME_NEEDED
-                || taskSnapshot.getTaskType() == CallTaskType.CHANGE_NOTICE;
+        return txTemplate.execute(status -> {
+            Optional<CallLog> again = callLogRepository.findByRequestKey(req.requestKey());
+            if (again.isPresent()) {
+                return buildExistingResult(again.get());
+            }
 
-        // First cancel the lesson in REQUIRES_NEW so there is NEVER a self-deadlock on the lesson row!
-        Lesson cancelled = bookingTx.cancelLesson(
-                taskSnapshot.getLessonId(),
-                schoolInitiated ? CancelledBy.SCHOOL : CancelledBy.LEARNER,
-                req.cancelReason(),
-                req.acceptLateCount(),
-                req.waiveLate(),
-                req.lessonVersion(),
-                caller,
-                true,
-                schoolInitiated
-        );
-        boolean counted = cancelled.getStatus() == LessonStatus.LATE_CANCELLED;
-        return txTemplate.execute(status -> finalizeCancelledTask(taskId, req, caller, now, cancelled, counted));
+            CallTask taskSnapshot = callTaskRepository.findById(taskId)
+                    .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
+            if (!taskSnapshot.isOpen()) {
+                throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
+            }
+            if (taskSnapshot.isClaimedByAnother(caller, now)) {
+                throw new ConflictException("CALL_TASK_TAKEN",
+                        "This call task is reserved by " + taskSnapshot.getClaimedByEmail() + ".");
+            }
+            boolean schoolInitiated = taskSnapshot.getTaskType() == CallTaskType.NEW_TIME_NEEDED
+                    || taskSnapshot.getTaskType() == CallTaskType.CHANGE_NOTICE;
+
+            // Cancel lesson and finalize call log/task in ONE transaction.
+            // Strict lock order matches BookingTx: package -> lesson -> call_task.
+            Lesson cancelled = bookingTx.cancelLessonInCurrentTx(
+                    taskSnapshot.getLessonId(),
+                    schoolInitiated ? CancelledBy.SCHOOL : CancelledBy.LEARNER,
+                    req.cancelReason(),
+                    req.acceptLateCount(),
+                    req.waiveLate(),
+                    req.lessonVersion(),
+                    caller,
+                    true,
+                    schoolInitiated,
+                    false
+            );
+            boolean counted = cancelled.getStatus() == LessonStatus.LATE_CANCELLED;
+            return finalizeCancelledTask(taskId, taskSnapshot.getLessonId(), req, caller, now, cancelled, counted);
+        });
     }
 
-    private CallResultResponse finalizeCancelledTask(UUID taskId, RecordCallRequest req, String caller,
-                                                     Instant now, Lesson cancelled, boolean counted) {
+    private CallResultResponse finalizeCancelledTask(UUID taskId, UUID expectedLessonId, RecordCallRequest req,
+                                                     String caller, Instant now, Lesson cancelled, boolean counted) {
         CallTask task = callTaskRepository.findByIdForUpdate(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
+        if (!task.isOpen()) {
+            throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
+        }
+        if (task.isClaimedByAnother(caller, now)) {
+            throw new ConflictException("CALL_TASK_TAKEN",
+                    "This call task is reserved by " + task.getClaimedByEmail() + ".");
+        }
+        if (!task.getLessonId().equals(expectedLessonId)) {
+            throw new ConflictException("CALL_TASK_CHANGED", "This call task changed while recording the call. Refresh and retry.");
+        }
         int attemptNo = task.getAttempts() + 1;
         task.setStatus(CallTaskStatus.CANCELLED);
         task.setClosedAt(now);
         task.setClosedByEmail(caller);
+        task.setClosedReason(CallTaskClosedReason.LESSON_CANCELLED);
         task.setClaimedByEmail(null);
         task.setClaimedUntil(null);
         task.setNextCallAt(null);
@@ -164,51 +186,78 @@ public class CallOutcomeService {
     }
 
     private CallResultResponse handleRescheduled(UUID taskId, RecordCallRequest req, String caller, Instant now) {
-        CallTask taskSnapshot = callTaskRepository.findById(taskId)
-                .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
-        if (!taskSnapshot.isOpen()) {
-            throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
-        }
-        if (taskSnapshot.isClaimedByAnother(caller, now)) {
-            throw new ConflictException("CALL_TASK_TAKEN",
-                    "This call task is reserved by " + taskSnapshot.getClaimedByEmail() + ".");
-        }
-        Lesson lessonHint = lessonRepository.findById(taskSnapshot.getLessonId())
-                .orElseThrow(() -> new ResourceNotFoundException("LESSON_NOT_FOUND", "Lesson not found."));
-        Instant oldFrom = lessonHint.getFromAt();
-        boolean schoolInitiated = taskSnapshot.getTaskType() == CallTaskType.NEW_TIME_NEEDED
-                || taskSnapshot.getTaskType() == CallTaskType.CHANGE_NOTICE;
-
-        // First move the lesson in REQUIRES_NEW. If SLOT_TAKEN, nothing is saved — NO call log (rule C11)!
-        BookingTx.TxBookingResult moveResult;
+        AtomicReference<Lesson> lessonHintRef = new AtomicReference<>();
         try {
-            moveResult = bookingTx.moveLesson(
-                    lessonHint.getId(), req.newFromAt(), req.instructorId(), null,
-                    req.acceptLateCount(), req.waiveLate() || schoolInitiated,
-                    req.note() != null ? req.note() : "Rescheduled during call",
-                    true, req.lessonVersion(),
-                    BookedVia.STAFF, caller, true, true
-            );
+            return txTemplate.execute(status -> {
+                Optional<CallLog> again = callLogRepository.findByRequestKey(req.requestKey());
+                if (again.isPresent()) {
+                    return buildExistingResult(again.get());
+                }
+
+                CallTask taskSnapshot = callTaskRepository.findById(taskId)
+                        .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
+                if (!taskSnapshot.isOpen()) {
+                    throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
+                }
+                if (taskSnapshot.isClaimedByAnother(caller, now)) {
+                    throw new ConflictException("CALL_TASK_TAKEN",
+                            "This call task is reserved by " + taskSnapshot.getClaimedByEmail() + ".");
+                }
+                Lesson lessonHint = lessonRepository.findById(taskSnapshot.getLessonId())
+                        .orElseThrow(() -> new ResourceNotFoundException("LESSON_NOT_FOUND", "Lesson not found."));
+                lessonHintRef.set(lessonHint);
+                Instant oldFrom = lessonHint.getFromAt();
+                boolean schoolInitiated = taskSnapshot.getTaskType() == CallTaskType.NEW_TIME_NEEDED
+                        || taskSnapshot.getTaskType() == CallTaskType.CHANGE_NOTICE;
+
+                // Move lesson and finalize call log/task in ONE transaction.
+                // Strict lock order matches BookingTx: instructors -> vehicles -> packages -> lesson -> call_task.
+                BookingTx.TxBookingResult moveResult = bookingTx.moveLessonInCurrentTx(
+                        lessonHint.getId(), req.newFromAt(), req.instructorId(), null,
+                        req.acceptLateCount(), req.waiveLate() || schoolInitiated,
+                        req.note() != null ? req.note() : "Rescheduled during call",
+                        true, req.lessonVersion(),
+                        BookedVia.STAFF, caller, true, true,
+                        false
+                );
+                boolean counted = !moveResult.lesson().getId().equals(lessonHint.getId());
+                return finalizeRescheduledTask(taskId, taskSnapshot.getLessonId(), req, caller, now, moveResult.lesson(), oldFrom, counted);
+            });
         } catch (DataIntegrityViolationException ex) {
-            throw slotTakenFor(lessonHint, req.newFromAt());
+            Lesson lessonHint = lessonHintRef.get();
+            if (lessonHint != null && !isCallLogRequestKeyConflict(ex)) {
+                throw slotTakenFor(lessonHint, req.newFromAt());
+            }
+            throw ex;
         } catch (ConflictException ex) {
-            if ("SLOT_TAKEN".equals(ex.getCode()) && ex.getAlternativeSlots().isEmpty()) {
+            Lesson lessonHint = lessonHintRef.get();
+            if (lessonHint != null && "SLOT_TAKEN".equals(ex.getCode()) && ex.getAlternativeSlots().isEmpty()) {
                 throw slotTakenFor(lessonHint, req.newFromAt());
             }
             throw ex;
         }
-        boolean counted = !moveResult.lesson().getId().equals(lessonHint.getId());
-        return txTemplate.execute(status -> finalizeRescheduledTask(taskId, req, caller, now, moveResult.lesson(), oldFrom, counted));
     }
 
-    private CallResultResponse finalizeRescheduledTask(UUID taskId, RecordCallRequest req, String caller,
-                                                         Instant now, Lesson movedLesson, Instant oldFrom, boolean counted) {
+    private CallResultResponse finalizeRescheduledTask(UUID taskId, UUID expectedLessonId, RecordCallRequest req,
+                                                         String caller, Instant now, Lesson movedLesson,
+                                                         Instant oldFrom, boolean counted) {
         CallTask task = callTaskRepository.findByIdForUpdate(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("CALL_TASK_NOT_FOUND", "Call task not found."));
+        if (!task.isOpen()) {
+            throw new ConflictException("CALL_TASK_CLOSED", "This call task is already closed.");
+        }
+        if (task.isClaimedByAnother(caller, now)) {
+            throw new ConflictException("CALL_TASK_TAKEN",
+                    "This call task is reserved by " + task.getClaimedByEmail() + ".");
+        }
+        if (!task.getLessonId().equals(expectedLessonId)) {
+            throw new ConflictException("CALL_TASK_CHANGED", "This call task changed while recording the call. Refresh and retry.");
+        }
         int attemptNo = task.getAttempts() + 1;
         task.setStatus(CallTaskStatus.RESCHEDULED);
         task.setClosedAt(now);
         task.setClosedByEmail(caller);
+        task.setClosedReason(CallTaskClosedReason.LESSON_MOVED);
         task.setClaimedByEmail(null);
         task.setClaimedUntil(null);
         task.setNextCallAt(null);
@@ -249,6 +298,11 @@ public class CallOutcomeService {
                 mapper.toCallLogResponse(log),
                 otherOpen
         );
+    }
+
+    private static boolean isCallLogRequestKeyConflict(DataIntegrityViolationException ex) {
+        String msg = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : ex.getMessage();
+        return msg != null && (msg.contains("request_key") || msg.contains("call_log"));
     }
 
     private CallResultResponse handleNonRescheduledInTx(UUID taskId, RecordCallRequest req, String caller, Instant now) {

@@ -1,5 +1,6 @@
 import {
   downloadProtectedFile,
+  request,
   schoolApi,
   triggerBlobDownload,
 } from '@/services/api';
@@ -228,4 +229,21 @@ export const ownerApi = {
 
   updateSetting: (key, body) =>
     schoolApi.patch(`/api/v1/settings/${enc(key)}`, body),
+
+  /* Auth-service Admin Role Assignment (requires auth-service ADMIN role) */
+  listAuthUsers: (params, signal) =>
+    request('/admin/users', { method: 'GET', mode: 'auth', params, signal }),
+
+  grantAuthUserRole: (userId, role) =>
+    request(`/admin/users/${enc(userId)}/roles`, {
+      method: 'POST',
+      mode: 'auth',
+      body: { role },
+    }),
+
+  revokeAuthUserRole: (userId, role) =>
+    request(`/admin/users/${enc(userId)}/roles/${enc(role)}`, {
+      method: 'DELETE',
+      mode: 'auth',
+    }),
 };

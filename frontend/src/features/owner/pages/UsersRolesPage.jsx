@@ -19,6 +19,7 @@ import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
 import { OwnerSubNav } from '../components/OwnerSubNav';
 import { PageSizeBar } from '../components/PageSizeBar';
+import { UserRoleManager } from '../components/UserRoleManager';
 import { useDebounce } from '../hooks/useDebounce';
 
 const ROLE_MATRIX = [
@@ -93,6 +94,9 @@ function UsersRolesContent() {
           </p>
         </div>
       </div>
+
+      {/* Auth-service User Role Assignment */}
+      <UserRoleManager />
 
       {/* Role Matrix */}
       <section className="rounded-lg border border-slate-200 bg-white shadow-xs">
