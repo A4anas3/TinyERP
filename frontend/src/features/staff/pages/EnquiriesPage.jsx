@@ -11,6 +11,7 @@ import {
   ErrorState,
   FilterBar,
   Kanban,
+  Pagination,
   LoadingSkeleton,
   ModuleHeader,
   StaleBanner,
@@ -229,13 +230,18 @@ export function EnquiriesPage() {
   ];
 
   const items = enquiriesQuery.data?.items ?? [];
-  const kanbanColumns = ENQUIRY_STAGES.map((stage) => ({
+  const visibleStages = statusFilter
+    ? ENQUIRY_STAGES.filter(stage => stage.key === statusFilter)
+    : ENQUIRY_STAGES;
+  const pageColumns = visibleStages.map((stage) => ({
     key: stage.key,
     label: stage.label,
     tone: stage.tone,
     items: items.filter((it) => it.status === stage.key),
     countIsPageLocal: (enquiriesQuery.data?.totalPages ?? 0) > 1,
   }));
+  // Pagination happens before grouping. Only show stages represented on this page.
+  const kanbanColumns = pageColumns.filter(column => column.items.length > 0);
 
   return (
     <div>
@@ -303,32 +309,45 @@ export function EnquiriesPage() {
       ) : view === 'kanban' ? (
         <div className="space-y-3">
           {(enquiriesQuery.data?.totalPages ?? 0) > 1 && (
-            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-3 py-1.5">
-              Showing page {list.page + 1} of {enquiriesQuery.data?.totalPages} ({items.length} of{' '}
-              {enquiriesQuery.data?.totalItems} enquiries). Column counts reflect this page.
-            </p>
+            <Pagination
+              page={enquiriesQuery.data.page}
+              pageSize={enquiriesQuery.data.size}
+              totalItems={enquiriesQuery.data.totalItems}
+              totalPages={enquiriesQuery.data.totalPages}
+              itemCount={items.length}
+              onPageChange={list.setPage}
+            />
           )}
-          <Kanban
-            columns={kanbanColumns}
-            itemKey={(item) => item.id}
-            onOpenItem={(item) => navigate(`/staff/enquiries/${item.id}`)}
-            renderCard={(item) => ({
-              title: item.fullName,
-              subtitle: `${item.enquiryNo} · ${item.phone}`,
-              owner: item.assignedToEmail ?? undefined,
-              dateLabel: item.nextFollowUpAt ? undefined : enumLabel(item.source),
-              nextAction: item.lastNote ?? (item.trialAt ? 'Trial scheduled' : undefined),
-              badges: (
-                <>
-                  <StatusBadge status={item.vehicleType} />
-                  {item.courseName && <StatusBadge status="ACTIVE" label={item.courseName} />}
-                </>
-              ),
-              meta: item.nextFollowUpAt ? (
-                <DateTime value={item.nextFollowUpAt} mode="datetime" highlightOverdue />
-              ) : null,
-            })}
-          />
+          {kanbanColumns.length === 0 ? (
+            <p role="status" className="p-6 text-center text-slate-600">
+              {enquiriesQuery.isFetching ? 'Loading enquiries...' : 'No enquiries match these filters.'}
+            </p>
+          ) : (
+            <Kanban
+              className={kanbanColumns.length === 1
+                ? '[&>section]:w-full [&>section>div]:grid sm:[&>section>div]:grid-cols-2 xl:[&>section>div]:grid-cols-3 [&>section>div]:content-start'
+                : 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start [&>section]:w-full [&>section]:min-w-0'}
+              columns={kanbanColumns}
+              itemKey={(item) => item.id}
+              onOpenItem={(item) => navigate(`/staff/enquiries/${item.id}`)}
+              renderCard={(item) => ({
+                title: item.fullName,
+                subtitle: `${item.enquiryNo} · ${item.phone}`,
+                owner: item.assignedToEmail ?? undefined,
+                dateLabel: item.nextFollowUpAt ? undefined : enumLabel(item.source),
+                nextAction: item.lastNote ?? (item.trialAt ? 'Trial scheduled' : undefined),
+                badges: (
+                  <>
+                    <StatusBadge status={item.vehicleType} />
+                    {item.courseName && <StatusBadge status="ACTIVE" label={item.courseName} />}
+                  </>
+                ),
+                meta: item.nextFollowUpAt ? (
+                  <DateTime value={item.nextFollowUpAt} mode="datetime" highlightOverdue />
+                ) : null,
+              })}
+            />
+          )}
         </div>
       ) : (
         <DataTable

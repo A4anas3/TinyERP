@@ -3,6 +3,11 @@ package com.firstgear.training.schedule;
 import com.firstgear.shared.api.TrainingApi;
 import com.firstgear.shared.event.VehicleAvailableAgain;
 import com.firstgear.shared.event.VehicleUnavailable;
+import com.firstgear.shared.event.VehicleSaved;
+import com.firstgear.support.TestTokens;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.firstgear.shared.util.BusinessTime;
 import com.firstgear.support.IntegrationTestBase;
 import com.firstgear.training.schedule.dto.request.AddLeaveRequest;
@@ -51,6 +56,43 @@ class TrainingReassignmentAndApiTest extends IntegrationTestBase {
     @Autowired private DayBeforeJob dayBeforeJob;
 
     private final LocalDate tomorrow = BusinessTime.today().plusDays(1);
+
+    @Test
+    void staffPlanAndBreakdownReturnCommittedReplacement() throws Exception {
+        LocalDate date = tomorrow.plusDays(tomorrow.getDayOfWeek().getValue() == 7 ? 1 : 0);
+        TrainingTestFixtures.createInstructorWithShiftAndRate(jdbcTemplate, "INS-01", "Raj",
+                "raj@test.local", InstructorGender.MALE, true, false, BigDecimal.TEN, date.minusDays(2));
+        UUID woman = TrainingTestFixtures.createInstructorWithShiftAndRate(jdbcTemplate, "INS-02", "Anjali",
+                "anjali@test.local", InstructorGender.FEMALE, true, false, BigDecimal.TEN, date.minusDays(2));
+        UUID car = UUID.fromString("10000000-0000-0000-0000-000000000007");
+        vehicleCopyService.onVehicleSaved(new VehicleSaved(car, "CAR-07", "MH12FG1007", "CAR",
+                "Tata", "Tiago", "PETROL", "MANUAL", true, "AVAILABLE", Instant.now()));
+        TrainingTestFixtures.createVehicle(vehicleCopyService, "SPARE", "MH12AA0099", "CAR", true, "AVAILABLE");
+        UUID pkg = TrainingTestFixtures.createLearnerAndActivatePackage(
+                packageService, jdbcTemplate, "Sneha", "9911000011", "sneha@test.local",
+                "CAR_LEARNER", "CAR", 20, 45, false, false, true, date.plusMonths(5), null, null, null, false);
+        String staff = TestTokens.bearer("STAFF", "staff@example.test");
+        mockMvc.perform(post("/api/v1/lesson-plans/preview").header("Authorization", staff)
+                .contentType("application/json").content("""
+                    {"packageId":"%s","startOn":"%s","daysOfWeek":[1,2,3,4,5,6],
+                     "preferredTime":"07:00","count":1,"womanOnly":true}
+                    """.formatted(pkg, date)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.days[0].instructorId").value(woman.toString()));
+        Instant slot = BusinessTime.toInstant(date, LocalTime.of(7, 0));
+        Lesson lesson = bookingTx.bookLesson(pkg, slot, woman, car, false, true, null,
+                BookedVia.STAFF, "staff@example.test", true).lesson();
+        mockMvc.perform(post("/api/v1/breakdowns").header("Authorization", staff)
+                .contentType("application/json").content("""
+                    {"vehicleId":"%s","problem":"Engine will not start","blockedUntil":"%s"}
+                    """.formatted(car, slot.plus(Duration.ofHours(1)))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.lessonsAffected").value(1))
+                .andExpect(jsonPath("$.lessonsMoved").value(1)).andExpect(jsonPath("$.lessonsPending").value(0));
+        Lesson moved = lessonRepository.findById(lesson.getId()).orElseThrow();
+        assertThat(moved.getStatus()).isEqualTo(LessonStatus.BOOKED);
+        assertThat(moved.getVehicleId()).isNotNull().isNotEqualTo(car);
+        assertThat(moved.getInstructorId()).isEqualTo(woman);
+        assertThat(moved.getFromAt()).isEqualTo(slot);
+    }
 
     // Test 10 & 23: breakdown moves lessons; ending breakdown does NOT clear insurance block
     @Test

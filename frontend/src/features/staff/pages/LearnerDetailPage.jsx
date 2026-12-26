@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowLeft, CheckCircle2, Copy, ExternalLink, FileCheck2, Send } from 'lucide-react';
+import { resolveApiUrl } from '@/config/env';
 import { queryKeys } from '@/lib/queryKeys';
 import { useToast } from '@/context/ToastContext';
 import {
@@ -462,7 +463,7 @@ export function LearnerDetailPage() {
                       <StatusBadge status={doc.status} />
                       {doc.downloadUrl && (
                         <Button asChild variant="secondary" size="sm">
-                          <a href={doc.downloadUrl} target="_blank" rel="noopener noreferrer">
+                          <a href={resolveApiUrl(doc.downloadUrl, 'school')} target="_blank" rel="noopener noreferrer">
                             <ExternalLink className="h-3.5 w-3.5" /> Preview
                           </a>
                         </Button>
@@ -542,7 +543,7 @@ export function LearnerDetailPage() {
                       <StatusBadge status={enrol.status} />
                       {enrol.formPdfDownloadUrl && (
                         <Button asChild size="sm" variant="secondary">
-                          <a href={enrol.formPdfDownloadUrl} target="_blank" rel="noopener noreferrer">Signed PDF</a>
+                          <a href={resolveApiUrl(enrol.formPdfDownloadUrl, 'school')} target="_blank" rel="noopener noreferrer">Signed PDF</a>
                         </Button>
                       )}
                       {(enrol.status === 'DRAFT' || enrol.status === 'AWAITING_SIGNATURE') && (

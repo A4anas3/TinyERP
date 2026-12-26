@@ -104,12 +104,12 @@ This README is the single source of truth for developers and AI agents building 
 |    /auth/me and /admin/**     |        +-----------------------------------+
 +-------------------------------+
    |            |             |
-   | JPA/Flyway | @Async SMTP | Verify Google ID token
+   | JPA/Flyway | @Async HTTP | Verify Google ID token
    v            v             v
 +-------------+ +-------------+ +--------------------------------------+
-| PostgreSQL  | | Brevo SMTP  | | Google JWKS                          |
+| PostgreSQL  | | Brevo API   | | Google JWKS                          |
 | 18 (:5432)  | | (:587) or   | | https://www.googleapis.com/          |
-| (auth DB —  | | Mailpit     | | oauth2/v3/certs (cached 15 min)      |
+| (auth DB —  | | HTTPS       | | oauth2/v3/certs (cached 15 min)      |
 | auth-service| | (:1025 dev) | +--------------------------------------+
 | ONLY)       | +-------------+
 +-------------+
@@ -134,7 +134,7 @@ Versions come directly from `auth-service/pom.xml`, `order-service/pom.xml`, `do
 | PostgreSQL JDBC Driver (`org.postgresql:postgresql`) | `42.7.15` | `auth-service` (runtime) |
 | PostgreSQL (Docker image) | `postgres:18-alpine` | `docker-compose.yml` & Testcontainers |
 | Mailpit (Docker image, `dev` profile) | `axllent/mailpit:v1.35.1` | `docker-compose.yml` |
-| Brevo SMTP (production mail relay) | SMTP/STARTTLS (`587`) | `auth-service` (`spring-boot-starter-mail`) |
+| Brevo transactional email | HTTPS (443) | `auth-service` via Spring RestClient |
 | Password hashing | BCrypt (strength `12`) | `auth-service` (`BCryptPasswordEncoder(12)`) |
 | Testcontainers (`testcontainers`, `junit-jupiter`, `postgresql`) | `2.0.5` | `auth-service` tests |
 | Maven | Maven Wrapper (`./mvnw`) | Both services |
@@ -182,7 +182,7 @@ odoo-Auth-micorservice/
 │       │   │   └── service/                # RefreshTokenService, RefreshTokenRevocationService,
 │       │   │                               # EmailTokenService
 │       │   ├── email/
-│       │   │   └── service/                # EmailSender, BrevoSmtpEmailSender
+│       │   │   └── service/                # EmailSender, BrevoApiEmailSender
 │       │   ├── security/                   # SecurityConfig, JwtConfig, JwtTokenService,
 │       │   │                               # JwksController, JwtRoleAuthenticationConverter,
 │       │   │                               # JsonSecurityErrorHandlers, RateLimitFilter,
@@ -253,10 +253,7 @@ Copy `.env.example` to `.env` and fill in your values. Never commit `.env` or an
 | `JWT_PUBLIC_KEY_PATH` | `auth-service` | Yes | — | `/abs/path/to/keys/public.pem` (X.509 SPKI PEM RSA public key; modulus must match private key) |
 | `GOOGLE_CLIENT_ID` | `auth-service` | For Google login | `""` (empty) | `your-google-client-id.apps.googleusercontent.com` (expected `aud`; if blank, all Google logins return `401`) |
 | `FRONTEND_URL` | `auth-service` | Yes | `http://localhost:3000` | `http://localhost:3000` (sole CORS origin & base URL for email links; cannot be blank or `*`) |
-| `BREVO_SMTP_HOST` | `auth-service` | For email | `""` (empty) | `smtp-relay.brevo.com` (or `localhost` for Mailpit) |
-| `BREVO_SMTP_PORT` | `auth-service` | No | `587` | `587` (Brevo STARTTLS) or `1025` (Mailpit) |
-| `BREVO_SMTP_USERNAME` | `auth-service` | For Brevo | `""` (empty) | `your_brevo_smtp_username` (leave blank for Mailpit; SMTP auth is auto-disabled when blank) |
-| `BREVO_SMTP_PASSWORD` | `auth-service` | For Brevo | `""` (empty) | `your_brevo_smtp_password` (Brevo SMTP key; leave blank for Mailpit) |
+| `BREVO_API_KEY` | `auth-service` | For email | Empty | Brevo v3 API key, server only |
 | `MAIL_FROM` | `auth-service` | For email | `""` (empty) | `no-reply@example.com` (must be a verified sender in Brevo) |
 | `AUTH_JWK_SET_URI` | `order-service` | Yes | — | `http://localhost:8081/.well-known/jwks.json` (must be absolute `http`/`https` URL; startup fails if blank/invalid) |
 | `AUTH_ISSUER` | `order-service` | Yes | — | `http://localhost:8081` (must match `JWT_ISSUER` **exactly**; startup fails if blank) |
@@ -295,17 +292,7 @@ docker compose up -d
 docker compose --profile dev up -d
 ```
 
-For local email testing with Mailpit, use these values in `.env`:
-
-```env
-BREVO_SMTP_HOST=localhost
-BREVO_SMTP_PORT=1025
-BREVO_SMTP_USERNAME=
-BREVO_SMTP_PASSWORD=
-MAIL_FROM=no-reply@example.local
-```
-
-When `BREVO_SMTP_USERNAME` is blank, `MailConfig` logs a warning and sets `mail.smtp.auth=false` so unauthenticated local Mailpit works without changing `application.yml`.
+Auth email uses Brevo over HTTPS. Mailpit only applies to separate services configured for SMTP.
 
 ### Run `auth-service` and `order-service`
 
@@ -348,7 +335,7 @@ curl -sS http://localhost:8082/public/ping
 There is intentionally **no** hardcoded admin password or backdoor promotion endpoint.
 
 1. Sign up normally via `POST /auth/signup` (e.g., `admin@example.com`).
-2. Verify the email using the link in Mailpit (`http://localhost:8025`) or your inbox (`POST /auth/verify-email`).
+2. Verify the email using the link in your inbox (`POST /auth/verify-email`).
 3. Grant the `ADMIN` role directly in PostgreSQL:
 
 ```bash
@@ -382,18 +369,14 @@ ON CONFLICT (user_id, role_id) DO NOTHING;
 
 1. Create a [Brevo](https://www.brevo.com/) account.
 2. Go to **Senders, Domains & Dedicated IPs** and verify the sender email address (or domain via DNS) that you will use as `MAIL_FROM`.
-3. Go to **SMTP & API → SMTP** and generate an **SMTP key**.
-   - Use the **SMTP key** as `BREVO_SMTP_PASSWORD` (it is **not** your Brevo login password and **not** a v3 API key).
-   - Use the **Login** email shown on that SMTP page as `BREVO_SMTP_USERNAME`.
-4. Set these variables in `.env`:
+3. Create a Brevo v3 API key and supply it to the auth process. Keep the value in your local secret configuration. For a direct JVM launch, export the variables in the launching shell or IDE. Compose reads the root `.env`.
 
 ```env
-BREVO_SMTP_HOST=smtp-relay.brevo.com
-BREVO_SMTP_PORT=587
-BREVO_SMTP_USERNAME=<your-brevo-smtp-login>
-BREVO_SMTP_PASSWORD=<your-brevo-smtp-key>
-MAIL_FROM=<your-verified-sender@example.com>
+BREVO_API_KEY=<server-side-api-key>
+MAIL_FROM=<verified-sender@example.com>
 ```
+
+Restart auth-service after changing these settings. Verification, resend and password reset use [Brevo transactional email](https://developers.brevo.com/reference/send-transac-email) over HTTPS. Missing credentials disable delivery and produce a warning. To test without sending mail, run `./mvnw -Dtest=BrevoApiEmailSenderTest test` from auth-service.
 
 ---
 
@@ -424,7 +407,7 @@ POST /auth/login ──► 1. email trimmed & lowercased; password UTF-8 bytes <
 
 - **Unverified login is blocked** with `403 Forbidden` (only after the password matches — wrong passwords always return `401 Unauthorized` so callers cannot probe account status without the password).
 - **Resend verification** (`POST /auth/resend-verification`) always returns the exact same `200 OK` message whether the email exists, is already verified, or is disabled. Only if the user exists, is enabled, and is not verified does it invalidate all previous unused `VERIFY_EMAIL` tokens, create a new 24-hour token, and send the email asynchronously.
-- **Email delivery failures** never roll back signup and never leak whether an account exists; `BrevoSmtpEmailSender` catches exceptions, redacts the raw token and link from error messages, and logs only the failure class/sanitized text.
+- **Email delivery failures** never roll back signup and never leak whether an account exists; `BrevoApiEmailSender` logs only the email type and HTTP status or exception class.
 - **Verify-email nuance:** `POST /auth/verify-email` checks only the `VERIFY_EMAIL` token validity — unlike `reset-password`, it does not check `user.isEnabled()`. A disabled user still cannot log in or refresh even after verifying.
 - **Token uniqueness per type:** issuing a new `VERIFY_EMAIL` token invalidates older unused `VERIFY_EMAIL` tokens (sets `used_at = now`) without affecting `RESET_PASSWORD` tokens, and vice versa.
 
@@ -1054,7 +1037,7 @@ Publish the active RSA public signing key as a standard JSON Web Key Set (never 
 
 #### `GET /actuator/health`
 
-Liveness/readiness endpoint. The `mail` health indicator is explicitly disabled (`management.health.mail.enabled: false`) so unconfigured or transiently unreachable SMTP does not report `DOWN`.
+Liveness/readiness endpoint. A healthy service does not guarantee email delivery.
 
 - **Auth:** Public
 - **Rate limit:** No
@@ -1454,7 +1437,7 @@ curl -sS -X POST http://localhost:8081/auth/signup \
   -H 'Content-Type: application/json' \
   -d '{"email":"alice@example.com","password":"StrongPassword123!","fullName":"Alice Smith"}'
 
-# 2. Verify email (grab the token from Mailpit at http://localhost:8025 or your inbox)
+# 2. Verify email (grab the token from your inbox)
 curl -sS -X POST http://localhost:8081/auth/verify-email \
   -H 'Content-Type: application/json' \
   -d '{"token":"<verification-token>"}'
@@ -1875,7 +1858,7 @@ Managed exclusively by Flyway in `auth-service/src/main/resources/db/migration/V
 - **SHA-256 token hashing:** both refresh tokens and email tokens are 32 random bytes from `SecureRandom` encoded as Base64URL (no padding); only their 64-character lowercase SHA-256 hex digests are stored in PostgreSQL.
 - **Stateless auth, no cookies:** CSRF is disabled, `SessionCreationPolicy.STATELESS`, HTTP Basic/form login/logout/request cache disabled.
 - **Secrets & keys from environment:** never commit `.env`, `keys/private.pem`, or real credentials. `RsaKeyLoader` fails fast on missing/malformed/mismatched keys.
-- **No secret logging:** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, and Google ID tokens are never logged or returned after issuance. `BrevoSmtpEmailSender` also redacts tokens and `token=...` query params from SMTP exception messages.
+- **No secret logging:** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, and Google ID tokens are never logged or returned after issuance. `BrevoApiEmailSender` omits provider response bodies and exception messages.
 - **HTTPS in production:** always terminate TLS in front of `auth-service`, `order-service`, and the frontend; set `JWT_ISSUER`, `AUTH_ISSUER`, `AUTH_JWK_SET_URI`, and `FRONTEND_URL` to `https://` URLs.
 - **Trusted proxy flag:** `app.security.trust-forwarded-for` defaults to `false`. Enabling it without a trusted reverse proxy that overwrites `X-Forwarded-For` allows clients to spoof IPs and bypass rate limits.
 - **Rate-limit scaling:** `RateLimitFilter` uses an in-memory `ConcurrentHashMap` (5/min/IP shared bucket). In multi-instance deployments, add distributed/edge rate limiting.
@@ -1891,7 +1874,7 @@ Managed exclusively by Flyway in `auth-service/src/main/resources/db/migration/V
 
 Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-test`).
 
-- **`auth-service` tests require Docker running** (Testcontainers automatically starts a `postgres:18-alpine` container and runs Flyway `V1__init.sql`). No `.env`, real RSA keys, Google credentials, or SMTP server are needed — `AbstractIntegrationTest` generates an ephemeral RSA-2048 keypair and registers `CapturingEmailSender` and `StubGoogleIdTokenVerifier` as `@Primary` test beans.
+- **`auth-service` tests require Docker running** (Testcontainers automatically starts a `postgres:18-alpine` container and runs Flyway `V1__init.sql`). No `.env`, real RSA keys, Google credentials, or Brevo credentials are needed — `AbstractIntegrationTest` generates an ephemeral RSA-2048 keypair and registers `CapturingEmailSender` and `StubGoogleIdTokenVerifier` as `@Primary` test beans.
 - **`order-service` tests do not need Docker** — `OrderServiceSecurityTest` launches an in-process `com.sun.net.httpserver.HttpServer` serving a test JWKS.
 
 ```bash
@@ -1922,7 +1905,7 @@ Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-t
 
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
-| `403` `"Email address is not verified."` on `/auth/login` | User signed up with email/password and hasn't clicked the verification link | Open Mailpit (`http://localhost:8025`) or inbox, submit token to `POST /auth/verify-email`, or call `POST /auth/resend-verification` |
+| `403` `"Email address is not verified."` on `/auth/login` | User signed up with email/password and hasn't clicked the verification link | Open your inbox, submit token to `POST /auth/verify-email`, or call `POST /auth/resend-verification` |
 | `403` `"Account is disabled."` on login / Google / refresh / `/auth/me` | Admin deactivated the user (`enabled = false`) | Reactivate via `PATCH /admin/users/{id}/status` with `{"enabled":true}` (user must sign in again afterward) |
 | `409` on `POST /auth/signup` | Email already exists (case-insensitive) | Direct user to `/login` or `/forgot-password` |
 | `409` on `POST /auth/google` | Email is already linked to a different Google account (`sub`) | Sign in with the originally linked Google account or email/password |
@@ -1931,8 +1914,7 @@ Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-t
 | `401` on `POST /auth/refresh` and all sessions suddenly logged out | An old/revoked refresh token was sent again (reuse detection) | Ensure the client always saves the newest `refreshToken` and uses a single-flight lock to avoid concurrent duplicate refreshes |
 | `401` on `order-service` with a valid `auth-service` token | `AUTH_ISSUER` mismatch with `JWT_ISSUER` (e.g., trailing slash or `http` vs `https`), or expired token (>15 min), or mismatched key | Compare `iss` claim in JWT with `AUTH_ISSUER` character-for-character; verify `AUTH_JWK_SET_URI` returns the same `kid` |
 | `auth-service` fails to start: `JWT_PRIVATE_KEY_PATH file does not exist` or modulus mismatch | Relative `./keys/...` resolved from `auth-service/` instead of repo root, wrong key format (not PKCS#8 / X.509), or mismatched pair | Export absolute paths (`$(pwd)/keys/private.pem` & `public.pem`) and regenerate with the OpenSSL commands in [Section 2](#generate-rsa-keypair-openssl) |
-| Emails never arrive with Brevo | Wrong SMTP key (used account password/API key), unverified `MAIL_FROM` sender, or blocked port `587` | Verify sender in Brevo, regenerate SMTP key for `BREVO_SMTP_PASSWORD`, check `BREVO_SMTP_USERNAME` = SMTP login email, inspect sanitized error logs |
-| Emails fail with Mailpit | `BREVO_SMTP_USERNAME` is non-empty (SMTP auth stays on) or Mailpit isn't running | Start `docker compose --profile dev up -d`, leave `BREVO_SMTP_USERNAME=` and `BREVO_SMTP_PASSWORD=` blank, set `BREVO_SMTP_HOST=localhost` and `BREVO_SMTP_PORT=1025` |
+| Emails never arrive with Brevo | Missing or invalid API key, unverified sender or blocked outbound HTTPS | Check BREVO_API_KEY and MAIL_FROM in the running auth process and inspect the HTTP status in logs |
 | `401` `"Invalid or expired Google ID token."` | `GOOGLE_CLIENT_ID` blank or does not match frontend Client ID (`aud`), expired ID token, or outbound HTTPS to Google JWKS blocked | Match `GOOGLE_CLIENT_ID` on frontend & backend, verify Web Client ID Authorized JavaScript origin matches `FRONTEND_URL`, check logs for JWKS retrieval warnings |
 | Browser CORS preflight blocked | `FRONTEND_URL` does not match browser origin exactly (scheme, host, port) | Set `FRONTEND_URL` to exact frontend origin (e.g., `http://localhost:3000`); restart `auth-service` |
 | `order-service` binds to port `8081` / port already in use | `SERVER_PORT=8081` uncommented in shared `.env` | Comment out `SERVER_PORT` in `.env` or run `SERVER_PORT=8082 ./mvnw spring-boot:run` |
@@ -1951,7 +1933,7 @@ Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-t
 | --- | --- | --- | --- | --- | --- |
 | Signup, login, `/auth/me`, email/reset, Google, refresh, logout | `auth/controller/AuthController.java` | `auth/service/AuthService.java` | `auth/dto/*.java` | `user/entity/User.java`, `user/repository/UserRepository.java`, `user/entity/OAuthAccount.java`, `user/repository/OAuthAccountRepository.java` | `AuthFlowIntegrationTest`, `EmailVerificationAndResetIntegrationTest`, `GoogleLoginIntegrationTest`, `RefreshAndLogoutIntegrationTest` |
 | Refresh & email tokens | *(via `AuthController`)* | `token/service/RefreshTokenService.java`, `RefreshTokenRevocationService.java`, `EmailTokenService.java` | `auth/dto/*Request.java` | `token/entity/RefreshToken.java`, `EmailToken.java`, `EmailTokenType.java`, `token/repository/*.java` | `RefreshAndLogoutIntegrationTest`, `EmailVerificationAndResetIntegrationTest` |
-| Email delivery | *(via `AuthService`)* | `email/service/EmailSender.java`, `BrevoSmtpEmailSender.java` | — | — | `CapturingEmailSender` (stub) |
+| Email delivery | *(via `AuthService`)* | `email/service/EmailSender.java`, `BrevoApiEmailSender.java` | — | — | `CapturingEmailSender` (stub) |
 | RSA keys, JWT signing, JWKS | `security/JwksController.java` | `security/JwtTokenService.java`, `RsaKeyLoader.java` | — | — | `AuthFlowIntegrationTest` |
 | Google ID token verification | *(via `AuthController`)* | `security/GoogleIdTokenVerifier.java`, `GoogleJwtIdTokenVerifier.java` | `auth/dto/GoogleLoginRequest.java` | `user/entity/OAuthAccount.java` | `GoogleLoginIntegrationTest` (`StubGoogleIdTokenVerifier`) |
 | Security filter chain, CORS, rate limit | — | `security/SecurityConfig.java`, `JwtConfig.java`, `JwtRoleAuthenticationConverter.java`, `RateLimitFilter.java`, `JsonSecurityErrorHandlers.java` | `exception/ApiErrorResponse.java` | — | `RateLimitIntegrationTest`, `AuthFlowIntegrationTest` |
@@ -1970,7 +1952,7 @@ Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-t
 
 ### Do-Not-Break Rules
 
-- **Never log or return** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, or Google ID tokens. Keep `BrevoSmtpEmailSender` token redaction intact.
+- **Never log or return** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, or Google ID tokens. Keep `BrevoApiEmailSender` token redaction intact.
 - **Never accept `role` or `roles` from signup** — new users must always receive only `USER`.
 - **Keep `forgot-password` and `resend-verification` responses uniform** (`200 OK` with identical message whether or not the account exists or is enabled).
 - **Preserve atomic refresh rotation:** keep `PESSIMISTIC_WRITE` row locking in `RefreshTokenService.rotate` and `REQUIRES_NEW` revocation in `RefreshTokenRevocationService.revokeAllForUser` (called from non-transactional `AuthService.refresh`).
@@ -1999,4 +1981,3 @@ Where the original specification (`prompts/SPEC.md`) is ambiguous or differs fro
 | `order-service` response shape | Says "returns a small sample list / the caller's identity" | Returns `{ caller: { id, email, roles }, orders: [ { id, item, status, amount } ] }`; `GET /public/ping` returns `{ status: "ok", service: "order-service" }` |
 | `order-service` CORS | Not specified | No CORS config in `order-service`; only `auth-service` configures CORS (`FRONTEND_URL`) |
 | Optional `APP_SECURITY_*` flags | Not in env var list | `app.security.trust-forwarded-for` (default `false`) and `app.security.rate-limit.requests-per-minute` (default `5`) exist in `application.yml` |
-| `mail` health check | Not specified | `management.health.mail.enabled: false` in `auth-service` so missing/transient SMTP does not mark `/actuator/health` `DOWN` |

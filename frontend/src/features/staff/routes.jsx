@@ -13,6 +13,7 @@ import { TrainingPage } from './pages/TrainingPage';
 import { LicencePage } from './pages/LicencePage';
 import { LicenceCaseDetailPage } from './pages/LicenceCaseDetailPage';
 import { BillingPage } from './pages/BillingPage';
+import { UsersRolesPage } from './pages/UsersRolesPage';
 
 /**
  * WP8 (staff) route table — reused for both STAFF and OWNER roles.
@@ -35,4 +36,5 @@ export const staffRoutes = [
   { path: 'licence', element: <LicencePage /> },
   { path: 'licence/:id', element: <LicenceCaseDetailPage /> },
   { path: 'billing', element: <BillingPage /> },
+  { path: 'users', element: <UsersRolesPage /> },
 ];

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canPerformAction,
   getMenuForRole,
+  getLoginDestination,
   getRoleHomePath,
   resolvePrimaryRole,
 } from '@/permissions/permissions';
@@ -11,6 +12,14 @@ function userWithRole(role) {
 }
 
 describe('permissions & role matrix', () => {
+  it('restores only a destination suitable for the signed-in role', () => {
+    expect(getLoginDestination('LEARNER', '/staff/today')).toBe('/learner');
+    expect(getLoginDestination('STAFF', '/owner/dashboard')).toBe('/staff/today');
+    expect(getLoginDestination('INSTRUCTOR', '/no-access')).toBe('/instructor/timetable');
+    expect(getLoginDestination('STAFF', '/staff/scheduling')).toBe('/staff/scheduling');
+    expect(getLoginDestination('OWNER', '//external.example')).toBe('/owner/dashboard');
+  });
+
   it('resolves primary role strictly by priority and never translates ADMIN or USER', () => {
     expect(resolvePrimaryRole(['PARENT', 'STAFF'])).toBe('STAFF');
     expect(resolvePrimaryRole(['STAFF', 'OWNER'])).toBe('OWNER');
@@ -40,19 +49,23 @@ describe('permissions & role matrix', () => {
     expect(staffMenus).not.toContain('reports');
     expect(staffMenus).not.toContain('settings');
     expect(staffMenus).toContain('enquiries');
+    expect(staffMenus).toContain('users');
 
     expect(instructorMenus).not.toContain('enquiries');
     expect(instructorMenus).not.toContain('learners');
     expect(instructorMenus).not.toContain('licence');
+    expect(instructorMenus).not.toContain('users');
     expect(instructorMenus).toContain('vehicles');
 
     expect(learnerMenus).not.toContain('enquiries');
     expect(learnerMenus).not.toContain('instructors');
     expect(learnerMenus).not.toContain('vehicles');
+    expect(learnerMenus).not.toContain('users');
 
     expect(parentMenus).not.toContain('enquiries');
     expect(parentMenus).not.toContain('vehicles');
     expect(parentMenus).not.toContain('instructors');
+    expect(parentMenus).not.toContain('users');
   });
 
   it('enforces sensitive action guards', () => {

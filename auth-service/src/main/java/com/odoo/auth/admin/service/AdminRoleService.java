@@ -28,7 +28,7 @@ import java.util.UUID;
  * refresh because access tokens are stateless 15-minute JWTs.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN', 'OWNER', 'STAFF')")
 public class AdminRoleService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminRoleService.class);

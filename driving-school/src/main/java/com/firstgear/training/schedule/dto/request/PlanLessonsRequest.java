@@ -16,6 +16,7 @@ public record PlanLessonsRequest(
         @NotEmpty List<Integer> daysOfWeek,
         @NotNull LocalTime preferredTime,
         @Min(1) @Max(30) int count,
-        UUID instructorId
+        UUID instructorId,
+        Boolean womanOnly
 ) {
 }

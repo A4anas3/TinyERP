@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router-dom';
+import { staffApi } from '@/features/staff/api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, IndianRupee, Plus, XCircle } from 'lucide-react';
@@ -35,7 +37,14 @@ function RatesContent() {
   const [activeFilter, setActiveFilter] = useState('');
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(20);
-  const [selected, setSelected] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const instructorId = params.get('instructorId');
+  const detailQuery = useQuery({
+    queryKey: queryKeys.instructors.detail(instructorId),
+    queryFn: ({ signal }) => staffApi.getInstructor(instructorId, signal),
+    enabled: Boolean(instructorId),
+  });
+  const selected = detailQuery.data;
   const [hourlyRate, setHourlyRate] = useState('');
   const [fromDate, setFromDate] = useState(todayIst());
 
@@ -63,16 +72,17 @@ function RatesContent() {
   });
 
   const setRateMut = useMutation({
-    mutationFn: () =>
-      ownerApi.setInstructorRate(selected.id, {
+    mutationFn: (instructor) =>
+      ownerApi.setInstructorRate(instructor.id, {
         hourlyRate: Number(hourlyRate),
         fromDate,
       }),
-    onSuccess: () => {
-      pushToast({ title: `Hourly rate updated for ${selected.fullName}`, tone: 'success' });
-      setHourlyRate('');
-      void qc.invalidateQueries({ queryKey: queryKeys.instructors.rates(selected.id) });
+    onSuccess: (_, instructor) => {
+      pushToast({ title: `Hourly rate updated for ${instructor.fullName}`, tone: 'success' });
+      if (instructorId === instructor.id) setHourlyRate('');
+      void qc.invalidateQueries({ queryKey: queryKeys.instructors.rates(instructor.id) });
       void qc.invalidateQueries({ queryKey: ['instructors', 'list'] });
+      void qc.invalidateQueries({ queryKey: queryKeys.instructors.detail(instructor.id) });
     },
     onError: (err) => {
       pushToast({
@@ -124,7 +134,7 @@ function RatesContent() {
       key: 'actions',
       header: 'Actions',
       render: (i) => (
-        <Button size="sm" variant="primary" onClick={() => setSelected(i)}>
+        <Button size="sm" variant="primary" onClick={() => setParams({ instructorId: i.id })}>
           <IndianRupee className="h-3.5 w-3.5" />
           Manage Rates
         </Button>
@@ -196,10 +206,17 @@ function RatesContent() {
         />
       )}
 
+      {detailQuery.isError && (
+        <ErrorState error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
+      )}
       <Dialog
         open={Boolean(selected)}
         onOpenChange={(open) => {
-          if (!open) setSelected(null);
+          if (!open) {
+            setParams({}, { replace: true });
+            setHourlyRate('');
+            setFromDate(todayIst());
+          }
         }}
       >
         <DialogContent
@@ -213,7 +230,7 @@ function RatesContent() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!hourlyRate || Number(hourlyRate) <= 0) return;
-                setRateMut.mutate();
+                setRateMut.mutate(selected);
               }}
             >
               <Field label="New Hourly Rate (INR)" required>

@@ -27,6 +27,36 @@ import { datetimeLocalToIstIso, enumLabel, errorDescription } from '../utils';
 
 const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+function shiftError(rows) {
+  for (const [i, row] of rows.entries()) {
+    if (!row.validFrom || !row.fromTime || !row.toTime) return 'Enter all shift times and start dates.';
+    if (row.fromTime.slice(0, 5) >= row.toTime.slice(0, 5)) return 'End time must be after start time.';
+    if (row.validTo && row.validTo < row.validFrom) return 'End date must be on or after the start date.';
+    const conflict = rows.slice(0, i).some(other =>
+      other.dayOfWeek === row.dayOfWeek &&
+      (!other.validTo || other.validTo >= row.validFrom) &&
+      (!row.validTo || row.validTo >= other.validFrom) &&
+      other.fromTime.slice(0, 5) < row.toTime.slice(0, 5) &&
+      other.toTime.slice(0, 5) > row.fromTime.slice(0, 5));
+    if (conflict) return `Overlapping shifts on ${DAYS[row.dayOfWeek]}. Change the day or times.`;
+  }
+  return '';
+}
+
+function nextShift(rows) {
+  const today = todayIst();
+  const last = rows.at(-1)?.dayOfWeek ?? 0;
+  for (const [shiftName, fromTime, toTime] of [['MORNING', '06:00', '13:00'], ['EVENING', '13:00', '20:00']]) {
+    for (let offset = 0; offset < 7; offset++) {
+      const dayOfWeek = (last + offset) % 7 + 1;
+      const row = { dayOfWeek, shiftName, fromTime, toTime, validFrom: today };
+      if (!shiftError([...rows, row])) return row;
+    }
+  }
+  return { dayOfWeek: last % 7 + 1, shiftName: 'OTHER', fromTime: '', toTime: '', validFrom: today };
+}
+
+
 export function InstructorsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -51,7 +81,7 @@ export function InstructorsPage() {
   });
 
   const [selectedId, setSelectedId] = useState(null);
-  const [shiftsDraft, setShiftsDraft] = useState([]);
+  const [shiftsDraft, setShiftsDraft] = useState(null);
   const [confirmReplaceShifts, setConfirmReplaceShifts] = useState(false);
 
   const [leaveType, setLeaveType] = useState('LEAVE');
@@ -113,10 +143,12 @@ export function InstructorsPage() {
 
   const shiftsMutation = useMutation({
     mutationFn: () => staffApi.setInstructorShifts(selectedId, shiftsDraft),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Shifts replaced' });
+    onSuccess: (updated) => {
+      pushToast({ tone: 'success', title: 'Weekly shifts saved' });
+      queryClient.setQueryData(queryKeys.instructors.detail(selectedId), updated);
+      setShiftsDraft(null);
       setConfirmReplaceShifts(false);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.instructors.detail(selectedId) });
+      void queryClient.invalidateQueries({ queryKey: ['scheduling'] });
     },
     onError: (err) => pushToast({ tone: 'error', title: 'Could not save shifts', description: errorDescription(err) }),
   });
@@ -162,7 +194,14 @@ export function InstructorsPage() {
   const openInstructor = (inst) => {
     setSelectedId(inst.id);
     setLastLeaveResult(null);
-    setShiftsDraft([]);
+    setShiftsDraft(null);
+  };
+
+  const detail = detailQuery.data;
+  const shiftRows = shiftsDraft ?? detail?.shifts ?? [];
+  const validation = shiftError(shiftRows);
+  const editShift = (index, patch) => {
+    setShiftsDraft(shiftRows.map((row, i) => i === index ? { ...row, ...patch } : row));
   };
 
   const columns = [
@@ -197,7 +236,7 @@ export function InstructorsPage() {
           <Badge tone={r.hasRate ? 'success' : 'warning'}>{r.hasRate ? 'Yes' : 'Not set'}</Badge>
           {canViewRates && (
             <Link
-              to={`/owner/instructors/${r.id}/rates`}
+              to={`/owner/rates?instructorId=${encodeURIComponent(r.id)}`}
               onClick={(e) => e.stopPropagation()}
               className="text-xs font-semibold text-indigo-700 hover:underline"
             >
@@ -215,7 +254,6 @@ export function InstructorsPage() {
     },
   ];
 
-  const detail = detailQuery.data;
 
   return (
     <div>
@@ -305,6 +343,7 @@ export function InstructorsPage() {
         <DialogContent
           title={detail ? `${detail.fullName} (${detail.code})` : 'Instructor'}
           description="Shifts and leave management"
+          className="grid-cols-1"
           size="xl"
         >
           {detailQuery.isLoading || !detail ? (
@@ -319,7 +358,7 @@ export function InstructorsPage() {
                 <div className="flex flex-wrap gap-2">
                   {canViewRates && (
                     <Button asChild size="sm" variant="secondary">
-                      <Link to={`/owner/instructors/${detail.id}/rates`}>
+                      <Link to={`/owner/rates?instructorId=${encodeURIComponent(detail.id)}`}>
                         <Wallet className="h-3.5 w-3.5" /> Manage Rates
                       </Link>
                     </Button>
@@ -335,106 +374,50 @@ export function InstructorsPage() {
                 </div>
               </div>
 
-              {/* Shifts */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase text-black">Weekly Shifts</h3>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      setShiftsDraft((prev) => [
-                        ...(prev.length ? prev : detail.shifts),
-                        {
-                          dayOfWeek: 1,
-                          shiftName: 'MORNING',
-                          fromTime: '06:00',
-                          toTime: '13:00',
-                          validFrom: todayIst(),
-                        },
-                      ])
-                    }
-                  >
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="mr-auto text-xs font-bold uppercase text-black">Weekly Shifts</h3>
+                  <Button size="sm" variant="secondary" onClick={() => setShiftsDraft([...shiftRows, nextShift(shiftRows)])}>
                     <Plus className="h-3.5 w-3.5" /> Add Shift Row
                   </Button>
+                  <Button size="sm" variant="primary" disabled={shiftsDraft === null || Boolean(validation) || shiftsMutation.isPending}
+                    onClick={() => setConfirmReplaceShifts(true)}>
+                    Save Shifts
+                  </Button>
                 </div>
-                {(shiftsDraft.length ? shiftsDraft : detail.shifts).length === 0 ? (
-                  <EmptyState title="No shifts configured" />
-                ) : (
-                  <div className="space-y-2">
-                    {(shiftsDraft.length ? shiftsDraft : detail.shifts).map((sh, idx) => (
-                      <div key={`${sh.dayOfWeek}-${idx}`} className="grid grid-cols-2 gap-2 rounded-md border border-slate-200 p-2 text-xs sm:grid-cols-6">
-                        <Select
-                          value={String(sh.dayOfWeek)}
-                          onChange={(e) => {
-                            const next = [...(shiftsDraft.length ? shiftsDraft : detail.shifts)];
-                            next[idx] = { ...sh, dayOfWeek: Number(e.target.value) };
-                            setShiftsDraft(next);
-                          }}
-                        >
-                          {[1, 2, 3, 4, 5, 6, 7].map((d) => <option key={d} value={d}>{DAYS[d]}</option>)}
-                        </Select>
-                        <Select
-                          value={sh.shiftName}
-                          onChange={(e) => {
-                            const next = [...(shiftsDraft.length ? shiftsDraft : detail.shifts)];
-                            next[idx] = { ...sh, shiftName: e.target.value };
-                            setShiftsDraft(next);
-                          }}
-                        >
-                          <option value="MORNING">Morning</option>
-                          <option value="EVENING">Evening</option>
-                          <option value="OTHER">Other</option>
-                        </Select>
-                        <Input
-                          type="time"
-                          value={sh.fromTime.slice(0, 5)}
-                          onChange={(e) => {
-                            const next = [...(shiftsDraft.length ? shiftsDraft : detail.shifts)];
-                            next[idx] = { ...sh, fromTime: e.target.value };
-                            setShiftsDraft(next);
-                          }}
-                        />
-                        <Input
-                          type="time"
-                          value={sh.toTime.slice(0, 5)}
-                          onChange={(e) => {
-                            const next = [...(shiftsDraft.length ? shiftsDraft : detail.shifts)];
-                            next[idx] = { ...sh, toTime: e.target.value };
-                            setShiftsDraft(next);
-                          }}
-                        />
-                        <Input
-                          type="date"
-                          value={sh.validFrom}
-                          onChange={(e) => {
-                            const next = [...(shiftsDraft.length ? shiftsDraft : detail.shifts)];
-                            next[idx] = { ...sh, validFrom: e.target.value };
-                            setShiftsDraft(next);
-                          }}
-                        />
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => {
-                            const next = (shiftsDraft.length ? shiftsDraft : detail.shifts).filter((_, i) => i !== idx);
-                            setShiftsDraft(next);
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                {validation && <p role="alert" className="text-sm text-red-700">{validation}</p>}
+                {!shiftRows.length && <EmptyState title={shiftsDraft ? 'All shifts will be removed on save' : 'No shifts configured'} />}
+                {shiftRows.map((sh, idx) => (
+                  <div key={idx} className="grid grid-cols-2 items-end gap-2 rounded-md border border-slate-200 p-2 sm:grid-cols-3 lg:grid-cols-[1fr_1.3fr_1.2fr_1.2fr_1.5fr_auto] [&>*]:min-w-0">
+                    <Field label="Day" htmlFor={`day-${idx}`}>
+                      <Select id={`day-${idx}`} value={sh.dayOfWeek} onChange={e => editShift(idx, { dayOfWeek: Number(e.target.value) })}>
+                        {DAYS.slice(1).map((day, i) => <option key={day} value={i + 1}>{day}</option>)}
+                      </Select>
+                    </Field>
+                    <Field label="Shift" htmlFor={`shift-${idx}`}>
+                      <Select id={`shift-${idx}`} value={sh.shiftName} onChange={e => editShift(idx, { shiftName: e.target.value })}>
+                        <option value="MORNING">Morning</option>
+                        <option value="EVENING">Evening</option>
+                        <option value="OTHER">Other</option>
+                      </Select>
+                    </Field>
+                    {['fromTime', 'toTime'].map(key => (
+                      <Field key={key} label={key === 'fromTime' ? 'Start time' : 'End time'} htmlFor={`${key}-${idx}`}>
+                        <Input id={`${key}-${idx}`} type="time" value={sh[key].slice(0, 5)}
+                          onChange={e => editShift(idx, { [key]: e.target.value })} />
+                      </Field>
                     ))}
-                    {shiftsDraft.length > 0 && (
-                      <div className="flex justify-end">
-                        <Button variant="primary" size="sm" onClick={() => setConfirmReplaceShifts(true)}>
-                          Replace All Shifts
-                        </Button>
-                      </div>
-                    )}
+                    <Field label="Valid from" htmlFor={`validFrom-${idx}`}>
+                      <Input id={`validFrom-${idx}`} type="date" value={sh.validFrom}
+                        onChange={e => editShift(idx, { validFrom: e.target.value })} />
+                    </Field>
+                    <Button variant="danger" size="sm" aria-label={`Remove shift ${idx + 1}`}
+                      onClick={() => setShiftsDraft(shiftRows.filter((_, i) => i !== idx))}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
-                )}
-              </div>
+                ))}
+              </section>
 
               {/* Leave */}
               <div className="space-y-3 border-t border-slate-200 pt-4">
@@ -508,9 +491,11 @@ export function InstructorsPage() {
       <ConfirmDialog
         open={confirmReplaceShifts}
         onOpenChange={setConfirmReplaceShifts}
-        title="Replace Instructor Shifts?"
-        description="This replaces the instructor's active weekly shifts with the rows above."
-        confirmLabel="Replace Shifts"
+        title="Save weekly shifts?"
+        description={shiftRows.length
+          ? 'This replaces the weekly schedule. Lessons outside the new shifts may be reassigned.'
+          : 'This removes every weekly shift. Upcoming lessons may be reassigned.'}
+        confirmLabel="Confirm Save"
         tone="warning"
         loading={shiftsMutation.isPending}
         onConfirm={() => shiftsMutation.mutate()}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, ShieldAlert, UserPlus, X } from 'lucide-react';
+import { CheckCircle2, RefreshCw, ShieldAlert, UserPlus, X } from 'lucide-react';
 import { DataTable } from '@/components/erp/DataTable';
 import { ErrorState } from '@/components/erp/States';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/context/ToastContext';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
+import { useDebounce } from '../hooks/useDebounce';
 
 const SCHOOL_ROLES = ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'];
 const ASSIGNABLE_ROLES = [...SCHOOL_ROLES, 'USER', 'ADMIN'];
@@ -107,11 +108,23 @@ export function UserRoleManager() {
   const { pushToast } = useToast();
   const [page, setPage] = useState(0);
   const [size] = useState(20);
+  const [search, setSearch] = useState('');
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [selectedRoles, setSelectedRoles] = useState({});
+  const debSearch = useDebounce(search, 300);
 
   const usersQuery = useQuery({
-    queryKey: ['owner', 'auth-users', { page, size }],
-    queryFn: ({ signal }) => ownerApi.listAuthUsers({ page, size }, signal),
+    queryKey: ['owner', 'auth-users', { page, size, pendingRole: pendingOnly, q: debSearch }],
+    queryFn: ({ signal }) =>
+      ownerApi.listAuthUsers(
+        {
+          page,
+          size,
+          pendingRole: pendingOnly || undefined,
+          q: debSearch.trim() || undefined,
+        },
+        signal,
+      ),
     retry: (failureCount, err) => {
       if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
         return false;
@@ -119,6 +132,22 @@ export function UserRoleManager() {
       return failureCount < 1;
     },
     placeholderData: (prev) => prev,
+  });
+
+  const verifyMut = useMutation({
+    mutationFn: (userId) => ownerApi.verifyAuthUserEmail(userId),
+    onSuccess: (updated) => {
+      pushToast({
+        title: 'Email verified',
+        description: `${updated.email} can now sign in.`,
+        tone: 'success',
+      });
+      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+    },
+    onError: (err) => {
+      const msg = err instanceof AppError ? err.message : 'Failed to verify email.';
+      pushToast({ title: 'Could not verify email', description: msg, tone: 'error' });
+    },
   });
 
   const grantMut = useMutation({
@@ -172,12 +201,31 @@ export function UserRoleManager() {
     {
       key: 'status',
       header: 'Status',
-      render: (u) => (
-        <div className="flex flex-wrap gap-1">
-          {u.enabled ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Disabled</Badge>}
-          {!u.emailVerified && <Badge tone="warning">Unverified</Badge>}
-        </div>
-      ),
+      render: (u) => {
+        const hasSchoolRole = (u.roles ?? []).some((role) => SCHOOL_ROLES.includes(role));
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            {u.enabled ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Disabled</Badge>}
+            {!hasSchoolRole && <Badge tone="warning">Needs role</Badge>}
+            {!u.emailVerified && (
+              <>
+                <Badge tone="warning">Unverified</Badge>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[11px]"
+                  disabled={verifyMut.isPending}
+                  onClick={() => verifyMut.mutate(u.id)}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  Verify email
+                </Button>
+              </>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'roles',
@@ -259,13 +307,15 @@ export function UserRoleManager() {
           <p className="text-xs text-slate-600">
             Grant or revoke school roles (<code>OWNER</code>, <code>STAFF</code>, <code>INSTRUCTOR</code>,{' '}
             <code>LEARNER</code>, <code>PARENT</code>) and auth roles (<code>USER</code>, <code>ADMIN</code>).
-            Changes apply on the user&apos;s next login or token refresh.
+            Users waiting on a role can click <strong>Recheck access</strong> right after assignment.
           </p>
         </div>
         <div className="flex items-center gap-2">
         {usersQuery.isSuccess && (
           <AddUser onCreated={(user) => {
             pushToast({ title: 'User created', description: user.email, tone: 'success' });
+            setPendingOnly(false);
+            setSearch('');
             setPage(Math.floor(pageInfo.totalItems / size));
             void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
           }} />
@@ -283,6 +333,47 @@ export function UserRoleManager() {
         </div>
       </div>
 
+      {!isAuthAdminDenied && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingOnly(false);
+                setPage(0);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                !pendingOnly ? 'bg-white text-black shadow-xs' : 'text-slate-600 hover:text-black'
+              }`}
+            >
+              All users
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingOnly(true);
+                setPage(0);
+              }}
+              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                pendingOnly ? 'bg-amber-100 text-amber-950 shadow-xs' : 'text-slate-600 hover:text-black'
+              }`}
+            >
+              Pending school role
+            </button>
+          </div>
+          <Input
+            aria-label="Search users by name or email"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
+            placeholder="Search by name or email…"
+            className="h-8 max-w-xs text-xs"
+          />
+        </div>
+      )}
+
       {isAuthAdminDenied ? (
         <div
           role="alert"
@@ -292,9 +383,9 @@ export function UserRoleManager() {
           <div>
             <p className="font-semibold">auth-service ADMIN role required</p>
             <p className="mt-0.5">
-              Your current login does not hold the <code>ADMIN</code> role in <code>auth-service</code>, so user
-              role assignment cannot be loaded. Sign in with an account that holds both <code>OWNER</code> and{' '}
-              <code>ADMIN</code> roles (or assign roles via <code>POST /admin/users/{'{id}'}/roles</code>).
+              Your current login does not hold an <code>ADMIN</code>, <code>OWNER</code>, or <code>STAFF</code>{' '}
+              role in <code>auth-service</code>, so user role assignment cannot be loaded. Sign in with an
+              authorized account or assign roles via <code>POST /admin/users/{'{id}'}/roles</code>.
             </p>
           </div>
         </div>

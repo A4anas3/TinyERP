@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
@@ -8,11 +9,18 @@ import { Button } from '@/components/ui/button';
 export function MissingSchoolRolePage() {
   const { authProfile, sessionNotice, status, recheckIdentity, logout } = useAuth();
   const navigate = useNavigate();
+  const [checking, setChecking] = useState(false);
 
   const handleRecheck = async () => {
-    const identity = await recheckIdentity();
-    if (identity?.role) {
-      navigate(getRoleHomePath(identity.role), { replace: true });
+    if (checking) return;
+    setChecking(true);
+    try {
+      const identity = await recheckIdentity();
+      if (identity?.role) {
+        navigate(getRoleHomePath(identity.role), { replace: true });
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -28,11 +36,11 @@ export function MissingSchoolRolePage() {
           <ShieldAlert className="h-6 w-6" aria-hidden="true" />
         </div>
         <h1 className="text-lg font-bold text-black">
-          {status === 'identity_error' ? 'Unable to verify access' : 'School access not assigned'}
+          {status === 'identity_error' ? 'Unable to verify access' : 'Waiting for admin role assignment'}
         </h1>
         <p className="mt-1.5 text-xs text-slate-700 sm:text-sm">
           {sessionNotice ||
-            'Your login succeeded, but your account does not yet have a FirstGear role (OWNER, STAFF, INSTRUCTOR, LEARNER, or PARENT).'}
+            'Your login succeeded, but an administrator has not yet assigned your FirstGear role (OWNER, STAFF, INSTRUCTOR, LEARNER, or PARENT). Once assigned, click Recheck access.'}
         </p>
         {authProfile?.email && (
           <p className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-black">
@@ -40,7 +48,7 @@ export function MissingSchoolRolePage() {
           </p>
         )}
         <div className="mt-5 flex w-full flex-col gap-2">
-          <Button type="button" variant="primary" size="md" onClick={() => void handleRecheck()}>
+          <Button type="button" variant="primary" size="md" loading={checking} onClick={() => void handleRecheck()}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Recheck access
           </Button>

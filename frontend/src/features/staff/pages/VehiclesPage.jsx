@@ -62,6 +62,7 @@ export function VehiclesPage() {
   const [bdOpen, setBdOpen] = useState(false);
   const [bdVehicleId, setBdVehicleId] = useState('');
   const [bdProblem, setBdProblem] = useState('');
+  const [blockedUntil, setBlockedUntil] = useState('');
   const [bdLocation, setBdLocation] = useState('');
   const [resolveBd, setResolveBd] = useState(null);
   const [resolveCost, setResolveCost] = useState('');
@@ -115,6 +116,8 @@ export function VehiclesPage() {
         signal,
       ),
     enabled: activeTab === 'breakdowns',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 15000,
     placeholderData: (prev) => prev,
   });
 
@@ -171,6 +174,7 @@ export function VehiclesPage() {
       staffApi.reportBreakdown({
         vehicleId: bdVehicleId,
         problem: bdProblem.trim(),
+        blockedUntil: blockedUntil ? datetimeLocalToIstIso(blockedUntil) : null,
         location: bdLocation.trim() || null,
       }),
     onSuccess: (bd) => {
@@ -182,6 +186,9 @@ export function VehiclesPage() {
       setBdOpen(false);
       setBdProblem('');
       setBdLocation('');
+      setBlockedUntil('');
+      void queryClient.invalidateQueries({ queryKey: ['scheduling'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.calls.all() });
       refreshFleet();
     },
     onError: (err) => pushToast({ tone: 'error', title: 'Breakdown report failed', description: errorDescription(err) }),
@@ -415,10 +422,11 @@ export function VehiclesPage() {
                 renderCard={(b) => ({
                   title: `${b.vehicleCode} · ${b.breakdownNo}`,
                   subtitle: b.problem,
-                  dateLabel: b.location ?? undefined,
+                  dateLabel: <>{b.location && b.location + " / "}Blocked until <DateTime value={b.blockedUntil} mode="datetime" /></>,
                   badges: (
                     <>
                       <Badge tone="neutral">Affected: {b.lessonsAffected ?? 0}</Badge>
+                      <Badge tone="success">Moved: {b.lessonsMoved ?? 0}</Badge>
                       <Badge tone={b.lessonsPending ? 'danger' : 'success'}>Pending: {b.lessonsPending ?? 0}</Badge>
                     </>
                   ),
@@ -511,11 +519,21 @@ export function VehiclesPage() {
                 {(vehiclesQuery.data?.items ?? []).map((v) => <option key={v.id} value={v.id}>{v.code} — {v.registrationNo}</option>)}
               </Select>
             </Field>
+            <Field label="Blocked until (IST, optional)">
+              <Input type="datetime-local" value={blockedUntil} onChange={e => setBlockedUntil(e.target.value)} />
+            </Field>
+            <p className="text-xs text-slate-600">Only booked lessons overlapping the block are reassigned. Leave blank for closing time (next day for reports from 7 PM).</p>
             <Field label="Problem" required><Textarea value={bdProblem} onChange={(e) => setBdProblem(e.target.value)} rows={3} /></Field>
             <Field label="Location"><Input value={bdLocation} onChange={(e) => setBdLocation(e.target.value)} /></Field>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setBdOpen(false)}>Cancel</Button>
-              <Button variant="danger" disabled={!bdVehicleId || !bdProblem.trim()} loading={reportBdMutation.isPending} onClick={() => reportBdMutation.mutate()}>Report</Button>
+              <Button variant="danger" disabled={!bdVehicleId || !bdProblem.trim()} loading={reportBdMutation.isPending} onClick={() => {
+                if (blockedUntil && Date.parse(datetimeLocalToIstIso(blockedUntil)) <= Date.now()) {
+                  pushToast({ tone: 'error', title: 'Choose a future block end time or leave it blank.' });
+                  return;
+                }
+                reportBdMutation.mutate();
+              }}>Report</Button>
             </div>
           </div>
         </DialogContent>

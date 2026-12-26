@@ -196,6 +196,13 @@ public class BreakdownService {
     }
 
     @Transactional(readOnly = true)
+    public BreakdownResponse currentReport(UUID id) {
+        Breakdown breakdown = findEntity(id);
+        boolean open = breakdown.getStatus() != BreakdownStatus.RESOLVED;
+        return breakdownMapper.toResponse(breakdown, open, open ? "BREAKDOWN" : null);
+    }
+
+    @Transactional(readOnly = true)
     public PageResponse<BreakdownResponse> listBreakdowns(
         UUID vehicleId,
         BreakdownStatus status,

@@ -53,7 +53,8 @@ public class LessonPlanService {
             }
             final Instant desired = BusinessTime.toInstant(cursor, req.preferredTime());
             List<FreeSlotResponse> slots = slotFinder.findSlots(
-                    pkg, pkg.getVehicleType(), cursor, cursor, req.instructorId(), null, null, true, false);
+                    pkg, pkg.getVehicleType(), cursor, cursor, req.instructorId(), Boolean.TRUE.equals(req.womanOnly()) ? Boolean.TRUE : null,
+                    null, true, false);
             FreeSlotResponse exact = slots.stream()
                     .filter(s -> s.fromAt().equals(desired))
                     .findFirst()

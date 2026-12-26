@@ -33,7 +33,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/admin/users")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN', 'OWNER', 'STAFF')")
 public class AdminUserController {
 
     private final AdminUserService adminUserService;
@@ -50,10 +50,12 @@ public class AdminUserController {
     @GetMapping
     public ResponseEntity<AdminUserPageResponse> listUsers(
             @RequestParam(required = false) Boolean enabled,
+            @RequestParam(defaultValue = "false") boolean pendingRole,
+            @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "" + AdminUserService.DEFAULT_PAGE_SIZE) int size
     ) {
-        return ResponseEntity.ok(adminUserService.listUsers(enabled, page, size));
+        return ResponseEntity.ok(adminUserService.listUsers(enabled, pendingRole, q, page, size));
     }
 
     @GetMapping("/{id}")
@@ -69,6 +71,15 @@ public class AdminUserController {
     ) {
         UUID actingAdminId = extractUserId(jwt);
         return ResponseEntity.ok(adminUserService.updateUserStatus(id, request.enabled(), actingAdminId));
+    }
+
+    @PatchMapping("/{id}/verify-email")
+    public ResponseEntity<UserRolesResponse> verifyEmail(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        UUID actingAdminId = extractUserId(jwt);
+        return ResponseEntity.ok(adminUserService.verifyUserEmail(id, actingAdminId));
     }
 
     @DeleteMapping("/{id}")

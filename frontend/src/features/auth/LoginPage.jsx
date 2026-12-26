@@ -3,7 +3,7 @@ import { AlertCircle, BriefcaseBusiness, Car, GraduationCap, KeyRound, ShieldChe
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { AuthLayout } from '@/layouts/AuthLayout';
-import { getRoleHomePath } from '@/permissions/permissions';
+import { getLoginDestination } from '@/permissions/permissions';
 import { AppError } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/field';
@@ -37,11 +37,7 @@ export function LoginPage() {
         return;
       }
       const from = (location.state)?.from?.pathname;
-      if (from && from !== '/login' && from !== '/account-pending') {
-        navigate(from, { replace: true });
-      } else {
-        navigate(getRoleHomePath(role), { replace: true });
-      }
+      navigate(getLoginDestination(role, from), { replace: true });
     },
     [location.state, navigate],
   );

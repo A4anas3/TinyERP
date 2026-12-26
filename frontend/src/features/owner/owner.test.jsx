@@ -10,6 +10,8 @@ import { validateSettingValue } from './config/settingsConfig';
 import { useDebounce } from './hooks/useDebounce';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
 import { PayrollPage } from './pages/PayrollPage';
+import { InstructorRatesPage } from './pages/InstructorRatesPage';
+import { staffApi } from '../staff/api';
 import { ownerApi } from './api';
 
 let mockUser = {
@@ -49,6 +51,15 @@ describe('WP9 Owner module', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     setRole('OWNER');
+  });
+
+  it('opens rate history for a linked instructor outside the current page', async () => {
+    vi.spyOn(ownerApi, 'listInstructors').mockResolvedValue({ items: [], totalItems: 0 });
+    vi.spyOn(staffApi, 'getInstructor').mockResolvedValue({ id: 'i-42', fullName: 'Test Tutor' });
+    const rates = vi.spyOn(ownerApi, 'listInstructorRates').mockResolvedValue([]);
+    renderWithProviders(<InstructorRatesPage />, '/owner/rates?instructorId=i-42');
+    expect(await screen.findByText(/Pay Rate History.*Test Tutor/)).toBeInTheDocument();
+    expect(rates.mock.calls[0][0]).toBe('i-42');
   });
 
   describe('useDebounce', () => {
@@ -268,6 +279,47 @@ describe('WP9 Owner module', () => {
 
       expect(await screen.findByText('auth-service ADMIN role required')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Add User' })).not.toBeInTheDocument();
+    });
+
+    it('filters pending school roles and verifies unverified email', async () => {
+      const listSpy = vi.spyOn(ownerApi, 'listAuthUsers').mockResolvedValue({
+        items: [
+          {
+            id: 'u-99',
+            email: 'pending@firstgear.in',
+            fullName: 'Pending User',
+            emailVerified: false,
+            enabled: true,
+            roles: ['USER'],
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+      });
+      const verifySpy = vi.spyOn(ownerApi, 'verifyAuthUserEmail').mockResolvedValue({
+        id: 'u-99',
+        email: 'pending@firstgear.in',
+        fullName: 'Pending User',
+        emailVerified: true,
+        enabled: true,
+        roles: ['USER'],
+      });
+
+      renderWithProviders(<UserRoleManager />, '/owner/users');
+
+      expect((await screen.findAllByText('Needs role')).length).toBeGreaterThan(0);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Verify email' })[0]);
+      await waitFor(() => expect(verifySpy).toHaveBeenCalledWith('u-99'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pending school role' }));
+      await waitFor(() =>
+        expect(listSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ page: 0, size: 20, pendingRole: true }),
+          expect.anything(),
+        ),
+      );
     });
   });
 });

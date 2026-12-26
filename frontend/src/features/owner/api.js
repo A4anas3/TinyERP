@@ -249,4 +249,10 @@ export const ownerApi = {
       method: 'DELETE',
       mode: 'auth',
     }),
+
+  verifyAuthUserEmail: (userId) =>
+    request(`/admin/users/${enc(userId)}/verify-email`, {
+      method: 'PATCH',
+      mode: 'auth',
+    }),
 };

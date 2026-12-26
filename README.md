@@ -286,7 +286,7 @@ docker compose up -d                       # starts postgres, auth-service, driv
 - Each service receives its own `DB_URL` pointing to `postgres:5432` (D2). Host runs use `AUTH_DB_URL` and `APP_DB_URL` from `.env`.
 - Uploaded files are persisted in the named Docker volume `driving_school_files` (`/app/data/private-storage`).
 - Every published port is configurable in `.env` (`DB_PORT`, `AUTH_PORT`, `APP_PORT`, `FRONTEND_PORT`, `MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT`). On a shared server where default ports are busy, uncomment the `8211`-range block in `.env.example` (e.g. `APP_PORT=8211`, `AUTH_PORT=8212`, `FRONTEND_PORT=8213`, `DB_PORT=5434`).
-- Add `--profile dev` to include Mailpit (if sending mail from Compose, set `BREVO_SMTP_HOST=mailpit`, `BREVO_SMTP_PORT=1025`).
+- Auth emails use HTTPS. Set `BREVO_API_KEY` and a verified `MAIL_FROM` in the auth process environment. Mailpit is optional for driving-school SMTP.
 - **Assumption (frontend):** `docker/frontend.Dockerfile` targets the React + Vite layout in [section 9](#9-frontend-plan). Until WP7 merges `frontend/`, run `docker compose up -d postgres auth-service driving-school`.
 - Dockerfiles live under `docker/` (`auth-service.Dockerfile`, `driving-school.Dockerfile`, `frontend.Dockerfile`). `auth-service/` is not modified.
 - Note: on this shared host, leftover container `fgtest-pg` (port `55432`) was reported running (D10) — ask its owner before removing it.

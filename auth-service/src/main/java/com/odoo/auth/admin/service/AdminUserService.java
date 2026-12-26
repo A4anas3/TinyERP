@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
  * {@code refresh_tokens}, and {@code email_tokens}.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN', 'OWNER', 'STAFF')")
 public class AdminUserService {
 
     public static final int DEFAULT_PAGE_SIZE = 20;
@@ -87,6 +87,16 @@ public class AdminUserService {
      */
     @Transactional(readOnly = true)
     public AdminUserPageResponse listUsers(Boolean enabled, int page, int size) {
+        return listUsers(enabled, false, null, page, size);
+    }
+
+    /**
+     * Returns a paginated list of users sorted by {@code createdAt} ascending (with {@code id}
+     * tie-breaker), optionally filtered at the database level by {@code enabled}, users missing a
+     * school role ({@code pendingRole}), and case-insensitive email/name search ({@code query}).
+     */
+    @Transactional(readOnly = true)
+    public AdminUserPageResponse listUsers(Boolean enabled, boolean pendingRole, String query, int page, int size) {
         if (page < 0) {
             throw new BadRequestException("Page index must be 0 or greater.");
         }
@@ -94,10 +104,19 @@ public class AdminUserService {
             throw new BadRequestException("Page size must be between 1 and " + MAX_PAGE_SIZE + ".");
         }
 
+        String searchPattern = toLikePattern(query);
         Pageable pageable = PageRequest.of(page, size, USERS_SORT);
-        Page<UUID> idPage = (enabled == null)
-                ? userRepository.findAllIds(pageable)
-                : userRepository.findIdsByEnabled(enabled, pageable);
+        Page<UUID> idPage = (!pendingRole && searchPattern.isEmpty())
+                ? ((enabled == null)
+                        ? userRepository.findAllIds(pageable)
+                        : userRepository.findIdsByEnabled(enabled, pageable))
+                : userRepository.findFilteredIds(
+                        enabled != null,
+                        Boolean.TRUE.equals(enabled),
+                        pendingRole,
+                        searchPattern,
+                        pageable
+                );
 
         if (idPage.isEmpty()) {
             return new AdminUserPageResponse(
@@ -190,6 +209,35 @@ public class AdminUserService {
         userRepository.delete(user);
         userRepository.flush();
         log.info("Admin {} permanently deleted user {}.", actingAdminId, targetUserId);
+    }
+
+    /**
+     * Marks a user's email address as verified. Idempotent when already verified.
+     */
+    @Transactional
+    public UserRolesResponse verifyUserEmail(UUID targetUserId, UUID actingAdminId) {
+        requireActingAdmin(actingAdminId);
+
+        User user = userRepository.findWithRolesById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (!user.isEmailVerified()) {
+            user.setEmailVerified(true);
+            userRepository.saveAndFlush(user);
+            log.info("Admin {} verified email for user {}.", actingAdminId, targetUserId);
+        }
+        return UserRolesResponse.from(user);
+    }
+
+    private static String toLikePattern(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return "";
+        }
+        String escaped = rawQuery.trim().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     private static void requireActingAdmin(UUID actingAdminId) {

@@ -39,7 +39,9 @@ public class BreakdownController {
     public ResponseEntity<BreakdownResponse> reportBreakdown(
         @Valid @RequestBody ReportBreakdownRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(breakdownService.reportBreakdown(request));
+        // Reassignments run synchronously after the reporting transaction commits.
+        BreakdownResponse report = breakdownService.reportBreakdown(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(breakdownService.currentReport(report.id()));
     }
 
     @GetMapping("/mine")

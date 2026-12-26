@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, FileText, Star, Upload } from 'lucide-react';
+import { resolveApiUrl } from '@/config/env';
 import { queryKeys } from '@/lib/queryKeys';
 import { useToast } from '@/context/ToastContext';
 import { Badge } from '@/components/ui/badge';
@@ -280,7 +281,7 @@ export function LearnerProfilePage() {
                   </div>
                   {doc.downloadUrl && (
                     <a
-                      href={doc.downloadUrl}
+                      href={resolveApiUrl(doc.downloadUrl, 'school')}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"

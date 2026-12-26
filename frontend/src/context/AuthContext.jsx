@@ -97,9 +97,11 @@ export function AuthProvider({ children }) {
 
         if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
           // Auth account may be valid but lacks a school role — do NOT trigger refresh loop!
+          let confirmedProfile = null;
           if (!options?.skipAuthProfile) {
             try {
               const profile = await authService.me();
+              confirmedProfile = profile;
               if (epoch === getSessionEpoch()) {
                 setAuthProfile(profile);
               }
@@ -110,7 +112,9 @@ export function AuthProvider({ children }) {
           setUser(null);
           setStatus('missing_school_role');
           setSessionNotice(
-            err.message || 'Your account does not have an assigned FirstGear school role yet.',
+            confirmedProfile
+              ? 'Your account is waiting for an administrator to assign a school role (OWNER, STAFF, INSTRUCTOR, LEARNER, or PARENT). Once assigned, click Recheck access.'
+              : err.message || 'Your account does not have an assigned FirstGear school role yet.',
           );
           return null;
         }
@@ -193,8 +197,17 @@ export function AuthProvider({ children }) {
   }, [resetLocalSession]);
 
   const recheckIdentity = useCallback(async () => {
+    if (!isDevManualToken && getRefreshToken()) {
+      const epoch = getSessionEpoch();
+      const refreshed = await refreshSessionOnce({ recheckIdentity: false });
+      if (epoch !== getSessionEpoch()) return null;
+      if (!refreshed) {
+        resetLocalSession('Unable to restore your session. Please sign in again.');
+        return null;
+      }
+    }
     return loadSchoolIdentity({ skipAuthProfile: isDevManualToken });
-  }, [isDevManualToken, loadSchoolIdentity]);
+  }, [isDevManualToken, loadSchoolIdentity, resetLocalSession]);
 
   const clearSessionNotice = useCallback(() => {
     setSessionNotice(null);

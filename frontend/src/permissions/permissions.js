@@ -15,6 +15,16 @@ export function resolvePrimaryRole(roles) {
   return null;
 }
 
+export function getLoginDestination(role, from) {
+  const home = getRoleHomePath(role);
+  if (!home) return '/account-pending';
+  const area = home.split('/')[1];
+  if (from === '/notifications' || from === '/' + area || from?.startsWith('/' + area + '/')) {
+    return from;
+  }
+  return home;
+}
+
 export function getRoleHomePath(role) {
   switch (role) {
     case 'OWNER':
@@ -60,6 +70,7 @@ export const MENU_ACCESS = {
   notifications: ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'],
   reports: ['OWNER'],
   settings: ['OWNER'],
+  users: ['OWNER', 'STAFF'],
 };
 
 export const ACTION_ACCESS = {
@@ -299,6 +310,17 @@ export const MENU_ITEMS = [
     order: 130,
     icon: 'settings',
     allowedRoles: ['OWNER'],
+  },
+
+  {
+    id: 'staff-users',
+    menuKey: 'users',
+    label: 'Roles & Access',
+    path: '/staff/users',
+    group: 'system',
+    order: 135,
+    icon: 'user-check',
+    allowedRoles: ['STAFF'],
   },
 
   // INSTRUCTOR workspace

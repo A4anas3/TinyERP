@@ -1,3 +1,4 @@
+import { resolveApiUrl } from '@/config/env';
 import { useRef, useState } from 'react';
 import { CheckCircle2, FileText, Upload } from 'lucide-react';
 import { fileService, validateUploadFile } from '@/services/files';
@@ -90,7 +91,7 @@ export function FileField({
 
         {existingPreviewUrl && !uploadedName && (
           <a
-            href={existingPreviewUrl}
+            href={resolveApiUrl(existingPreviewUrl, 'school')}
             target="_blank"
             rel="noopener noreferrer"
             className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"

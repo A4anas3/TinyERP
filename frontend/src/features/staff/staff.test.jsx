@@ -8,6 +8,7 @@ import { useDebounce } from './hooks/useDebounce';
 import { NON_SALARY_EXPENSE_CATEGORIES } from './types';
 import { staffApi } from './api';
 import { InstructorsPage } from './pages/InstructorsPage';
+import { EnquiriesPage } from './pages/EnquiriesPage';
 import { CallsPage } from './pages/CallsPage';
 import { BillingPage } from './pages/BillingPage';
 
@@ -38,6 +39,37 @@ describe('WP8 staff hooks & safety guards', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('shows Lost enquiries and restores populated stages when cleared', async () => {
+    vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+    vi.spyOn(staffApi, 'listEnquiries').mockImplementation(async ({ status }) => ({
+      page: 0, size: 20, totalItems: 1, totalPages: 1,
+      items: [{ id: 'e1', enquiryNo: 'E1', fullName: 'Test Lead', phone: '1234567890',
+        vehicleType: 'CAR', status: status || 'NEW', source: 'CALL' }],
+    }));
+    renderWithProviders(<EnquiriesPage />, '/staff/enquiries?status=LOST');
+    expect(await screen.findByText('Test Lead')).toBeInTheDocument();
+    expect(screen.getByLabelText('Lost stage')).toBeInTheDocument();
+    expect(screen.queryByLabelText('New stage')).toBeNull();
+    await userEvent.click(screen.getByText('Clear all'));
+    expect(await screen.findByLabelText('New stage')).toBeInTheDocument();
+  });
+
+  it('keeps a page of converted and lost cards visible without empty leading stages', async () => {
+    vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+    vi.spyOn(staffApi, 'listEnquiries').mockResolvedValue({
+      page: 0, size: 20, totalItems: 140, totalPages: 7,
+      items: Array.from({ length: 20 }, (_, i) => ({
+        id: String(i), enquiryNo: 'E' + i, fullName: 'Lead ' + i, phone: '1234567890',
+        vehicleType: 'CAR', status: i === 19 ? 'LOST' : 'CONVERTED', source: 'CALL',
+      })),
+    });
+    renderWithProviders(<EnquiriesPage />, '/staff/enquiries');
+    expect(await screen.findByLabelText('Converted stage')).toBeInTheDocument();
+    expect(screen.getByLabelText('Lost stage')).toBeInTheDocument();
+    expect(screen.queryByText('No records')).toBeNull();
+    expect(screen.getAllByRole('article')).toHaveLength(20);
   });
 
   it('useDebounce waits 300ms and discards intermediate values', () => {
@@ -146,6 +178,33 @@ describe('WP8 staff hooks & safety guards', () => {
       expect(screen.getAllByText('Ravi Kumar').length).toBeGreaterThan(0);
     });
     expect(screen.queryByRole('link', { name: /Rates/i })).not.toBeInTheDocument();
+  });
+
+  it('adds consecutive shifts, blocks overlaps and saves the confirmed schedule', async () => {
+    const user = userEvent.setup();
+    const tutor = { id: 'i1', code: 'AMIT', fullName: 'Test Instructor', active: true, shifts: [] };
+    vi.spyOn(staffApi, 'listInstructors').mockResolvedValue({ items: [tutor], page: 0, size: 20, totalItems: 1, totalPages: 1 });
+    vi.spyOn(staffApi, 'getInstructor').mockResolvedValue(tutor);
+    vi.spyOn(staffApi, 'listInstructorLeave').mockResolvedValue([]);
+    const save = vi.spyOn(staffApi, 'setInstructorShifts').mockImplementation(async (_, shifts) => ({ ...tutor, shifts }));
+    renderWithProviders(<InstructorsPage />, '/staff/instructors');
+    await user.click((await screen.findAllByText('Test Instructor'))[0]);
+    const button = await screen.findByRole('button', { name: 'Save Shifts' });
+    expect(button).toBeDisabled();
+    const add = screen.getByText('Add Shift Row');
+    await user.click(add);
+    await user.click(add);
+    const days = screen.getAllByLabelText('Day');
+    expect(days[1]).toHaveValue('2');
+    await user.selectOptions(days[1], '1');
+    expect(button).toBeDisabled();
+    await user.selectOptions(days[1], '2');
+    await user.click(button);
+    await user.click(await screen.findByText('Confirm Save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('i1', [
+      expect.objectContaining({ dayOfWeek: 1 }), expect.objectContaining({ dayOfWeek: 2 }),
+    ]));
+    expect(button).toBeDisabled();
   });
 
   it('CallsPage handles 204 No calls waiting on Next Call', async () => {

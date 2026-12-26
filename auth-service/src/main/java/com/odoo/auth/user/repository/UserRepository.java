@@ -33,6 +33,40 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     )
     Page<UUID> findIdsByEnabled(@Param("enabled") boolean enabled, Pageable pageable);
 
+    @Query(
+            value = """
+                    SELECT u.id FROM User u
+                    WHERE (:filterEnabled = false OR u.enabled = :enabled)
+                      AND (:pendingOnly = false OR NOT EXISTS (
+                          SELECT 1 FROM User u2 JOIN u2.roles r
+                          WHERE u2.id = u.id
+                            AND r.name IN ('OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT')
+                      ))
+                      AND (:searchPattern = ''
+                           OR LOWER(u.email) LIKE :searchPattern ESCAPE '\\'
+                           OR LOWER(COALESCE(u.fullName, '')) LIKE :searchPattern ESCAPE '\\')
+                    """,
+            countQuery = """
+                    SELECT COUNT(u) FROM User u
+                    WHERE (:filterEnabled = false OR u.enabled = :enabled)
+                      AND (:pendingOnly = false OR NOT EXISTS (
+                          SELECT 1 FROM User u2 JOIN u2.roles r
+                          WHERE u2.id = u.id
+                            AND r.name IN ('OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT')
+                      ))
+                      AND (:searchPattern = ''
+                           OR LOWER(u.email) LIKE :searchPattern ESCAPE '\\'
+                           OR LOWER(COALESCE(u.fullName, '')) LIKE :searchPattern ESCAPE '\\')
+                    """
+    )
+    Page<UUID> findFilteredIds(
+            @Param("filterEnabled") boolean filterEnabled,
+            @Param("enabled") boolean enabled,
+            @Param("pendingOnly") boolean pendingOnly,
+            @Param("searchPattern") String searchPattern,
+            Pageable pageable
+    );
+
     @EntityGraph(attributePaths = "roles")
     List<User> findWithRolesByIdIn(Collection<UUID> ids);
 

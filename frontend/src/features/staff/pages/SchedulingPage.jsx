@@ -76,7 +76,7 @@ export function SchedulingPage() {
   const [slotTo, setSlotTo] = useState(addDaysDateOnly(todayIst(), 6));
   const [womanOnly, setWomanOnly] = useState(false);
   const [acceptExtraCharge, setAcceptExtraCharge] = useState(false);
-  const [planPreview, setPlanPreview] = useState(null);
+  const [previewResult, setPlanPreview] = useState(null);
   const [planCount, setPlanCount] = useState('5');
   const [planTime, setPlanTime] = useState('07:00');
 
@@ -93,6 +93,7 @@ export function SchedulingPage() {
   const [bookLearnerId, setBookLearnerId] = useState('');
 
   const timetableQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.timetable(dateParam),
     queryFn: ({ signal }) => staffApi.getTimetable(dateParam, signal),
     enabled: activeTab === 'calendar',
@@ -112,6 +113,7 @@ export function SchedulingPage() {
   );
 
   const lessonsQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.lessons(lessonParams),
     queryFn: ({ signal }) => staffApi.listLessons(lessonParams, signal),
     enabled: activeTab === 'lessons',
@@ -119,18 +121,21 @@ export function SchedulingPage() {
   });
 
   const lessonDetailQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.lessonDetail(selectedLessonId ?? ''),
     queryFn: ({ signal }) => staffApi.getLesson(selectedLessonId, signal),
     enabled: Boolean(selectedLessonId),
   });
 
   const attentionQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.needsAttention(),
     queryFn: ({ signal }) => staffApi.getNeedsAttentionLessons(signal),
     enabled: activeTab === 'attention',
   });
 
   const unconfirmedQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.unconfirmed(dateParam),
     queryFn: ({ signal }) => staffApi.getUnconfirmedLessons(dateParam, signal),
     enabled: activeTab === 'attention',
@@ -145,6 +150,7 @@ export function SchedulingPage() {
   const selectedPkg = packagesQuery.data?.items.find((p) => p.id === (slotPackageId || packageIdParam));
 
   const slotsQuery = useQuery({
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.scheduling.slots({
       learnerId: selectedPkg?.learnerId,
       vehicleType: selectedPkg?.vehicleType,
@@ -237,6 +243,8 @@ export function SchedulingPage() {
     onError: handleSlotTaken,
   });
 
+  const planKey = JSON.stringify([selectedPkg?.id, slotFrom, planTime, planCount, womanOnly]);
+  const planPreview = previewResult?.key === planKey ? previewResult.plan : null;
   const planPreviewMutation = useMutation({
     mutationFn: () => {
       if (!selectedPkg) throw new Error('Select a package first.');
@@ -245,10 +253,11 @@ export function SchedulingPage() {
         startOn: slotFrom,
         daysOfWeek: [1, 2, 3, 4, 5, 6],
         preferredTime: planTime,
+        womanOnly: womanOnly || undefined,
         count: Number(planCount) || 5,
       });
     },
-    onSuccess: (plan) => setPlanPreview(plan),
+    onSuccess: (plan, key) => setPlanPreview({ plan, key }),
     onError: (err) => pushToast({ tone: 'error', title: 'Preview failed', description: errorDescription(err) }),
   });
 
@@ -596,7 +605,7 @@ export function SchedulingPage() {
                   <Field label="Preferred Time">
                     <Input type="time" value={planTime} onChange={(e) => setPlanTime(e.target.value)} />
                   </Field>
-                  <Button variant="secondary" size="sm" loading={planPreviewMutation.isPending} onClick={() => planPreviewMutation.mutate()}>
+                  <Button variant="secondary" size="sm" loading={planPreviewMutation.isPending} onClick={() => planPreviewMutation.mutate(planKey)}>
                     <CalendarPlus className="h-3.5 w-3.5" /> Preview Multi-day Plan
                   </Button>
                   {planPreview && (

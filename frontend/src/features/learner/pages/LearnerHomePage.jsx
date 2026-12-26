@@ -1,3 +1,4 @@
+import { summarizePackages } from '../summarizePackages';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -29,6 +30,8 @@ export function LearnerHomePage() {
   });
 
   const packagesQuery = useQuery({
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
     queryKey: queryKeys.me.packages(),
     queryFn: ({ signal }) => learnerApi.getMyPackages(signal),
   });
@@ -44,7 +47,8 @@ export function LearnerHomePage() {
     queryFn: ({ signal }) => learnerApi.getMyAccount(signal),
   });
 
-  const primaryVehicle = packagesQuery.data?.[0]?.vehicleType;
+  const { activePackages, totals } = summarizePackages(packagesQuery.data);
+  const primaryVehicle = activePackages[0]?.vehicleType;
   const progressQuery = useQuery({
     queryKey: queryKeys.me.progress(primaryVehicle),
     queryFn: ({ signal }) => learnerApi.getMyProgress(primaryVehicle, signal),
@@ -74,7 +78,6 @@ export function LearnerHomePage() {
   }
 
   const learner = learnerQuery.data;
-  const activePackages = packagesQuery.data ?? [];
   const upcomingLessons = (lessonsQuery.data?.items ?? []).filter(
     (l) => l.status === 'BOOKED' || l.status === 'IN_PROGRESS' || l.status === 'NEEDS_REASSIGNMENT',
   );
@@ -171,9 +174,11 @@ export function LearnerHomePage() {
       {/* KPI summary */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard
-          label="Lessons Left"
-          value={learner?.lessonsRemaining ?? 0}
-          sublabel={`${learner?.lessonsUsed ?? 0} of ${learner?.lessonsTotal ?? 0} used`}
+          label="Lessons Left to Book"
+          value={packagesQuery.data ? totals.left : '—'}
+          sublabel={packagesQuery.data
+            ? `${totals.used} of ${totals.total} used · ${totals.booked} booked`
+            : packagesQuery.isError ? 'Packages unavailable' : 'Loading packages...'}
           icon={<CalendarClock className="h-4 w-4" aria-hidden="true" />}
           to="/learner/lessons"
           tone="primary"
