@@ -1,0 +1,49 @@
+package com.firstgear.learner.repository;
+
+import com.firstgear.learner.entity.LicenceCase;
+import com.firstgear.learner.entity.LicenceStage;
+import com.firstgear.learner.entity.VehicleType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface LicenceCaseRepository extends JpaRepository<LicenceCase, UUID> {
+
+    Optional<LicenceCase> findByLearnerIdAndVehicleType(UUID learnerId, VehicleType vehicleType);
+
+    List<LicenceCase> findByLearnerId(UUID learnerId);
+
+    @Query("""
+            SELECT lc FROM LicenceCase lc
+            WHERE (:stage IS NULL OR lc.stage = :stage)
+              AND (:expiresOnOrBefore IS NULL OR (lc.llExpiresOn IS NOT NULL AND lc.llExpiresOn <= :expiresOnOrBefore
+                   AND lc.stage NOT IN (com.firstgear.learner.entity.LicenceStage.PASSED,
+                                        com.firstgear.learner.entity.LicenceStage.DL_ISSUED,
+                                        com.firstgear.learner.entity.LicenceStage.CLOSED)))
+            """)
+    Page<LicenceCase> search(@Param("stage") LicenceStage stage,
+                             @Param("expiresOnOrBefore") LocalDate expiresOnOrBefore,
+                             Pageable pageable);
+
+    @Query("""
+            SELECT lc FROM LicenceCase lc
+            WHERE lc.llExpiresOn IS NOT NULL
+              AND lc.stage NOT IN :excludedStages
+            """)
+    List<LicenceCase> findActiveWithExpiry(@Param("excludedStages") Collection<LicenceStage> excludedStages);
+
+    @Query("""
+            SELECT lc FROM LicenceCase lc
+            WHERE lc.dlEligibleOn = :today
+              AND lc.stage = com.firstgear.learner.entity.LicenceStage.LL_ISSUED
+            """)
+    List<LicenceCase> findNewlyEligibleForDlTest(@Param("today") LocalDate today);
+}

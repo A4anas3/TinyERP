@@ -1,0 +1,91 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: driving-school
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/driving_school}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      connection-init-sql: "SET TIME ZONE 'Asia/Kolkata'"
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Kolkata
+        format_sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    schemas: common,learner,fleet,training,finance
+    default-schema: common
+    create-schemas: true
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+
+  jackson:
+    time-zone: Asia/Kolkata
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    persist-authorization: true
+
+app:
+  business-timezone: Asia/Kolkata
+  frontend-url: ${FRONTEND_URL:http://localhost:3000}
+
+  security:
+    jwks-uri: ${AUTH_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${AUTH_ISSUER:http://localhost:8081}
+    # Optional: only enforced when non-blank (auth-service does not emit aud by default).
+    audience: ${AUTH_AUDIENCE:}
+    # Dot-delimited claim path holding role(s). Supports auth-service "roles" array
+    # or Supabase-style "app_metadata.role". user_metadata.* is explicitly rejected.
+    role-claim-path: ${AUTH_ROLE_CLAIM_PATH:roles}
+    # Optional HS256 fallback secret for local/test environments when jwks-uri is blank.
+    hmac-secret: ${AUTH_HMAC_SECRET:}
+    allowed-origins:
+      - ${FRONTEND_URL:http://localhost:3000}
+
+  storage:
+    root-dir: ${STORAGE_ROOT_DIR:./data/private-storage}
+    signing-secret: ${STORAGE_SIGNING_SECRET:change-this-in-production-min-32-chars-secret-key}
+    upload-url-ttl-seconds: ${STORAGE_UPLOAD_TTL_SECONDS:900}
+    download-url-ttl-seconds: ${STORAGE_DOWNLOAD_TTL_SECONDS:300}
+    max-file-size-bytes: 10485760
+
+  notifications:
+    poll-interval-ms: ${NOTIFICATION_POLL_INTERVAL_MS:60000}
+    max-attempts: 3
+    batch-size: 50
+    sse-timeout-ms: 1800000
+
+  learner:
+    form-link-ttl-hours: 48
+    form-version: "2026.1"
+    licence-reminder-cron: ${LICENCE_REMINDER_CRON:0 0 8 * * *}

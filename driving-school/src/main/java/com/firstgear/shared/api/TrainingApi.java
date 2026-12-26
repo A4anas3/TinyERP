@@ -1,0 +1,57 @@
+package com.firstgear.shared.api;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Synchronous cross-module contract implemented by the training module.
+ * StubTrainingApi throws FeatureNotAvailableException until training is added.
+ */
+public interface TrainingApi {
+
+    BookedTrialResult bookTrial(BookTrialCommand command);
+
+    void cancelTrial(UUID trialLessonId, String reason);
+
+    ReservedTestCarResult reserveTestCar(ReserveTestCarCommand command);
+
+    void releaseTestCar(UUID testLessonId, String reason);
+
+    record BookTrialCommand(
+            UUID enquiryId,
+            String learnerName,
+            String learnerPhone,
+            String vehicleType,
+            Instant startsAt,
+            boolean wantsWomanInstructor,
+            boolean pickupRequired,
+            String pickupAddress
+    ) {
+    }
+
+    record BookedTrialResult(
+            UUID trialLessonId,
+            Instant startsAt,
+            String instructorName,
+            String status
+    ) {
+    }
+
+    record ReserveTestCarCommand(
+            UUID rtoTestId,
+            UUID licenceCaseId,
+            UUID learnerId,
+            String learnerName,
+            String vehicleType,
+            Instant slotAt,
+            String rtoOffice
+    ) {
+    }
+
+    record ReservedTestCarResult(
+            UUID vehicleId,
+            String vehicleCode,
+            UUID testLessonId
+    ) {
+    }
+}
