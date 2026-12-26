@@ -2,9 +2,11 @@ package com.firstgear.learner.controller;
 
 import com.firstgear.learner.dto.request.AddFollowUpRequest;
 import com.firstgear.learner.dto.request.BookTrialRequest;
+import com.firstgear.learner.dto.request.CancelTrialRequest;
 import com.firstgear.learner.dto.request.ConvertEnquiryRequest;
 import com.firstgear.learner.dto.request.CreateEnquiryRequest;
 import com.firstgear.learner.dto.request.MarkEnquiryLostRequest;
+import com.firstgear.learner.dto.request.ReopenEnquiryRequest;
 import com.firstgear.learner.dto.request.UpdateEnquiryRequest;
 import com.firstgear.learner.dto.response.EnquiryDetailResponse;
 import com.firstgear.learner.dto.response.EnquirySummaryResponse;
@@ -81,6 +83,12 @@ public class EnquiryController {
         return enquiryService.bookTrial(id, request);
     }
 
+    @PostMapping("/{id}/trial/cancel")
+    public EnquiryDetailResponse cancelTrial(@PathVariable UUID id,
+                                             @Valid @RequestBody(required = false) CancelTrialRequest request) {
+        return enquiryService.cancelTrial(id, request);
+    }
+
     @PostMapping("/{id}/convert")
     public LearnerDetailResponse convert(@PathVariable UUID id,
                                          @Valid @RequestBody(required = false) ConvertEnquiryRequest request) {
@@ -91,5 +99,11 @@ public class EnquiryController {
     public EnquiryDetailResponse markLost(@PathVariable UUID id,
                                           @Valid @RequestBody MarkEnquiryLostRequest request) {
         return enquiryService.markLost(id, request);
+    }
+
+    @PostMapping("/{id}/reopen")
+    public EnquiryDetailResponse reopen(@PathVariable UUID id,
+                                        @Valid @RequestBody ReopenEnquiryRequest request) {
+        return enquiryService.reopen(id, request);
     }
 }

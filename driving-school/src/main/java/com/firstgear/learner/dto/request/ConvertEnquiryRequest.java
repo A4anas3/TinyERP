@@ -8,6 +8,7 @@ import java.time.LocalDate;
 
 public record ConvertEnquiryRequest(
         LocalDate dateOfBirth,
+        @Email @Size(max = 150) String email,
         @Size(max = 30) String gender,
         @Size(max = 300) String address,
         @Size(max = 120) String parentName,
@@ -15,4 +16,13 @@ public record ConvertEnquiryRequest(
         @Email @Size(max = 150) String parentEmail,
         Boolean parentCanView
 ) {
+    public ConvertEnquiryRequest(LocalDate dateOfBirth,
+                                 String gender,
+                                 String address,
+                                 String parentName,
+                                 String parentPhone,
+                                 String parentEmail,
+                                 Boolean parentCanView) {
+        this(dateOfBirth, null, gender, address, parentName, parentPhone, parentEmail, parentCanView);
+    }
 }

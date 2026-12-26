@@ -3,6 +3,7 @@ package com.firstgear.learner.dto.response;
 import com.firstgear.learner.entity.LearnerStatus;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -20,6 +21,10 @@ public record ChildSummaryResponse(
         Integer lessonsRemaining,
         BigDecimal feeDue,
         String licenceStage,
-        LocalDate llExpiresOn
+        LocalDate llExpiresOn,
+        Instant nextTestAt,
+        String nextTestType,
+        Boolean mockReady,
+        Integer mockLastScore
 ) {
 }

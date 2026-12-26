@@ -21,6 +21,7 @@ public record LearnerSummaryResponse(
         BigDecimal feeDue,
         String licenceStage,
         LocalDate llExpiresOn,
-        Boolean documentsComplete
+        Boolean documentsComplete,
+        boolean canLogin
 ) {
 }

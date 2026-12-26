@@ -25,10 +25,10 @@ public class SearchService {
 
     @Transactional(readOnly = true)
     public List<SearchResultResponse> search(String query) {
-        if (query == null || query.isBlank()) {
+        String q = LikePatternUtil.escapeLike(query);
+        if (q == null) {
             return List.of();
         }
-        String q = query.trim();
         List<SearchResultResponse> results = new ArrayList<>();
         List<Learner> learners = learnerRepository.quickSearch(q, PageRequest.of(0, 15));
         for (Learner l : learners) {

@@ -14,6 +14,7 @@ public record LearnerDetailResponse(
         String fullName,
         String phone,
         String email,
+        boolean canLogin,
         LocalDate dateOfBirth,
         String gender,
         String address,

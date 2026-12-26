@@ -26,14 +26,16 @@ public interface LearnerRepository extends JpaRepository<Learner, UUID> {
                 l.id, l.learnerNo, l.fullName, l.phone, l.email, l.status,
                 l.currentCourseCode, l.currentCourseName,
                 l.lessonsTotal, l.lessonsUsed, l.lessonsRemaining,
-                l.feeDue, l.licenceStage, l.llExpiresOn, l.documentsComplete
+                l.feeDue, l.licenceStage, l.llExpiresOn, l.documentsComplete,
+                CASE WHEN l.email IS NOT NULL AND trim(l.email) <> '' THEN true ELSE false END
             )
             FROM Learner l
             WHERE (:status IS NULL OR l.status = :status)
-              AND (:licenceStage IS NULL OR l.licenceStage = :licenceStage)
-              AND (:q IS NULL OR lower(l.fullName) LIKE lower(concat('%', :q, '%'))
-                   OR l.phone LIKE concat('%', :q, '%')
-                   OR lower(l.learnerNo) LIKE lower(concat('%', :q, '%')))
+              AND (cast(:licenceStage as String) IS NULL OR l.licenceStage = cast(:licenceStage as String))
+              AND (cast(:q as String) IS NULL
+                   OR lower(l.fullName) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\'
+                   OR l.phone LIKE concat('%', cast(:q as String), '%') ESCAPE '\\'
+                   OR lower(l.learnerNo) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\')
             """)
     Page<LearnerSummaryResponse> searchSummaries(@Param("status") LearnerStatus status,
                                                  @Param("licenceStage") String licenceStage,
@@ -42,8 +44,8 @@ public interface LearnerRepository extends JpaRepository<Learner, UUID> {
 
     @Query("""
             SELECT l FROM Learner l
-            WHERE lower(l.fullName) LIKE lower(concat('%', :q, '%'))
-               OR l.phone LIKE concat('%', :q, '%')
+            WHERE lower(l.fullName) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\'
+               OR l.phone LIKE concat('%', cast(:q as String), '%') ESCAPE '\\'
             ORDER BY l.createdAt DESC
             """)
     List<Learner> quickSearch(@Param("q") String q, Pageable pageable);

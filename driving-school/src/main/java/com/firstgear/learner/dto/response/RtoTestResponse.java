@@ -26,6 +26,7 @@ public record RtoTestResponse(
         String resultByEmail,
         Instant resultAt,
         String warning,
-        LocalDate suggestedRetestDate
+        LocalDate suggestedRetestDate,
+        String extraLessonsPath
 ) {
 }

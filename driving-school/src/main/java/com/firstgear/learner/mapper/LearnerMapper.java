@@ -5,17 +5,19 @@ import com.firstgear.learner.dto.response.EnrolmentResponse;
 import com.firstgear.learner.dto.response.LearnerDetailResponse;
 import com.firstgear.learner.dto.response.LicenceCaseResponse;
 import com.firstgear.learner.dto.response.MyLearnerResponse;
-import com.firstgear.learner.dto.response.ReviewResponse;
 import com.firstgear.learner.dto.response.MyRtoTestResponse;
+import com.firstgear.learner.dto.response.ReviewResponse;
 import com.firstgear.learner.entity.Learner;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 
 @Component
 public class LearnerMapper {
 
     public LearnerDetailResponse toDetailResponse(Learner l, String photoDownloadUrl) {
+        boolean canLogin = l.getEmail() != null && !l.getEmail().isBlank();
         return new LearnerDetailResponse(
                 l.getId(),
                 l.getLearnerNo(),
@@ -23,6 +25,7 @@ public class LearnerMapper {
                 l.getFullName(),
                 l.getPhone(),
                 l.getEmail(),
+                canLogin,
                 l.getDateOfBirth(),
                 l.getGender(),
                 l.getAddress(),
@@ -86,7 +89,11 @@ public class LearnerMapper {
         );
     }
 
-    public ChildSummaryResponse toChildSummaryResponse(Learner l) {
+    public ChildSummaryResponse toChildSummaryResponse(Learner l,
+                                                       Instant nextTestAt,
+                                                       String nextTestType,
+                                                       Boolean mockReady,
+                                                       Integer mockLastScore) {
         return new ChildSummaryResponse(
                 l.getId(),
                 l.getLearnerNo(),
@@ -98,7 +105,11 @@ public class LearnerMapper {
                 l.getLessonsRemaining(),
                 l.getFeeDue(),
                 l.getLicenceStage(),
-                l.getLlExpiresOn()
+                l.getLlExpiresOn(),
+                nextTestAt,
+                nextTestType,
+                mockReady,
+                mockLastScore
         );
     }
 }

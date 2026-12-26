@@ -11,9 +11,12 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 
 @Entity
@@ -127,4 +130,18 @@ public class Learner extends BaseEntity {
     @Column(name = "documents_complete", nullable = false)
     @Builder.Default
     private Boolean documentsComplete = false;
+
+    @Column(name = "has_learner_licence", nullable = false)
+    @Builder.Default
+    private Boolean hasLearnerLicence = false;
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "preferred_days", columnDefinition = "text[]")
+    private String[] preferredDays;
+
+    @Column(name = "preferred_time_from")
+    private LocalTime preferredTimeFrom;
+
+    @Column(name = "preferred_time_to")
+    private LocalTime preferredTimeTo;
 }

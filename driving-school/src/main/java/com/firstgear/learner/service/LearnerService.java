@@ -9,10 +9,10 @@ import com.firstgear.learner.dto.response.LearnerSummaryResponse;
 import com.firstgear.learner.dto.response.LicenceCaseResponse;
 import com.firstgear.learner.dto.response.LicenceStageLogResponse;
 import com.firstgear.learner.dto.response.MyLearnerResponse;
-import com.firstgear.learner.dto.response.ReviewResponse;
 import com.firstgear.learner.dto.response.MyRtoTestResponse;
+import com.firstgear.learner.dto.response.ReviewResponse;
 import com.firstgear.learner.dto.response.RtoTestResponse;
-import com.firstgear.learner.entity.Enrolment;
+import com.firstgear.learner.entity.Course;
 import com.firstgear.learner.entity.Learner;
 import com.firstgear.learner.entity.LearnerStatus;
 import com.firstgear.learner.entity.LicenceCase;
@@ -23,6 +23,7 @@ import com.firstgear.learner.mapper.LearnerMapper;
 import com.firstgear.learner.mapper.LicenceCaseMapper;
 import com.firstgear.learner.mapper.ReviewMapper;
 import com.firstgear.learner.mapper.RtoTestMapper;
+import com.firstgear.learner.repository.CourseRepository;
 import com.firstgear.learner.repository.EnrolmentRepository;
 import com.firstgear.learner.repository.LearnerRepository;
 import com.firstgear.learner.repository.LicenceCaseRepository;
@@ -31,12 +32,14 @@ import com.firstgear.learner.repository.ReviewRepository;
 import com.firstgear.learner.repository.RtoTestRepository;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.event.LearnerContactChanged;
+import com.firstgear.shared.exception.BadRequestException;
 import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ForbiddenException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUser;
 import com.firstgear.shared.security.CurrentUserProvider;
 import com.firstgear.shared.service.FileStorageService;
+import com.firstgear.shared.util.BusinessTime;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -44,14 +47,26 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.Period;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LearnerService {
 
+    private static final int DEFAULT_MIN_AGE = 18;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "learnerNo", "fullName", "status", "licenceStage", "llExpiresOn", "feeDue"
+    );
+
     private final LearnerRepository learnerRepository;
+    private final CourseRepository courseRepository;
     private final EnrolmentRepository enrolmentRepository;
     private final LicenceCaseRepository licenceCaseRepository;
     private final LicenceStageLogRepository stageLogRepository;
@@ -67,6 +82,7 @@ public class LearnerService {
     private final ApplicationEventPublisher eventPublisher;
 
     public LearnerService(LearnerRepository learnerRepository,
+                          CourseRepository courseRepository,
                           EnrolmentRepository enrolmentRepository,
                           LicenceCaseRepository licenceCaseRepository,
                           LicenceStageLogRepository stageLogRepository,
@@ -81,6 +97,7 @@ public class LearnerService {
                           CurrentUserProvider currentUserProvider,
                           ApplicationEventPublisher eventPublisher) {
         this.learnerRepository = learnerRepository;
+        this.courseRepository = courseRepository;
         this.enrolmentRepository = enrolmentRepository;
         this.licenceCaseRepository = licenceCaseRepository;
         this.stageLogRepository = stageLogRepository;
@@ -101,7 +118,8 @@ public class LearnerService {
                                                      String licenceStage,
                                                      String q,
                                                      Pageable pageable) {
-        String search = (q == null || q.isBlank()) ? null : q.trim();
+        SortValidator.validate(pageable, ALLOWED_SORT_FIELDS);
+        String search = LikePatternUtil.escapeLike(q);
         String stage = (licenceStage == null || licenceStage.isBlank()) ? null : licenceStage.trim().toUpperCase(Locale.ROOT);
         Page<LearnerSummaryResponse> page = learnerRepository.searchSummaries(status, stage, search, pageable);
         return PageResponse.from(page);
@@ -114,8 +132,9 @@ public class LearnerService {
     }
 
     /**
-     * Updates contact/pick-up/parent details, syncs live copies on licence_case and open rto_tests
-     * (never modifying historical enrolment snapshots), and publishes LearnerContactChanged.
+     * Partial PATCH (L3, L35): updates only non-null fields, checks min age if DOB changes,
+     * syncs live copies on licence_case and open rto_tests (never modifying historical enrolment snapshots),
+     * and publishes LearnerContactChanged.
      */
     @Transactional
     public LearnerDetailResponse update(UUID id, UpdateLearnerRequest req) {
@@ -123,30 +142,82 @@ public class LearnerService {
         if (!learner.getVersion().equals(req.version())) {
             throw new ConflictException("VERSION_CONFLICT", "Learner record was modified by someone else. Please refresh.");
         }
-        String email = normalizeEmail(req.email());
-        if (email != null && !email.equalsIgnoreCase(learner.getEmail() == null ? "" : learner.getEmail())) {
-            learnerRepository.findByEmailIgnoreCase(email).ifPresent(other -> {
-                if (!other.getId().equals(learner.getId())) {
-                    throw new ConflictException("EMAIL_IN_USE", "Another learner already uses this email.");
-                }
-            });
-        }
 
-        learner.setFullName(req.fullName().trim());
-        learner.setPhone(req.phone().trim());
-        learner.setEmail(email);
-        learner.setGender(trimOrNull(req.gender()));
-        learner.setAddress(trimOrNull(req.address()));
-        learner.setPickupRequired(req.pickupRequired());
-        learner.setPickupAddress(trimOrNull(req.pickupAddress()));
-        learner.setPickupArea(trimOrNull(req.pickupArea()));
-        learner.setPickupLat(req.pickupLat());
-        learner.setPickupLng(req.pickupLng());
-        learner.setWantsWomanInstructor(req.wantsWomanInstructor());
-        learner.setParentName(trimOrNull(req.parentName()));
-        learner.setParentPhone(trimOrNull(req.parentPhone()));
-        learner.setParentEmail(normalizeEmail(req.parentEmail()));
-        learner.setParentCanView(req.parentCanView());
+        if (req.fullName() != null) {
+            String trimmed = req.fullName().trim();
+            if (trimmed.isEmpty()) {
+                throw new BadRequestException("INVALID_NAME", "fullName cannot be blank.");
+            }
+            learner.setFullName(trimmed);
+        }
+        if (req.phone() != null) {
+            learner.setPhone(req.phone().trim());
+        }
+        if (req.email() != null) {
+            String email = normalizeEmail(req.email());
+            if (email != null && !email.equalsIgnoreCase(learner.getEmail() == null ? "" : learner.getEmail())) {
+                learnerRepository.findByEmailIgnoreCase(email).ifPresent(other -> {
+                    if (!other.getId().equals(learner.getId())) {
+                        throw new ConflictException("EMAIL_IN_USE", "Another learner already uses this email.");
+                    }
+                });
+            }
+            learner.setEmail(email);
+        }
+        if (req.dateOfBirth() != null) {
+            LocalDate dob = req.dateOfBirth();
+            LocalDate today = BusinessTime.today();
+            if (dob.isAfter(today)) {
+                throw new BadRequestException("INVALID_DOB", "dateOfBirth cannot be in the future.");
+            }
+            int minAge = DEFAULT_MIN_AGE;
+            if (learner.getCurrentCourseCode() != null) {
+                minAge = courseRepository.findByCode(learner.getCurrentCourseCode())
+                        .map(Course::getMinAge)
+                        .orElse(DEFAULT_MIN_AGE);
+            }
+            if (Period.between(dob, today).getYears() < minAge) {
+                throw new BadRequestException("MIN_AGE_NOT_MET",
+                        "Learner must be at least " + minAge + " years old.");
+            }
+            learner.setDateOfBirth(dob);
+        }
+        if (req.gender() != null) {
+            learner.setGender(trimOrNull(req.gender()));
+        }
+        if (req.address() != null) {
+            learner.setAddress(trimOrNull(req.address()));
+        }
+        if (req.pickupRequired() != null) {
+            learner.setPickupRequired(req.pickupRequired());
+        }
+        if (req.pickupAddress() != null) {
+            learner.setPickupAddress(trimOrNull(req.pickupAddress()));
+        }
+        if (req.pickupArea() != null) {
+            learner.setPickupArea(trimOrNull(req.pickupArea()));
+        }
+        if (req.pickupLat() != null) {
+            learner.setPickupLat(req.pickupLat());
+        }
+        if (req.pickupLng() != null) {
+            learner.setPickupLng(req.pickupLng());
+        }
+        if (req.wantsWomanInstructor() != null) {
+            learner.setWantsWomanInstructor(req.wantsWomanInstructor());
+        }
+        if (req.parentName() != null) {
+            learner.setParentName(trimOrNull(req.parentName()));
+        }
+        if (req.parentPhone() != null) {
+            learner.setParentPhone(trimOrNull(req.parentPhone()));
+        }
+        if (req.parentEmail() != null) {
+            learner.setParentEmail(normalizeEmail(req.parentEmail()));
+        }
+        if (req.parentCanView() != null) {
+            learner.setParentCanView(req.parentCanView());
+        }
 
         Learner saved = learnerRepository.saveAndFlush(learner);
 
@@ -239,6 +310,9 @@ public class LearnerService {
         return learnerMapper.toMyLearnerResponse(learner, enrolments, cases, tests, reviews);
     }
 
+    /**
+     * L27: includes upcoming test date and mock readiness without exposing ID docs or internal notes.
+     */
     @Transactional(readOnly = true)
     public List<ChildSummaryResponse> getMyChildren() {
         CurrentUser user = currentUserProvider.require();
@@ -255,7 +329,32 @@ public class LearnerService {
         if (viewable.isEmpty()) {
             throw new ForbiddenException("PARENT_VIEW_DISABLED", "School has not enabled parent view for this learner.");
         }
-        return viewable.stream().map(learnerMapper::toChildSummaryResponse).toList();
+
+        List<UUID> learnerIds = viewable.stream().map(Learner::getId).toList();
+        Map<UUID, RtoTest> nextTestByLearner = new HashMap<>();
+        for (RtoTest t : rtoTestRepository.findByLearnerIdInAndStatusOrderBySlotAtAsc(learnerIds, RtoTestStatus.BOOKED)) {
+            nextTestByLearner.putIfAbsent(t.getLearnerId(), t);
+        }
+
+        Map<UUID, LicenceCase> caseByLearner = new HashMap<>();
+        for (UUID lid : learnerIds) {
+            List<LicenceCase> cases = licenceCaseRepository.findByLearnerId(lid);
+            cases.stream()
+                    .max(Comparator.comparing(LicenceCase::getUpdatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
+                    .ifPresent(lc -> caseByLearner.put(lid, lc));
+        }
+
+        return viewable.stream().map(l -> {
+            RtoTest nextTest = nextTestByLearner.get(l.getId());
+            LicenceCase lc = caseByLearner.get(l.getId());
+            return learnerMapper.toChildSummaryResponse(
+                    l,
+                    nextTest != null ? nextTest.getSlotAt() : null,
+                    nextTest != null ? nextTest.getTestType().name() : null,
+                    lc != null ? lc.getMockReady() : null,
+                    lc != null ? lc.getMockLastScore() : null
+            );
+        }).toList();
     }
 
     /**

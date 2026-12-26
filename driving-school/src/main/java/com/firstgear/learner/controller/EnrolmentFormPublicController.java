@@ -2,7 +2,7 @@ package com.firstgear.learner.controller;
 
 import com.firstgear.learner.dto.request.SignFormRequest;
 import com.firstgear.learner.dto.response.EnrolmentFormResponse;
-import com.firstgear.learner.dto.response.EnrolmentResponse;
+import com.firstgear.learner.dto.response.SignedFormConfirmationResponse;
 import com.firstgear.learner.service.EnrolmentService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -32,9 +32,9 @@ public class EnrolmentFormPublicController {
     }
 
     @PostMapping("/{token}")
-    public EnrolmentResponse signForm(@PathVariable String token,
-                                      @Valid @RequestBody SignFormRequest request,
-                                      HttpServletRequest httpRequest) {
+    public SignedFormConfirmationResponse signForm(@PathVariable String token,
+                                                   @Valid @RequestBody SignFormRequest request,
+                                                   HttpServletRequest httpRequest) {
         return enrolmentService.signForm(token, request, httpRequest.getRemoteAddr());
     }
 }

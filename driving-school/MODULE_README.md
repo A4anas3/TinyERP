@@ -11,7 +11,7 @@
 
 ## 1. Tech Stack & Configuration
 
-- **Java 21**, **Spring Boot 3.4.5**, **Maven**
+- **Java 21**, **Spring Boot 3.4.13**, **Maven**
 - **Dependencies:** `spring-boot-starter-web`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-actuator`, `flyway-core`, `flyway-database-postgresql`, `postgresql`, `springdoc-openapi-starter-webmvc-ui:2.8.6`, `openpdf:2.0.3`, `lombok`, plus test starters (`spring-boot-starter-test`, `spring-security-test`, `spring-boot-testcontainers`, `testcontainers:junit-jupiter`, `testcontainers:postgresql`).
 - **Default port:** `8082` (`SERVER_PORT`)
 - **Database:** PostgreSQL, `ddl-auto: validate`, Flyway enabled across schemas `common,learner,fleet,training,finance`.
@@ -73,7 +73,16 @@
   7. **`learner.licence_case`** — FK → `learner.learner`. Unique `(learner_id, vehicle_type)`. Indexes: `stage`, `ll_expires_on`, `dl_eligible_on`.
   8. **`learner.rto_test`** — FK → `learner.licence_case`. Indexes: `slot_at`, `(learner_id, test_type)`.
   9. **`learner.licence_stage_log`** — FK → `learner.licence_case`. Index: `(licence_case_id, created_at DESC)`.
-  10. **`learner.review`** — learner feedback & `next_course_code` offer tracking. Index: `(learner_id, requested_at DESC)`.
+  10. **`learner.review`** — learner feedback, `next_course_code` offer tracking, and `follow_up_enquiry_id` link (V8).
+
+### `V8__learner_fixes.sql` (WP2)
+
+- Adds `has_learner_licence`, `preferred_days`, `preferred_time_from`, `preferred_time_to` to `learner.learner` (L2, E2).
+- Adds `suggested_retest_on` to `learner.rto_test` (L18).
+- Adds `follow_up_enquiry_id` to `learner.review` (L22).
+- Creates `learner.government_fee` with unique `request_key` and `source_ref` for idempotent government fee submission and history listing (L23, L31).
+- Adds GIN trigram indexes on `lower(full_name)` and `phone` for `learner.enquiry` and `learner.learner` (DB5).
+- Adds partial unique indexes `uq_enrolment_open_learner_course` (non-`REFRESHER`) and `uq_rto_test_open_case_type` (`BOOKED`) (DB6, L28).
 
 ---
 
@@ -99,30 +108,33 @@
 |---|---|---|
 | `GET /courses?activeOnly=` | All authenticated | List courses |
 | `POST /courses`, `PATCH /courses/{id}` | `OWNER` | Create / update course (version-checked) |
-| `POST /enquiries`, `GET /enquiries?status=&q=&followUpDue=` | `OWNER`, `STAFF` | Create (publishes `EnquiryCreated`) / list with today+overdue follow-up filter |
-| `GET /enquiries/{id}`, `PATCH /enquiries/{id}` | `OWNER`, `STAFF` | Detail (with follow-ups) / update |
+| `POST /enquiries`, `GET /enquiries?status=&q=&followUpDue=` | `OWNER`, `STAFF` | Create (publishes `EnquiryCreated`) / list with today+overdue follow-up filter (escaped LIKE wildcards, typed null filters) |
+| `GET /enquiries/{id}`, `PATCH /enquiries/{id}` | `OWNER`, `STAFF` | Detail (with follow-ups) / partial PATCH update (only non-null fields changed) |
 | `POST /enquiries/{id}/follow-ups` | `OWNER`, `STAFF` | Add follow-up (`nextFollowUpAt` required for open enquiries) |
-| `POST /enquiries/{id}/trial` | `OWNER`, `STAFF` | Book trial via `TrainingApi.bookTrial` |
-| `POST /enquiries/{id}/convert` | `OWNER`, `STAFF` | Idempotent convert; publishes `EnquiryConverted` with enquiry's creation date |
-| `POST /enquiries/{id}/lost` | `OWNER`, `STAFF` | Mark lost & cancel trial if booked |
-| `GET /search?q=` | `OWNER`, `STAFF` | Unified duplicate-prevention search across learners & enquiries |
-| `GET /learners?status=&licenceStage=&q=` | `OWNER`, `STAFF` | Single-table summary list (`learner.learner`) |
-| `GET /learners/{id}`, `PATCH /learners/{id}` | `OWNER`, `STAFF` | Detail / update (syncs live copies on `licence_case` & booked `rto_test`, publishes `LearnerContactChanged`, leaves `enrolment` snapshots untouched) |
+| `POST /enquiries/{id}/trial`, `POST /enquiries/{id}/trial/cancel` | `OWNER`, `STAFF` | Book / cancel trial via `TrainingApi` |
+| `POST /enquiries/{id}/convert` | `OWNER`, `STAFF` | Idempotent convert (optional email on convert, copies parent only for father/mother/guardian, preserves preferences); publishes `EnquiryConverted` |
+| `POST /enquiries/{id}/lost`, `POST /enquiries/{id}/reopen` | `OWNER`, `STAFF` | Mark lost & cancel trial if booked / reopen lost enquiry back to `CONTACTED` |
+| `GET /staff/today` | `OWNER`, `STAFF` | Staff today view: follow-ups due, upcoming tests (7d), tests without car, licences expiring (30d), documents pending verification |
+| `GET /search?q=` | `OWNER`, `STAFF` | Unified duplicate-prevention search across learners & enquiries (LIKE wildcards escaped) |
+| `GET /learners?status=&licenceStage=&q=` | `OWNER`, `STAFF` | Single-table summary list (`learner.learner`) including `canLogin` flag |
+| `GET /learners/{id}`, `PATCH /learners/{id}` | `OWNER`, `STAFF` | Detail (includes `canLogin`) / partial PATCH (including DOB correction with min-age check; syncs live copies on `licence_case` & booked `rto_test`, leaves `enrolment` snapshots untouched) |
 | `GET /learners/{id}/history` | `OWNER`, `STAFF` | Full learner history (enrolments, cases, stage logs, tests, reviews) |
-| `GET /me/learner` | `LEARNER` | Self-view matched by email (records `auth_user_id` on first login; no staff notes) |
-| `GET /me/children` | `PARENT` | Read-only child summary matched by `parent_email` (requires `parent_can_view=true`; no ID docs) |
-| `POST /learners/{id}/documents`, `GET /learners/{id}/documents` | `OWNER`, `STAFF`, `LEARNER` (own) | Add / list docs (returns signed URL, never stored `file_path`) |
+| `GET /me/learner` | `LEARNER` | Self-view matched by email (records `auth_user_id` on first login; uses `MyRtoTestResponse` without staff notes) |
+| `GET /me/children` | `PARENT` | Read-only child summary matched by `parent_email` (requires `parent_can_view=true`; includes next test date & mock readiness; no ID docs) |
+| `POST /learners/{id}/documents`, `GET /learners/{id}/documents` | `OWNER`, `STAFF`, `LEARNER` (own) | Add (validates `learner-docs/` category, prevents duplicate attachment, calls `FileStorageService.claimUpload`) / list docs (returns signed URL, never stored `file_path`) |
 | `POST /documents/{id}/verify`, `POST /documents/{id}/reject` | `OWNER`, `STAFF` | Verify / reject; recomputes `documents_complete` and moves `DOCS_PENDING` → `DOCS_COLLECTED` |
-| `POST /enrolments` | `OWNER`, `STAFF` | Create enrolment (age check, Refresher DL check & `lessonsCount × price`, creates `licence_case` if non-Refresher) |
+| `GET /enrolments?status=&learnerId=&courseCode=&q=`, `GET /enrolments/{id}` | `OWNER`, `STAFF` | List / detail enrolments |
+| `POST /enrolments` | `OWNER`, `STAFF` | Create enrolment (age check, duplicate open non-Refresher guard, Refresher DL check & `lessonsCount × price`, creates `licence_case` if non-Refresher) |
 | `POST /enrolments/{id}/send-form` | `OWNER`, `STAFF` | Issues 48-hour one-time signature link (stores SHA-256 hash only) |
-| `POST /enrolments/{id}/activate` | `OWNER`, `STAFF` | Explicit activation guard (refuses unsigned enrolments) |
-| `POST /enrolments/{id}/cancel` | `OWNER`, `STAFF` | Cancel enrolment & publish `EnrolmentCancelled` |
-| `GET /enrolment-forms/{token}`, `POST /enrolment-forms/{token}` | Public (token) | Read & sign form (saves signature, timestamp, IP, OpenPDF copy, activates & publishes `EnrolmentActivated`) |
-| `GET /licence-cases?stage=&expiringInDays=`, `PATCH /licence-cases/{id}` | `OWNER`, `STAFF` | List / update (computes `dl_eligible_on` & `ll_expires_on`, logs transitions, publishes `LearnerLicenceChanged`) |
-| `POST /licence-cases/{id}/tests` | `OWNER`, `STAFF` | Book LL or DL test (validates `dl_eligible_on <= slotDate <= ll_expires_on`, tries `TrainingApi.reserveTestCar`, saves with urgent alert if car unavailable) |
-| `POST /licence-cases/{id}/government-fees` | `OWNER`, `STAFF` | Publishes `GovernmentFeeAdded` (never mixed with school fee) |
-| `POST /rto-tests/{id}/result` | `OWNER`, `STAFF` | Records result, handles retest/review/next course offer, releases car on fail/absent/cancel, publishes `RtoTestResultRecorded` |
-| `POST /me/reviews/{id}` | `LEARNER` | Submit rating/comment & accept/decline offered next course |
+| `POST /enrolments/{id}/activate` | `OWNER`, `STAFF` | Explicit activation guard (refuses unsigned or duplicate open enrolments) |
+| `POST /enrolments/{id}/cancel` | `OWNER`, `STAFF` | Cancel enrolment, close open licence case & cancel booked tests, drop learner if no open enrolment remains, publish `EnrolmentCancelled` when active |
+| `GET /enrolment-forms/{token}`, `POST /enrolment-forms/{token}` | Public (token) | Read & sign form (validates size + PNG/JPEG magic bytes, cleans up files on rollback, returns minimal `SignedFormConfirmationResponse`) |
+| `GET /licence-cases?stage=&expiringInDays=`, `GET /licence-cases/{id}`, `PATCH /licence-cases/{id}` | `OWNER`, `STAFF` | List / detail / update (enforces allowed stage transitions, rejects future issue dates & expiry < issue date, publishes `LearnerLicenceChanged`) |
+| `POST /licence-cases/{id}/tests` | `OWNER`, `STAFF` | Book LL or DL test (future slot, docs complete for LL, stage allowed, eligibility/expiry bounds, calls `TrainingApi.reserveTestCar` without catching inside tx) |
+| `POST /licence-cases/{id}/government-fees`, `GET /licence-cases/{id}/government-fees` | `OWNER`, `STAFF` | Idempotent by `requestKey` (`409` on mismatch), records `learner.government_fee`, emits `GovernmentFeeAdded` |
+| `GET /rto-tests?status=&testType=&licenceCaseId=&fromDate=&toDate=` | `OWNER`, `STAFF` | Paged RTO tests list |
+| `POST /rto-tests/{id}/result` | `OWNER`, `STAFF` | Records result (refuses outcomes before `slot_at`; LL PASS requires `llNumber`/`llIssuedOn` and sets `LL_ISSUED`; DL FAIL/ABSENT persists `suggested_retest_on` and returns `extraLessonsPath`) |
+| `POST /me/reviews/{id}` | `LEARNER` | Submit rating/comment (editable within 24h); accepting next-course offer creates an enquiry & notifies staff once |
 
 ---
 
@@ -187,12 +199,12 @@ All 19 event records from Prompt 0 are defined in `com.firstgear.shared.event` a
 4. **Required base documents for `documents_complete`:** `ID_PROOF`, `ADDRESS_PROOF`, `AGE_PROOF`, and `PHOTO` must all be `VERIFIED` to flip `documents_complete = true` and advance `DOCS_PENDING` → `DOCS_COLLECTED`.
 5. **Second-course activation:** Activating a new enrolment resets `lessons_total = lessons_count`, `lessons_used = 0`, `lessons_remaining = lessons_count` on `learner.learner` so a second course starts with a fresh count while reusing existing learner row and documents.
 6. **File storage:** Implemented `LocalPrivateFileStorageService` with HMAC-signed expiring PUT/GET URLs so local development works without external cloud credentials; swap with an S3/GCS implementation for production.
-7. **Government fee records:** Stored via `GovernmentFeeAdded` event (no separate table in `learner` schema per Prompt 1). Each submission generates a unique `feeId` and `sourceRef = GOV_FEE:{licenceCaseId}:{feeId}` for finance idempotency.
+7. **Government fee records:** Stored in `learner.government_fee` (V8) with unique `request_key` for idempotency and history, and emitted via `GovernmentFeeAdded` with `sourceRef = GOV_FEE:{licenceCaseId}:{feeId}` for finance.
 8. **Course update endpoint:** Exposed as `PATCH /api/v1/courses/{id}` (RESTful standard with `version` optimistic locking).
-9. **Test-car reservation failure:** Because `StubTrainingApi` throws `FeatureNotAvailableException` until `training` is merged, `RtoTestService.bookTest` catches reservation errors, persists the test, enqueues an `URGENT` `IN_APP` alert for `STAFF`, and returns a warning message in `RtoTestResponse.warning`.
-10. **PDF copy:** Generated using OpenPDF (`EnrolmentPdfService`) and persisted via `FileStorageService`.
+9. **Test-car reservation failure:** `TrainingApi.reserveTestCar` returns `ReservedTestCarResult(held=false, reason=...)` without throwing when no car is free. `RtoTestService.bookTest` saves the test, enqueues an `URGENT` `IN_APP` alert for `STAFF`, and returns a warning message in `RtoTestResponse.warning` without catching exceptions inside the transaction.
+10. **PDF copy:** Generated using OpenPDF (`EnrolmentPdfService`) and persisted via `FileStorageService`. Orphaned signature/PDF files are deleted on DB rollback via `TransactionSynchronization`.
 11. **Logging safety:** `LogOnlyMessageSender` never logs ID numbers, tokens, or signed file URLs.
-12. **No tests were executed during build** per hackathon instructions.
+12. **WP2 verification:** Automated integration tests live in `src/test/java/com/firstgear/learner/` (Testcontainers PostgreSQL 18).
 
 ---
 

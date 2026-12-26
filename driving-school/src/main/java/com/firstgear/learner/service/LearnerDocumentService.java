@@ -17,6 +17,8 @@ import com.firstgear.learner.repository.LicenceCaseRepository;
 import com.firstgear.learner.repository.LicenceStageLogRepository;
 import com.firstgear.shared.dto.response.SignedUrlResponse;
 import com.firstgear.shared.exception.BadRequestException;
+import com.firstgear.shared.exception.ConflictException;
+import com.firstgear.shared.exception.ForbiddenException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUserProvider;
 import com.firstgear.shared.service.FileStorageService;
@@ -30,6 +32,8 @@ import java.util.UUID;
 
 @Service
 public class LearnerDocumentService {
+
+    public static final String LEARNER_DOCS_CATEGORY = "learner-docs";
 
     public static final List<DocumentType> REQUIRED_BASE_DOCS = List.of(
             DocumentType.ID_PROOF,
@@ -72,12 +76,28 @@ public class LearnerDocumentService {
         if (req.idLastFour() != null && req.idLastFour().length() > 4) {
             throw new BadRequestException("ID_NUMBER_FORBIDDEN", "Only the last 4 characters of an ID number may be stored.");
         }
+
+        String rawPath = req.filePath().trim().replace('\\', '/');
+        while (rawPath.startsWith("/")) {
+            rawPath = rawPath.substring(1);
+        }
+        if (rawPath.contains("..") || !rawPath.startsWith(LEARNER_DOCS_CATEGORY + "/")) {
+            throw new ForbiddenException("INVALID_FILE_PATH",
+                    "Document file must be uploaded under the learner-docs category.");
+        }
+        if (documentRepository.existsByFilePath(rawPath)) {
+            throw new ConflictException("FILE_ALREADY_ATTACHED",
+                    "This uploaded file is already attached to a learner document.");
+        }
+        // Delegates ownership, category, existence, and single-use checks to shared FileStorageService (L11).
+        fileStorageService.claimUpload(rawPath, LEARNER_DOCS_CATEGORY, learner.getId().toString());
+
         LearnerDocument doc = LearnerDocument.builder()
                 .learnerId(learner.getId())
                 .learnerName(learner.getFullName())
                 .docType(req.docType())
                 .idLastFour(req.idLastFour() == null || req.idLastFour().isBlank() ? null : req.idLastFour().trim())
-                .filePath(req.filePath().trim())
+                .filePath(rawPath)
                 .fileName(req.fileName().trim())
                 .mimeType(req.mimeType().trim().toLowerCase())
                 .status(DocumentStatus.UPLOADED)
