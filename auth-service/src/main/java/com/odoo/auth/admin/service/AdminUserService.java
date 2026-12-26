@@ -1,0 +1,176 @@
+package com.odoo.auth.admin.service;
+
+import com.odoo.auth.admin.dto.AdminUserPageResponse;
+import com.odoo.auth.admin.dto.UserRolesResponse;
+import com.odoo.auth.exception.BadRequestException;
+import com.odoo.auth.exception.ConflictException;
+import com.odoo.auth.exception.InvalidCredentialsException;
+import com.odoo.auth.exception.ResourceNotFoundException;
+import com.odoo.auth.token.repository.RefreshTokenRepository;
+import com.odoo.auth.user.entity.User;
+import com.odoo.auth.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Administrative user lifecycle service for listing, inspecting, activating/deactivating,
+ * and permanently deleting user accounts.
+ *
+ * <p>Deactivation is reversible and revokes all refresh tokens in the same transaction;
+ * reactivation leaves old refresh tokens revoked so the user must sign in again.
+ * Deletion is a permanent hard delete that cascades to {@code user_roles}, {@code oauth_accounts},
+ * {@code refresh_tokens}, and {@code email_tokens}.
+ */
+@Service
+@PreAuthorize("hasRole('ADMIN')")
+public class AdminUserService {
+
+    public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE_SIZE = 100;
+
+    private static final Logger log = LoggerFactory.getLogger(AdminUserService.class);
+    private static final Sort USERS_SORT = Sort.by(Sort.Direction.ASC, "createdAt")
+            .and(Sort.by(Sort.Direction.ASC, "id"));
+
+    private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+
+    public AdminUserService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository
+    ) {
+        this.userRepository = userRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
+    }
+
+    /**
+     * Returns a paginated list of users sorted by {@code createdAt} ascending (with {@code id}
+     * tie-breaker), optionally filtered by {@code enabled}. Uses a two-step ID-then-fetch query
+     * so Hibernate paginates in PostgreSQL rather than in memory while still eagerly loading roles.
+     */
+    @Transactional(readOnly = true)
+    public AdminUserPageResponse listUsers(Boolean enabled, int page, int size) {
+        if (page < 0) {
+            throw new BadRequestException("Page index must be 0 or greater.");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BadRequestException("Page size must be between 1 and " + MAX_PAGE_SIZE + ".");
+        }
+
+        Pageable pageable = PageRequest.of(page, size, USERS_SORT);
+        Page<UUID> idPage = (enabled == null)
+                ? userRepository.findAllIds(pageable)
+                : userRepository.findIdsByEnabled(enabled, pageable);
+
+        if (idPage.isEmpty()) {
+            return new AdminUserPageResponse(
+                    List.of(),
+                    idPage.getNumber(),
+                    idPage.getSize(),
+                    idPage.getTotalElements(),
+                    idPage.getTotalPages()
+            );
+        }
+
+        Map<UUID, User> usersById = userRepository.findWithRolesByIdIn(idPage.getContent()).stream()
+                .collect(Collectors.toMap(User::getId, Function.identity()));
+
+        List<UserRolesResponse> items = idPage.getContent().stream()
+                .map(usersById::get)
+                .filter(java.util.Objects::nonNull)
+                .map(UserRolesResponse::from)
+                .toList();
+
+        return new AdminUserPageResponse(
+                items,
+                idPage.getNumber(),
+                idPage.getSize(),
+                idPage.getTotalElements(),
+                idPage.getTotalPages()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public UserRolesResponse getUser(UUID targetUserId) {
+        User user = userRepository.findWithRolesById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        return UserRolesResponse.from(user);
+    }
+
+    /**
+     * Enables or disables the target user account. Idempotent when the requested state already
+     * matches. Deactivating revokes all of the user's refresh tokens in the same transaction.
+     * Admins cannot deactivate their own account (HTTP 409).
+     */
+    @Transactional
+    public UserRolesResponse updateUserStatus(UUID targetUserId, boolean enabled, UUID actingAdminId) {
+        requireActingAdmin(actingAdminId);
+
+        User user = userRepository.findWithRolesById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (!enabled && actingAdminId.equals(targetUserId)) {
+            throw new ConflictException("Admins cannot deactivate their own account.");
+        }
+
+        boolean changed = user.isEnabled() != enabled;
+        if (changed) {
+            user.setEnabled(enabled);
+            userRepository.saveAndFlush(user);
+        }
+
+        // Materialize DTO before revokeAllByUserId clears the persistence context.
+        UserRolesResponse response = UserRolesResponse.from(user);
+
+        if (!enabled) {
+            int revokedCount = refreshTokenRepository.revokeAllByUserId(targetUserId);
+            if (changed || revokedCount > 0) {
+                log.info("Admin {} deactivated user {} (revoked {} active refresh token(s)).",
+                        actingAdminId, targetUserId, revokedCount);
+            }
+        } else if (changed) {
+            log.info("Admin {} activated user {}.", actingAdminId, targetUserId);
+        }
+        return response;
+    }
+
+    /**
+     * Permanently deletes the target user row; PostgreSQL {@code ON DELETE CASCADE} removes
+     * {@code user_roles}, {@code oauth_accounts}, {@code refresh_tokens}, and {@code email_tokens}.
+     * Admins cannot delete their own account (HTTP 409). Deleting another admin is allowed.
+     */
+    @Transactional
+    public void deleteUser(UUID targetUserId, UUID actingAdminId) {
+        requireActingAdmin(actingAdminId);
+
+        User user = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (actingAdminId.equals(targetUserId)) {
+            throw new ConflictException("Admins cannot delete their own account.");
+        }
+
+        userRepository.delete(user);
+        userRepository.flush();
+        log.info("Admin {} permanently deleted user {}.", actingAdminId, targetUserId);
+    }
+
+    private static void requireActingAdmin(UUID actingAdminId) {
+        if (actingAdminId == null) {
+            throw new InvalidCredentialsException("Invalid or expired authentication token.");
+        }
+    }
+}
