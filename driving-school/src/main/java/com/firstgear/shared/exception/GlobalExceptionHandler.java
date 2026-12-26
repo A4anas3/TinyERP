@@ -164,9 +164,19 @@ public class GlobalExceptionHandler {
     })
     public ResponseEntity<ErrorResponse> handleRequestMismatch(Exception ex) {
         HttpStatus status = HttpStatus.valueOf(((org.springframework.web.ErrorResponse) ex).getStatusCode().value());
+        String safeMessage = switch (status) {
+            case NOT_FOUND -> "No such endpoint.";
+            case METHOD_NOT_ALLOWED -> "HTTP method is not allowed for this endpoint.";
+            case UNSUPPORTED_MEDIA_TYPE -> "Unsupported media type.";
+            case NOT_ACCEPTABLE -> "Requested media type is not acceptable.";
+            default -> "Request cannot be processed.";
+        };
+        if (status != HttpStatus.NOT_FOUND) {
+            log.debug("Request mismatch [traceId={}, status={}]: {}", TraceIdFilter.currentTraceId(), status, ex.getMessage());
+        }
         ErrorResponse body = new ErrorResponse(
                 status.name(),
-                status == HttpStatus.NOT_FOUND ? "No such endpoint." : ex.getMessage(),
+                safeMessage,
                 List.of(),
                 TraceIdFilter.currentTraceId()
         );
@@ -175,9 +185,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex) {
+        log.warn("Invalid argument [traceId={}]: {}", TraceIdFilter.currentTraceId(), ex.getMessage());
         ErrorResponse body = new ErrorResponse(
                 "BAD_REQUEST",
-                ex.getMessage(),
+                "Invalid request argument.",
                 List.of(),
                 TraceIdFilter.currentTraceId()
         );

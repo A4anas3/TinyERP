@@ -3,6 +3,7 @@ package com.firstgear.shared.controller;
 import com.firstgear.shared.dto.request.SignedUploadRequest;
 import com.firstgear.shared.dto.response.SignedUrlResponse;
 import com.firstgear.shared.service.FileStorageService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -15,10 +16,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
 
 @RestController
 @RequestMapping("/api/v1/files")
@@ -48,9 +50,10 @@ public class FileController {
 
     @PutMapping("/content/{token}")
     public ResponseEntity<Void> uploadSigned(@PathVariable String token,
-                                             @RequestHeader(value = HttpHeaders.CONTENT_TYPE, required = false) String contentType,
-                                             @RequestBody byte[] body) {
-        fileStorageService.storeByToken(token, contentType, body);
+                                             HttpServletRequest request) throws IOException {
+        long rawLength = request.getContentLengthLong();
+        Long contentLength = rawLength >= 0 ? rawLength : null;
+        fileStorageService.storeByToken(token, request.getContentType(), contentLength, request.getInputStream());
         return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
     }
 

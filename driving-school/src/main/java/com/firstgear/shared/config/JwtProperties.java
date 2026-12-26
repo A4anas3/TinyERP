@@ -30,6 +30,15 @@ public record JwtProperties(
         }
         if (allowedOrigins == null) {
             allowedOrigins = List.of();
+        } else {
+            // D7: Support both YAML lists and comma-separated ALLOWED_ORIGINS env values.
+            allowedOrigins = allowedOrigins.stream()
+                    .flatMap(entry -> entry == null ? java.util.stream.Stream.empty()
+                            : java.util.Arrays.stream(entry.split(",")))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList();
         }
         roleMapping = roleMapping == null ? Map.of() : Map.copyOf(normalizeMapping(roleMapping));
     }

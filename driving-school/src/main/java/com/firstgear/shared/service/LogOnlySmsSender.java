@@ -6,18 +6,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Development-only message sender.
- * Never logs ID numbers, tokens, or signed file links.
+ * Fallback SMS sender until an SMS gateway is configured.
+ * Never logs phone numbers, message bodies, or tokens.
  */
 @Component
-public class LogOnlyMessageSender implements MessageSender {
+public class LogOnlySmsSender implements SmsSender {
 
-    private static final Logger log = LoggerFactory.getLogger(LogOnlyMessageSender.class);
+    private static final Logger log = LoggerFactory.getLogger(LogOnlySmsSender.class);
 
     @Override
     public void send(Notification notification) {
-        log.info("NOTIFICATION_SEND [channel={}, priority={}, template={}, refType={}, refId={}, role={}]",
-                notification.getChannel(),
+        log.info("SMS_LOG_ONLY [notificationId={}, priority={}, template={}, refType={}, refId={}, role={}]",
+                notification.getId(),
                 notification.getPriority(),
                 notification.getTemplateCode(),
                 notification.getRefType(),

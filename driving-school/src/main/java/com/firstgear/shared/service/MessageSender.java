@@ -4,7 +4,7 @@ import com.firstgear.shared.entity.Notification;
 
 /**
  * Outbound message delivery abstraction.
- * Development uses LogOnlyMessageSender; swap with SMS/WhatsApp/Email providers in production.
+ * RoutingMessageSender delegates to EmailSender, SmsSender, and WhatsAppSender.
  */
 public interface MessageSender {
     void send(Notification notification);

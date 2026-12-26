@@ -13,67 +13,115 @@ import com.firstgear.shared.mapper.NotificationMapper;
 import com.firstgear.shared.repository.NotificationRepository;
 import com.firstgear.shared.security.CurrentUser;
 import com.firstgear.shared.security.CurrentUserProvider;
+import com.firstgear.shared.util.SortValidator;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class NotificationService {
 
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "scheduledFor", "priority", "status", "sentAt", "readAt"
+    );
+    private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "createdAt");
+
     private final NotificationRepository notificationRepository;
     private final NotificationMapper notificationMapper;
     private final CurrentUserProvider currentUserProvider;
+    private final JdbcTemplate jdbcTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NotificationService(NotificationRepository notificationRepository,
                                NotificationMapper notificationMapper,
-                               CurrentUserProvider currentUserProvider) {
+                               CurrentUserProvider currentUserProvider,
+                               JdbcTemplate jdbcTemplate,
+                               ApplicationEventPublisher eventPublisher) {
         this.notificationRepository = notificationRepository;
         this.notificationMapper = notificationMapper;
         this.currentUserProvider = currentUserProvider;
+        this.jdbcTemplate = jdbcTemplate;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
-     * Enqueues a notification inside the caller's transaction.
-     * Skips silently if the dedupeKey already exists so reminders are never sent twice.
+     * Enqueues a notification inside the caller's transaction using ON CONFLICT DO NOTHING (S16).
+     * Concurrent calls with the same dedupeKey never abort the caller's PostgreSQL transaction.
+     * URGENT due notifications are dispatched immediately after commit (S3).
      */
     @Transactional
     public Optional<Notification> enqueue(EnqueueCommand cmd) {
-        if (notificationRepository.existsByDedupeKey(cmd.dedupeKey())) {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        Instant scheduledFor = cmd.scheduledFor() == null ? now : cmd.scheduledFor();
+        NotificationPriority priority = cmd.priority() == null ? NotificationPriority.NORMAL : cmd.priority();
+        String normalizedEmail = cmd.recipientEmail() == null ? null : cmd.recipientEmail().trim().toLowerCase(Locale.ROOT);
+        String createdBy = currentUserProvider.currentEmailOrNull();
+
+        int inserted = jdbcTemplate.update("""
+                        INSERT INTO common.notification (
+                            id, channel, recipient_role, recipient_name, recipient_phone, recipient_email,
+                            template_code, title, body, priority, ref_type, ref_id, dedupe_key,
+                            scheduled_for, next_attempt_at, status, attempts,
+                            created_at, updated_at, created_by_email, version
+                        ) VALUES (
+                            ?, ?, ?, ?, ?, ?,
+                            ?, ?, ?, ?, ?, ?, ?,
+                            ?, ?, ?, 0,
+                            ?, ?, ?, 0
+                        )
+                        ON CONFLICT (dedupe_key) DO NOTHING
+                        """,
+                id,
+                cmd.channel().name(),
+                cmd.recipientRole(),
+                cmd.recipientName(),
+                cmd.recipientPhone(),
+                normalizedEmail,
+                cmd.templateCode(),
+                cmd.title(),
+                cmd.body(),
+                priority.name(),
+                cmd.refType(),
+                cmd.refId(),
+                cmd.dedupeKey(),
+                Timestamp.from(scheduledFor),
+                Timestamp.from(scheduledFor),
+                NotificationStatus.PENDING.name(),
+                Timestamp.from(now),
+                Timestamp.from(now),
+                createdBy
+        );
+        if (inserted == 0) {
             return Optional.empty();
         }
-        Notification notification = Notification.builder()
-                .channel(cmd.channel())
-                .recipientRole(cmd.recipientRole())
-                .recipientName(cmd.recipientName())
-                .recipientPhone(cmd.recipientPhone())
-                .recipientEmail(cmd.recipientEmail() == null ? null : cmd.recipientEmail().trim().toLowerCase(Locale.ROOT))
-                .templateCode(cmd.templateCode())
-                .title(cmd.title())
-                .body(cmd.body())
-                .priority(cmd.priority() == null ? NotificationPriority.NORMAL : cmd.priority())
-                .refType(cmd.refType())
-                .refId(cmd.refId())
-                .dedupeKey(cmd.dedupeKey())
-                .scheduledFor(cmd.scheduledFor() == null ? Instant.now() : cmd.scheduledFor())
-                .status(NotificationStatus.PENDING)
-                .attempts(0)
-                .build();
-        return Optional.of(notificationRepository.save(notification));
+        Notification saved = notificationRepository.findById(id)
+                .orElseThrow(() -> new IllegalStateException("Inserted notification could not be loaded: " + id));
+        if (priority == NotificationPriority.URGENT && !scheduledFor.isAfter(now.plusSeconds(5))) {
+            eventPublisher.publishEvent(new UrgentNotificationEnqueued(id));
+        }
+        return Optional.of(saved);
     }
 
     @Transactional(readOnly = true)
     public PageResponse<NotificationResponse> listMine(boolean unreadOnly, Pageable pageable) {
         CurrentUser user = currentUserProvider.require();
+        Pageable safePageable = SortValidator.validateAndDefault(pageable, ALLOWED_SORT_FIELDS, DEFAULT_SORT);
         String roleFilter = sharedInboxRole(user);
         Page<NotificationResponse> page = unreadOnly
-                ? notificationRepository.findUnreadForRecipient(user.email(), roleFilter, pageable)
-                : notificationRepository.findForRecipient(user.email(), roleFilter, pageable);
+                ? notificationRepository.findUnreadForRecipient(user.email(), roleFilter, safePageable)
+                : notificationRepository.findForRecipient(user.email(), roleFilter, safePageable);
         return PageResponse.from(page);
     }
 

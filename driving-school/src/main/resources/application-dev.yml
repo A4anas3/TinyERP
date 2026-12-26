@@ -2,3 +2,9 @@ logging:
   level:
     com.firstgear: DEBUG
     org.springframework.security: INFO
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

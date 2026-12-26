@@ -65,6 +65,9 @@ public class Notification extends BaseEntity {
     @Column(name = "scheduled_for", nullable = false)
     private Instant scheduledFor;
 
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     @Builder.Default

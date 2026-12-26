@@ -1,12 +1,15 @@
 package com.firstgear.shared.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.firstgear.shared.entity.AppRole;
 import com.firstgear.shared.security.AppJwtAuthenticationConverter;
 import com.firstgear.shared.security.JwtAudienceAndRoleValidator;
+import com.firstgear.shared.security.PublicRateLimitFilter;
 import com.firstgear.shared.security.RestAccessDeniedHandler;
 import com.firstgear.shared.security.RestAuthenticationEntryPoint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -20,6 +23,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -39,13 +43,25 @@ public class SecurityConfig {
     private final JwtProperties jwtProperties;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
+    private final ObjectMapper objectMapper;
+    private final boolean apiDocsEnabled;
+    private final boolean rateLimitEnabled;
+    private final int publicRateLimitPerMinute;
 
     public SecurityConfig(JwtProperties jwtProperties,
                           RestAuthenticationEntryPoint authenticationEntryPoint,
-                          RestAccessDeniedHandler accessDeniedHandler) {
+                          RestAccessDeniedHandler accessDeniedHandler,
+                          ObjectMapper objectMapper,
+                          @Value("${springdoc.api-docs.enabled:false}") boolean apiDocsEnabled,
+                          @Value("${app.security.public-rate-limit.enabled:true}") boolean rateLimitEnabled,
+                          @Value("${app.security.public-rate-limit.max-requests-per-minute:60}") int publicRateLimitPerMinute) {
         this.jwtProperties = jwtProperties;
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
+        this.objectMapper = objectMapper;
+        this.apiDocsEnabled = apiDocsEnabled;
+        this.rateLimitEnabled = rateLimitEnabled;
+        this.publicRateLimitPerMinute = publicRateLimitPerMinute;
         warnAboutPrivilegedMappings(jwtProperties.roleAliases());
     }
 
@@ -62,6 +78,8 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder) throws Exception {
+        PublicRateLimitFilter rateLimitFilter =
+                new PublicRateLimitFilter(rateLimitEnabled, publicRateLimitPerMinute, objectMapper);
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -69,20 +87,27 @@ public class SecurityConfig {
                 .exceptionHandling(eh -> eh
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/actuator/health",
-                                "/actuator/health/**",
-                                "/actuator/info",
+                .addFilterBefore(rateLimitFilter, BearerTokenAuthenticationFilter.class)
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(
+                            "/actuator/health",
+                            "/actuator/health/**",
+                            "/actuator/info",
+                            "/api/v1/enrolment-forms/**",
+                            "/api/v1/shared-reports/**",
+                            "/api/v1/files/content/**"
+                    ).permitAll();
+                    // S18: Expose API docs only when explicitly enabled (e.g. dev profile).
+                    if (apiDocsEnabled) {
+                        auth.requestMatchers(
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
-                                "/swagger-ui.html",
-                                "/api/v1/enrolment-forms/**",
-                                "/api/v1/shared-reports/**",
-                                "/api/v1/files/content/**"
-                        ).permitAll()
-                        .requestMatchers("/api/v1/**").authenticated()
-                        .anyRequest().denyAll())
+                                "/swagger-ui.html"
+                        ).permitAll();
+                    }
+                    auth.requestMatchers("/api/v1/**").authenticated()
+                            .anyRequest().denyAll();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)
