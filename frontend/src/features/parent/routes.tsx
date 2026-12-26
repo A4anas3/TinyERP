@@ -1,64 +1,18 @@
 import type { RouteObject } from 'react-router-dom';
-import { FeatureStubPage } from '@/components/erp/FeatureStubPage';
+import { ParentAccountPage } from './pages/ParentAccountPage';
+import { ParentHomePage } from './pages/ParentHomePage';
+import { ParentLessonsPage } from './pages/ParentLessonsPage';
+import { ParentLicencePage } from './pages/ParentLicencePage';
+import { ParentProgressPage } from './pages/ParentProgressPage';
 
 /**
- * WP10 (parent) route table — replaced by WP10 team.
+ * WP10 (parent) route table — strictly read-only.
  * Mounted under /parent inside AppShell + ProtectedRoute(['PARENT']).
  */
 export const parentRoutes: RouteObject[] = [
-  {
-    index: true,
-    element: (
-      <FeatureStubPage
-        title="My Children"
-        packageName="WP10"
-        description="Consented child selector and read-only overview of lessons, progress, licence, and billing."
-        endpoints={['GET /api/v1/me/children']}
-      />
-    ),
-  },
-  {
-    path: 'lessons',
-    element: (
-      <FeatureStubPage
-        title="Child Lessons"
-        packageName="WP10"
-        description="Read-only upcoming and completed driving lessons for the selected child."
-        endpoints={['GET /api/v1/me/children/{learnerId}/lessons']}
-      />
-    ),
-  },
-  {
-    path: 'progress',
-    element: (
-      <FeatureStubPage
-        title="Child Progress"
-        packageName="WP10"
-        description="Read-only skill ratings, notes (without staff notes), and mock readiness."
-        endpoints={['GET /api/v1/me/children/{learnerId}/progress']}
-      />
-    ),
-  },
-  {
-    path: 'licence',
-    element: (
-      <FeatureStubPage
-        title="Licence Summary"
-        packageName="WP10"
-        description="Read-only learner licence stage and upcoming test date."
-        endpoints={['GET /api/v1/me/children']}
-      />
-    ),
-  },
-  {
-    path: 'account',
-    element: (
-      <FeatureStubPage
-        title="Account & Receipts"
-        packageName="WP10"
-        description="Read-only invoices, payments, receipts, and balance scoped by selected child."
-        endpoints={['GET /api/v1/me/children/{learnerId}/account', 'GET /api/v1/invoices', 'GET /api/v1/payments']}
-      />
-    ),
-  },
+  { index: true, element: <ParentHomePage /> },
+  { path: 'lessons', element: <ParentLessonsPage /> },
+  { path: 'progress', element: <ParentProgressPage /> },
+  { path: 'licence', element: <ParentLicencePage /> },
+  { path: 'account', element: <ParentAccountPage /> },
 ];
