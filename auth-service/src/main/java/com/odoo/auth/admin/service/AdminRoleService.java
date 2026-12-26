@@ -22,9 +22,10 @@ import java.util.UUID;
 /**
  * Administrative role management service.
  *
- * <p>Accepted role names are strictly {@code USER} and {@code ADMIN} (case-insensitive input,
- * stored uppercase, without the {@code ROLE_} prefix). Role changes take effect on the user's
- * next login or token refresh because access tokens are stateless 15-minute JWTs.
+ * <p>Accepted role names are {@code USER}, {@code ADMIN}, {@code OWNER}, {@code STAFF},
+ * {@code INSTRUCTOR}, {@code LEARNER}, and {@code PARENT} (case-insensitive input, stored uppercase,
+ * without the {@code ROLE_} prefix). Role changes take effect on the user's next login or token
+ * refresh because access tokens are stateless 15-minute JWTs.
  */
 @Service
 @PreAuthorize("hasRole('ADMIN')")
@@ -33,9 +34,17 @@ public class AdminRoleService {
     private static final Logger log = LoggerFactory.getLogger(AdminRoleService.class);
     private static final String USER_ROLE = "USER";
     private static final String ADMIN_ROLE = "ADMIN";
-    private static final Set<String> ALLOWED_ROLES = Set.of(USER_ROLE, ADMIN_ROLE);
+    private static final Set<String> ALLOWED_ROLES = Set.of(
+            USER_ROLE,
+            ADMIN_ROLE,
+            "OWNER",
+            "STAFF",
+            "INSTRUCTOR",
+            "LEARNER",
+            "PARENT"
+    );
     private static final String INVALID_ROLE_MESSAGE =
-            "Invalid role name. Accepted values are USER or ADMIN (case-insensitive, without the ROLE_ prefix).";
+            "Invalid role name. Accepted values are USER, ADMIN, OWNER, STAFF, INSTRUCTOR, LEARNER, or PARENT (case-insensitive, without the ROLE_ prefix).";
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -46,7 +55,7 @@ public class AdminRoleService {
     }
 
     /**
-     * Grants {@code USER} or {@code ADMIN} to the target user. Idempotent: if the user already
+     * Grants an allowed role to the target user. Idempotent: if the user already
      * holds the role, succeeds with the user's current roles unchanged.
      */
     @Transactional
@@ -68,7 +77,7 @@ public class AdminRoleService {
     }
 
     /**
-     * Revokes {@code USER} or {@code ADMIN} from the target user. Idempotent: if the user does
+     * Revokes an allowed role from the target user. Idempotent: if the user does
      * not hold the role, succeeds with the user's current roles unchanged.
      *
      * <p>Self-demotion guard: an admin cannot remove their own {@code ADMIN} role (throws

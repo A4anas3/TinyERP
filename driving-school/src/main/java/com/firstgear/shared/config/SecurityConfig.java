@@ -148,7 +148,7 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(jwtProperties.allowedOrigins().isEmpty()
-                ? List.of("http://localhost:3000")
+                ? List.of("http://localhost:3000", "http://localhost:5173")
                 : jwtProperties.allowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));

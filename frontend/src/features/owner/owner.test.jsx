@@ -1,9 +1,11 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/context/ToastContext';
+import { AppError } from '@/types/api';
 import { OwnerGuard } from './components/OwnerGuard';
+import { UserRoleManager } from './components/UserRoleManager';
 import { validateSettingValue } from './config/settingsConfig';
 import { useDebounce } from './hooks/useDebounce';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
@@ -195,6 +197,57 @@ describe('WP9 Owner module', () => {
       expect((await screen.findAllByText('Ravi Kulkarni')).length).toBeGreaterThan(0);
       expect(screen.getAllByText('Draft').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Approve').length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('UserRoleManager', () => {
+    it('lists auth users and grants selected school role', async () => {
+      vi.spyOn(ownerApi, 'listAuthUsers').mockResolvedValue({
+        items: [
+          {
+            id: 'u-42',
+            email: 'newstaff@firstgear.in',
+            fullName: 'New Staff',
+            emailVerified: true,
+            enabled: true,
+            roles: ['USER'],
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+      });
+      const grantSpy = vi.spyOn(ownerApi, 'grantAuthUserRole').mockResolvedValue({
+        id: 'u-42',
+        email: 'newstaff@firstgear.in',
+        fullName: 'New Staff',
+        emailVerified: true,
+        enabled: true,
+        roles: ['STAFF', 'USER'],
+      });
+
+      renderWithProviders(<UserRoleManager />, '/owner/users');
+
+      expect((await screen.findAllByText('newstaff@firstgear.in')).length).toBeGreaterThan(0);
+      fireEvent.change(screen.getAllByLabelText('Role to assign for newstaff@firstgear.in')[0], {
+        target: { value: 'INSTRUCTOR' },
+      });
+      fireEvent.click(screen.getAllByRole('button', { name: 'Assign Role' })[0]);
+
+      await waitFor(() => {
+        expect(grantSpy).toHaveBeenCalledWith('u-42', 'INSTRUCTOR');
+      });
+    });
+
+    it('shows auth-service ADMIN required notice on 403', async () => {
+      vi.spyOn(ownerApi, 'listAuthUsers').mockRejectedValue(
+        new AppError({ status: 403, code: 'HTTP_403', message: 'Forbidden', source: 'auth' }),
+      );
+
+      renderWithProviders(<UserRoleManager />, '/owner/users');
+
+      expect(await screen.findByText('auth-service ADMIN role required')).toBeInTheDocument();
     });
   });
 });

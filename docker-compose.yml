@@ -60,6 +60,7 @@ services:
       JWT_PUBLIC_KEY_PATH: /run/keys/public.pem
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-3000}}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000},http://localhost:5173}
       BREVO_SMTP_HOST: ${BREVO_SMTP_HOST:-}
       BREVO_SMTP_PORT: ${BREVO_SMTP_PORT:-587}
       BREVO_SMTP_USERNAME: ${BREVO_SMTP_USERNAME:-}
@@ -101,7 +102,7 @@ services:
       AUTH_HMAC_SECRET: ${AUTH_HMAC_SECRET:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-3000}}
       # Comma-separated CORS list consumed once WP1 (D7) lands.
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000},http://localhost:5173}
       STORAGE_ROOT_DIR: /app/data/private-storage
       STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:?Set STORAGE_SIGNING_SECRET in .env (e.g. openssl rand -hex 32)}
       STORAGE_UPLOAD_TTL_SECONDS: ${STORAGE_UPLOAD_TTL_SECONDS:-900}

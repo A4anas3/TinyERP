@@ -22,7 +22,8 @@ import java.util.UUID;
  * ADMIN-only endpoints for granting and revoking user roles.
  * Protected both by the security filter chain ({@code /admin/**}) and method security.
  *
- * <p>Role names must be {@code USER} or {@code ADMIN} (case-insensitive input, stored uppercase,
+ * <p>Role names must be one of {@code USER}, {@code ADMIN}, {@code OWNER}, {@code STAFF},
+ * {@code INSTRUCTOR}, {@code LEARNER}, or {@code PARENT} (case-insensitive input, stored uppercase,
  * without the {@code ROLE_} prefix). Admins cannot remove their own {@code ADMIN} role (409).
  * Changes take effect on the user's next login or refresh because access tokens are stateless
  * 15-minute JWTs.

@@ -82,6 +82,7 @@ springdoc:
 
 app:
   business-timezone: Asia/Kolkata
+  public-base-url: ${PUBLIC_BASE_URL:}
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
 
   security:
@@ -99,8 +100,8 @@ app:
       USER: ${AUTH_ROLE_MAP_USER:}
     # Optional HS256 fallback secret for local/test environments when jwks-uri is blank.
     hmac-secret: ${AUTH_HMAC_SECRET:}
-    # D7: Comma-separated list of allowed browser origins.
-    allowed-origins: ${ALLOWED_ORIGINS:${FRONTEND_URL:http://localhost:3000}}
+    # D7: Comma-separated list of allowed browser origins (supports Compose 3000 and Vite dev 5173).
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
     # S17: Per-IP rate limit on unauthenticated public endpoints.
     public-rate-limit:
       enabled: ${PUBLIC_RATE_LIMIT_ENABLED:true}

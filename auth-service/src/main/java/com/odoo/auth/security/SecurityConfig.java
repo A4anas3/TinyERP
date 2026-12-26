@@ -27,7 +27,9 @@ import org.springframework.web.filter.CorsFilter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Configuration
 @EnableWebSecurity
@@ -53,11 +55,14 @@ public class SecurityConfig {
     }
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource(@Value("${app.frontend-url}") String frontendUrl) {
-        String normalizedOrigin = normalizeFrontendOrigin(frontendUrl);
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${app.frontend-url}") String frontendUrl,
+            @Value("${app.security.allowed-origins:}") String allowedOrigins
+    ) {
+        List<String> origins = resolveAllowedOrigins(frontendUrl, allowedOrigins);
 
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of(normalizedOrigin));
+        configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
         configuration.setAllowCredentials(false);
@@ -116,16 +121,30 @@ public class SecurityConfig {
                 .build();
     }
 
-    private static String normalizeFrontendOrigin(String frontendUrl) {
-        if (frontendUrl == null || frontendUrl.isBlank()) {
-            throw new IllegalStateException("Missing required configuration: FRONTEND_URL (app.frontend-url)");
+    private static List<String> resolveAllowedOrigins(String frontendUrl, String allowedOrigins) {
+        Set<String> origins = new LinkedHashSet<>();
+        if (allowedOrigins != null && !allowedOrigins.isBlank()) {
+            for (String candidate : allowedOrigins.split(",")) {
+                String trimmed = candidate.trim();
+                if (!trimmed.isEmpty()) {
+                    origins.add(normalizeFrontendOrigin(trimmed, "ALLOWED_ORIGINS (app.security.allowed-origins)"));
+                }
+            }
         }
-        String origin = frontendUrl.trim();
+        origins.add(normalizeFrontendOrigin(frontendUrl, "FRONTEND_URL (app.frontend-url)"));
+        return List.copyOf(origins);
+    }
+
+    private static String normalizeFrontendOrigin(String rawOrigin, String propertyName) {
+        if (rawOrigin == null || rawOrigin.isBlank()) {
+            throw new IllegalStateException("Missing required configuration: " + propertyName);
+        }
+        String origin = rawOrigin.trim();
         while (origin.endsWith("/")) {
             origin = origin.substring(0, origin.length() - 1);
         }
         if (origin.isEmpty() || "*".equals(origin)) {
-            throw new IllegalStateException("FRONTEND_URL (app.frontend-url) must be an explicit origin, not blank or '*'");
+            throw new IllegalStateException(propertyName + " must be an explicit origin, not blank or '*'");
         }
         return origin;
     }

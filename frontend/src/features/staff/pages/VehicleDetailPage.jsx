@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { resolveApiUrl } from '@/config/env';
 import { queryKeys } from '@/lib/queryKeys';
 import { todayIst } from '@/lib/datetime';
 import { useAuth } from '@/context/AuthContext';
@@ -249,7 +250,7 @@ export function VehicleDetailPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       {doc.isCurrent && <Badge tone="success">Current</Badge>}
-                      {doc.fileUrl && <Button asChild size="sm" variant="secondary"><a href={doc.fileUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-3.5 w-3.5" /> File</a></Button>}
+                      {doc.fileUrl && <Button asChild size="sm" variant="secondary"><a href={resolveApiUrl(doc.fileUrl, 'school')} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-3.5 w-3.5" /> File</a></Button>}
                       <Button size="sm" variant="danger" onClick={() => deletePaperMutation.mutate(doc.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
                     </div>
                   </li>
