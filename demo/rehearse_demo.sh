@@ -68,5 +68,6 @@ check "Enquiries list (X1)"       200 "$BASE_URL/api/v1/enquiries" "$STAFF_TOKEN
 check "Learners list (X2)"        200 "$BASE_URL/api/v1/learners" "$STAFF_TOKEN"
 check "Vehicles list (X3)"        200 "$BASE_URL/api/v1/vehicles" "$STAFF_TOKEN"
 check "Instructors list (T0/WP5)" 200 "$BASE_URL/api/v1/instructors" "$OWNER_TOKEN"
-check "Slots lookup (T0/WP5)"     200 "$BASE_URL/api/v1/slots" "$STAFF_TOKEN"
+TODAY="$(date +%F)"
+check "Slots lookup (T0/WP5)"     200 "$BASE_URL/api/v1/slots?vehicleType=CAR&from=${TODAY}&to=${TODAY}" "$STAFF_TOKEN"
 echo "=== Rehearsal finished ==="

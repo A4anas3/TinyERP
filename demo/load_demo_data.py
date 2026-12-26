@@ -267,18 +267,22 @@ def try_seed_training(api: ApiClient, owner_token: str) -> tuple[bool, list[dict
         return False, []
 
     created: list[dict[str, Any]] = []
-    for name, phone, email, gender, car, scooter, rate in INSTRUCTORS:
+    valid_from = (dt.date.today() - dt.timedelta(days=60)).isoformat()
+    today_iso = dt.date.today().isoformat()
+    for idx, (name, phone, email, gender, car, scooter, rate) in enumerate(INSTRUCTORS, start=1):
         st, resp = api.request(
             "POST",
             "/api/v1/instructors",
             token=owner_token,
             body={
-                "name": name,
+                "code": f"INST-{idx:02d}",
+                "fullName": name,
                 "phone": phone,
                 "email": email,
                 "gender": gender,
                 "canTeachCar": car,
                 "canTeachScooter": scooter,
+                "joinedOn": valid_from,
             },
             expected=(200, 201, 409),
         )
@@ -291,13 +295,19 @@ def try_seed_training(api: ApiClient, owner_token: str) -> tuple[bool, list[dict
                 token=owner_token,
                 body={
                     "hourlyRate": rate,
-                    "fromDate": (dt.date.today() - dt.timedelta(days=60)).isoformat(),
+                    "fromDate": today_iso,
                 },
                 expected=(200, 201, 204, 409),
             )
             shifts = [
-                {"dayOfWeek": d, "fromTime": "06:00", "toTime": "14:00"}
-                for d in ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY")
+                {
+                    "dayOfWeek": d,
+                    "shiftName": "MORNING",
+                    "fromTime": "06:00",
+                    "toTime": "14:00",
+                    "validFrom": valid_from,
+                }
+                for d in range(1, 7)
             ]
             api.request(
                 "PUT",
@@ -403,6 +413,7 @@ def load_learners_enrolments_billing(
     }
     now = dt.datetime.now(dt.timezone.utc)
     today = dt.date.today()
+    pending_rto_results: list[tuple[str, str, str, dt.datetime]] = []
 
     for i in range(learners_count):
         name, gender, _, _ = build_person(i)
@@ -620,8 +631,20 @@ def load_learners_enrolments_billing(
                 lc = matches[0]
                 lc_id = lc["id"]
                 if i < 10:
-                    # LL issued 35-50 days ago -> eligible for driving test now
+                    # Transition DOCS_COLLECTED -> LL_APPLIED -> LL_ISSUED
                     ll_issued = today - dt.timedelta(days=35 + i)
+                    if lc["stage"] == "DOCS_COLLECTED":
+                        _, lc = api.request(
+                            "PATCH",
+                            f"/api/v1/licence-cases/{lc_id}",
+                            token=staff_token,
+                            body={
+                                "stage": "LL_APPLIED",
+                                "llApplicationNo": f"MH12-APP-{run_tag}-{i:03d}",
+                                "version": lc["version"],
+                            },
+                            expected=(200,),
+                        )
                     _, lc = api.request(
                         "PATCH",
                         f"/api/v1/licence-cases/{lc_id}",
@@ -643,15 +666,18 @@ def load_learners_enrolments_billing(
                                 "description": "RTO Learner & Driving Test Fee",
                                 "amount": 500.00,
                                 "paidOn": ll_issued.isoformat(),
+                                "requestKey": f"demo-{run_tag}-govfee-{i}",
                             },
                             expected=(201,),
                         )
                         stats["gov_fees"] += 1
 
-                    # Book a driving test; record past results for 6 of them
-                    slot_at = now + dt.timedelta(days=(i - 5))
-                    if slot_at < now:
-                        slot_at = now - dt.timedelta(hours=2 * (i + 1))
+                    # Book a driving test in the future (L14); defer result recording for i < 6 until slot passes (L20)
+                    slot_at = (
+                        dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=3)
+                        if i < 6
+                        else now + dt.timedelta(days=1 + i)
+                    )
                     _, rto_test = api.request(
                         "POST",
                         f"/api/v1/licence-cases/{lc_id}/tests",
@@ -667,17 +693,26 @@ def load_learners_enrolments_billing(
                     stats["rto_tests"] += 1
                     if i < 6:
                         result = "FAILED" if i == 4 else "PASSED"
-                        api.request(
-                            "POST",
-                            f"/api/v1/rto-tests/{rto_test['id']}/result",
+                        note = (
+                            "Clean parallel parking and hill start"
+                            if result == "PASSED"
+                            else "Needs clutch control practice"
+                        )
+                        pending_rto_results.append((rto_test["id"], result, note, slot_at))
+                elif i < 14:
+                    # Transition DOCS_COLLECTED -> LL_APPLIED before booking LL test
+                    if lc["stage"] == "DOCS_COLLECTED":
+                        _, lc = api.request(
+                            "PATCH",
+                            f"/api/v1/licence-cases/{lc_id}",
                             token=staff_token,
                             body={
-                                "status": result,
-                                "resultNote": "Clean parallel parking and hill start" if result == "PASSED" else "Needs clutch control practice",
+                                "stage": "LL_APPLIED",
+                                "llApplicationNo": f"MH12-APP-{run_tag}-{i:03d}",
+                                "version": lc["version"],
                             },
                             expected=(200,),
                         )
-                elif i < 14:
                     # LL test booked
                     api.request(
                         "POST",
@@ -692,6 +727,22 @@ def load_learners_enrolments_billing(
                         expected=(201,),
                     )
                     stats["rto_tests"] += 1
+
+    # Record deferred RTO driving test results once their short-lead slots have elapsed (L14 + L20)
+    for test_id, result, note, slot_at in pending_rto_results:
+        wait_s = (slot_at - dt.datetime.now(dt.timezone.utc)).total_seconds() + 0.5
+        if wait_s > 0:
+            time.sleep(wait_s)
+        api.request(
+            "POST",
+            f"/api/v1/rto-tests/{test_id}/result",
+            token=staff_token,
+            body={
+                "status": result,
+                "resultNote": note,
+            },
+            expected=(200,),
+        )
 
     print(
         f"      Created {len(stats['learners'])} learners, {len(stats['enrolments'])} enrolments, "
@@ -767,20 +818,46 @@ def load_fleet_data(api: ApiClient, staff_token: str, run_tag: str) -> dict[str,
                 "garagePhone": "9822990011",
                 "plannedFrom": iso_utc(p_from),
                 "plannedTo": iso_utc(p_to),
-                "odometerKm": odo + 50,
+                "odometerKm": odo + 400,
             },
             expected=(201,),
         )
-        if target_status != "PLANNED":
+        if target_status == "IN_GARAGE":
             api.request(
                 "PATCH",
                 f"/api/v1/services/{svc['id']}",
                 token=staff_token,
                 body={
-                    "status": target_status,
+                    "status": "IN_GARAGE",
                     "actualInAt": iso_utc(p_from),
-                    "actualOutAt": iso_utc(p_to) if target_status == "DONE" else None,
-                    "odometerKm": odo + 60,
+                    "odometerKm": odo + 405,
+                    "workDone": work,
+                    "version": svc["version"],
+                },
+                expected=(200,),
+            )
+        elif target_status == "DONE":
+            _, svc = api.request(
+                "PATCH",
+                f"/api/v1/services/{svc['id']}",
+                token=staff_token,
+                body={
+                    "status": "IN_GARAGE",
+                    "actualInAt": iso_utc(p_from),
+                    "odometerKm": odo + 405,
+                    "version": svc["version"],
+                },
+                expected=(200,),
+            )
+            api.request(
+                "PATCH",
+                f"/api/v1/services/{svc['id']}",
+                token=staff_token,
+                body={
+                    "status": "DONE",
+                    "actualInAt": iso_utc(p_from),
+                    "actualOutAt": iso_utc(p_to),
+                    "odometerKm": odo + 410,
                     "workDone": work,
                     "cost": cost,
                     "version": svc["version"],
@@ -804,8 +881,8 @@ def load_fleet_data(api: ApiClient, staff_token: str, run_tag: str) -> dict[str,
                 "fromAt": iso_utc(u_from),
                 "toAt": iso_utc(u_to),
                 "otherDriverName": INSTRUCTORS[u_idx][0],
-                "startKm": odo + 10,
-                "endKm": odo + 42,
+                "startKm": odo + 420,
+                "endKm": odo + 452,
             },
             expected=(201,),
         )
