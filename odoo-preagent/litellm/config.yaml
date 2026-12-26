@@ -1,0 +1,1093 @@
+# ==============================================================================
+# LiteLLM Enterprise Proxy Configuration
+# Automatic Key Pooling, Cooldowns, Model Fallback Cascades & Spend Tracking
+# ==============================================================================
+
+model_list:
+  # ----------------------------------------------------------------------------
+  # 1. Main Agent Primary Model: Sarvam AI v2 (GLM 5.3 Flash)
+  # ----------------------------------------------------------------------------
+  - model_name: main-agent
+    litellm_params:
+      model: openai/glm5.3-flash
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 150000
+      rpm: 1000
+      tpm: 1000000
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 150000
+      max_output_tokens: 150000
+
+  - model_name: glm-5.3-flash
+    litellm_params:
+      model: openai/glm5.3-flash
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 150000
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 150000
+      max_output_tokens: 150000
+
+  - model_name: glm5.3-flash
+    litellm_params:
+      model: openai/glm5.3-flash
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 150000
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 150000
+      max_output_tokens: 150000
+
+  - model_name: glm5.3
+    litellm_params:
+      model: openai/glm5.3
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 150000
+    model_info:
+      supports_vision: false
+      mode: chat
+      max_tokens: 150000
+      max_output_tokens: 150000
+
+  # ----------------------------------------------------------------------------
+  # 2. Gemini 3.5 Flash Lite Key Pool (Auto-Rotating Across 12 AI Studio Keys)
+  # Limit per key: 15 RPM | 250K TPM | 500 RPD
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  # ----------------------------------------------------------------------------
+  # 3. Gemini 3.1 Flash Lite Key Pool (Auto-Rotating Across 12 AI Studio Keys)
+  # Limit per key: 15 RPM | 250K TPM | 500 RPD
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+
+  # ----------------------------------------------------------------------------
+  # 3b. Gemini 3.6 Flash Key Pool (Auto-Rotating Across 12 AI Studio Keys)
+  # Limit per key: 5 RPM | 250K TPM | 20 RPD
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.6-flash
+    litellm_params:
+      model: gemini/gemini-3.6-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  # ----------------------------------------------------------------------------
+  # 3c. Gemini 3.8 Flash Key Pool (Auto-Rotating Across 12 AI Studio Keys)
+  # Limit per key: 5 RPM | 250K TPM | 20 RPD
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  - model_name: gemini-3.8-flash
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+
+  # ----------------------------------------------------------------------------
+  # 4. NVIDIA NIM Nemotron-3 Ultra Key Pool (Auto-Rotating Across 3 NIM Keys)
+  # ----------------------------------------------------------------------------
+  - model_name: nemotron-3-ultra-550b
+    litellm_params:
+      model: openai/nvidia/nemotron-3-ultra-550b-a55b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_1
+      rpm: 40
+
+  - model_name: nemotron-3-ultra-550b
+    litellm_params:
+      model: openai/nvidia/nemotron-3-ultra-550b-a55b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_2
+      rpm: 40
+
+  - model_name: nemotron-3-ultra-550b
+    litellm_params:
+      model: openai/nvidia/nemotron-3-ultra-550b-a55b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_3
+      rpm: 40
+
+  # ----------------------------------------------------------------------------
+  # 5. Gemma 4 31B Deployment Pool (Sarvam AI Fast + Google 12-Key Pool + NVIDIA)
+  # Google limit per key: 30 RPM | 16K TPM | 14.4K RPD
+  # ----------------------------------------------------------------------------
+  - model_name: sarvam-gemma4
+    litellm_params:
+      model: openai/gemma4
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 30000
+      rpm: 120
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 30000
+      max_output_tokens: 30000
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: openai/gemma4
+      api_base: https://api.sarvam.ai/v2
+      api_key: os.environ/SARVAM_API_KEY
+      max_tokens: 30000
+      rpm: 120
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 30000
+      max_output_tokens: 30000
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: openai/google/gemma-4-31b-it
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_1
+      timeout: 60
+
+  - model_name: gemma-4-31b
+    litellm_params:
+      model: openai/google/gemma-4-31b-it
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_2
+      timeout: 60
+
+  # ----------------------------------------------------------------------------
+  # 6. Gemma 4 26B A4B MoE Pool (Google AI Studio 12-Key Pool + NVIDIA NIM)
+  # Google limit per key: 30 RPM | 16K TPM | 14.4K RPD
+  # ----------------------------------------------------------------------------
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: gemini/gemma-4-26b-a4b-it
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: openai/google/diffusiongemma-26b-a4b-it
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_1
+      rpm: 40
+
+  - model_name: gemma-4-26b
+    litellm_params:
+      model: openai/google/diffusiongemma-26b-a4b-it
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_API_KEY_2
+      rpm: 40
+
+  # ----------------------------------------------------------------------------
+  # Gemini Embedding Key Pool (Auto-Rotating Across 12 AI Studio Keys)
+  # Model: gemini-embedding-001
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 100
+      tpm: 1000000
+    model_info:
+      mode: embedding
+
+  # ----------------------------------------------------------------------------
+  # 7. Gemini Decision 1 (Fast Zero-Output-Token Routing, Classification & Rubric)
+  # Exposed via LiteLLM Proxy /v1/decisions and /v1/systemone
+  # ----------------------------------------------------------------------------
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_1
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_2
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_3
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_4
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_5
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_6
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_7
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_8
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_9
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_10
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_11
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  - model_name: gemini-decision-1
+    litellm_params:
+      model: gemini/gemini-decision-1
+      api_key: os.environ/GOOGLE_AI_STUDIO_KEY_12
+      rpm: 60
+      tpm: 1000000
+    model_info:
+      mode: decisions
+
+  # ----------------------------------------------------------------------------
+  # Dedicated Paid SVG Diagram Models (Strictly for SVG Generation Only)
+  # Default (~90%): svg-diagram (gemini-3.5-flash-lite)
+  # Complex / retry escalation: svg-diagram-complex (gemini-helium)
+  # Not part of main-agent or any fallback pool.
+  # ----------------------------------------------------------------------------
+  - model_name: svg-diagram
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/SVG_GEMINI_HELIUM_API_KEY
+      max_tokens: 50000
+      timeout: 600
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 1048576
+      max_output_tokens: 65536
+
+  - model_name: svg-diagram-complex
+    litellm_params:
+      model: gemini/gemini-helium
+      api_key: os.environ/SVG_GEMINI_HELIUM_API_KEY
+      max_tokens: 50000
+      timeout: 600
+    model_info:
+      supports_vision: true
+      mode: chat
+      max_tokens: 1048576
+      max_output_tokens: 65536
+
+# ==============================================================================
+# Router Settings: Automatic Load Balancing, Key Cooldown & Cascading Fallbacks
+# ==============================================================================
+router_settings:
+  routing_strategy: "usage-based-routing"
+  num_retries: 3
+  allowed_fails: 2
+  cooldown_time: 45
+  model_group_alias:
+    "text-embedding-004": "gemini-embedding-001"
+    "main_agent": "main-agent"
+    "gemma-26b": "gemma-4-26b"
+    "gemma-4-26b-it": "gemma-4-26b"
+    "gemma-4-26b-a4b-it": "gemma-4-26b"
+    "gemma-26b-it": "gemma-4-26b"
+    "gemma-31b": "gemma-4-31b"
+    "gemma-4-31b-it": "gemma-4-31b"
+    "gemma-31b-it": "gemma-4-31b"
+  fallbacks:
+    - main-agent: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemma-4-26b", "nemotron-3-ultra-550b", "gemma-4-31b"]
+    - gemini-3.5-flash-lite: ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemma-4-26b", "nemotron-3-ultra-550b"]
+    - gemini-3.1-flash-lite: ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemma-4-26b", "nemotron-3-ultra-550b"]
+    - gemini-3.6-flash: ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    - gemini-3.8-flash: ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    - gemma-4-26b: ["gemma-4-31b"]
+    - sarvam-gemma4: ["gemma-4-31b", "main-agent"]
+
+# ==============================================================================
+# General & Gateway Settings
+# ==============================================================================
+litellm_settings:
+  cache: false
+  turn_off_message_logging: true
+  drop_params: true
+  set_verbose: false
+  max_tokens: 150000
+
+general_settings:
+  disable_spend_logs: false
+  disable_requester_ip_address_logging: true
+  store_prompts_in_spend_logs: false
+  master_key: os.environ/LITELLM_MASTER_KEY
+  store_model_in_db: true
+  # Prism and Clef share the Sarvam Decisions API.
+  pass_through_endpoints:
+    - path: /sarvam/v2/systemone
+      target: https://api.sarvam.ai/v2/systemone
+      auth: true
+      methods: ["POST"]
+      headers:
+        api-subscription-key: os.environ/SARVAM_API_KEY
+        Content-Type: application/json
+
+# ==============================================================================
+# Search Tools: Native LiteLLM Search Providers (Tavily Multi-Key Pool)
+# Appears in LiteLLM Admin UI -> Tools -> Search Tools
+# ==============================================================================
+search_tools:
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_1
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_2
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_3
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_4
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_5
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_6
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_7
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_8
+
+  - search_tool_name: tavily-search
+    litellm_params:
+      search_provider: tavily
+      api_key: os.environ/TAVILY_API_KEY_9

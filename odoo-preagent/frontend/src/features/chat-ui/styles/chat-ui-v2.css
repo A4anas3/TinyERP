@@ -1,0 +1,432 @@
+/* =========================================================================
+   CHAT-UI-V2 SCOPED STYLES
+   Conforms strictly to AGENTS.md rules & ChatGPT-grade interaction feel
+   ========================================================================= */
+
+.chat-ui-v2-container {
+  /* Readable text column, like Claude/ChatGPT (~768px). Thread and composer share it. */
+  --chat-column: 48rem;
+  height: var(--chat-viewport-height, 100dvh);
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: fixed;
+  top: var(--chat-viewport-top, 0px);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+}
+
+.chat-composer-footer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.chat-ui-v2-container[data-keyboard-open="true"] .chat-composer-footer {
+  padding-bottom: 0;
+}
+
+.chat-ui-v2-container[data-keyboard-open="true"] .mobile-composer-note {
+  display: none;
+}
+
+.chat-ui-v2-container [data-slot="mobile-composer-input"] {
+  max-height: min(10rem, calc(var(--chat-viewport-height, 100dvh) * 0.25));
+}
+
+/* The empty input can be measured before the mobile viewport settles. */
+.chat-ui-v2-container:has(.cube-solver, [data-slot="chat-welcome"]) [data-slot="mobile-composer-input"]:placeholder-shown {
+  max-height: calc(1lh + 0.625rem);
+}
+
+.chat-ui-v2-container [data-slot="pipit-panel"] {
+  scrollbar-width: none;
+}
+
+.chat-ui-v2-container [data-slot="pipit-panel"]::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom minimal scrollbar for thread & sidebar */
+.chat-scroll-area {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.chat-scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.chat-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-scroll-area::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+.chat-scroll-area::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Code block & table scrollbars */
+.code-scroll-area,
+.table-scroll-area {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+}
+
+.code-scroll-area::-webkit-scrollbar,
+.table-scroll-area::-webkit-scrollbar {
+  height: 5px;
+}
+
+.code-scroll-area::-webkit-scrollbar-thumb,
+.table-scroll-area::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+/* Markdown typography formatting */
+.chat-markdown {
+  font-size: 1rem;
+  line-height: 1.75;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.streamdown-container {
+  min-width: 0;
+  max-width: 100%;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.streamdown-container pre {
+  box-sizing: border-box;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+
+.streamdown-container pre code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+:is(.chat-markdown, .chat-markdown > [dir])>p {
+  margin-block: 0 1rem;
+}
+
+.chat-markdown> :last-child {
+  margin-bottom: 0;
+}
+
+:is(.chat-markdown, .chat-markdown > [dir])> :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  line-height: 1.4;
+  margin-block: 1.5rem 0.65rem;
+}
+
+.chat-markdown> :first-child {
+  margin-top: 0;
+}
+
+:is(.chat-markdown, .chat-markdown > [dir])>h1 {
+  font-size: 1.35rem;
+}
+
+:is(.chat-markdown, .chat-markdown > [dir])>h2 {
+  font-size: 1.2rem;
+}
+
+:is(.chat-markdown, .chat-markdown > [dir])>h3 {
+  font-size: 1.05rem;
+}
+
+.chat-markdown :is(ul, ol) {
+  margin: 0 0 1rem;
+  padding-left: 1.4rem;
+  list-style-position: outside;
+}
+
+.chat-markdown ul {
+  list-style-type: disc;
+}
+
+.chat-markdown ol {
+  list-style-type: decimal;
+}
+
+.chat-markdown li {
+  padding: 0 0 0 0.15rem;
+  margin-block: 0.4rem;
+}
+
+.chat-markdown li>p {
+  margin-block: 0.4rem;
+  display: block;
+}
+
+.chat-markdown li> :is(ul, ol) {
+  margin-block: 0.4rem;
+}
+
+.chat-markdown :is(strong, b) {
+  font-weight: 600;
+}
+
+.chat-markdown blockquote {
+  border-left: 3px solid #10b981;
+  padding-left: 0.85rem;
+  margin-top: 0.6rem;
+  margin-bottom: 0.85rem;
+  font-style: italic;
+  opacity: 0.92;
+}
+
+.chat-markdown table,
+.streamdown-container table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.875rem;
+}
+
+.chat-markdown th,
+.chat-markdown td,
+.streamdown-container th,
+.streamdown-container td {
+  padding: 0.55rem 0.85rem;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  text-align: left;
+}
+
+.chat-markdown th,
+.streamdown-container th {
+  background: linear-gradient(90deg, #e0f2fe 0%, #ede9fe 100%);
+  color: #0c4a6e;
+  border-bottom: 2px solid #7dd3fc;
+  font-weight: 600;
+}
+
+.dark .chat-markdown th,
+.dark .streamdown-container th {
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.16) 0%, rgba(16, 185, 129, 0.12) 100%);
+  color: #22d3ee;
+  border-bottom: 2px solid rgba(56, 189, 248, 0.45);
+}
+
+.chat-markdown tbody tr:nth-child(even),
+.streamdown-container tbody tr:nth-child(even) {
+  background-color: rgba(241, 245, 249, 0.55);
+}
+
+.chat-markdown tbody tr:hover,
+.streamdown-container tbody tr:hover {
+  background-color: rgba(224, 242, 254, 0.45);
+}
+
+.dark .chat-markdown tbody tr:nth-child(even),
+.dark .streamdown-container tbody tr:nth-child(even) {
+  background-color: rgba(15, 23, 42, 0.35);
+}
+
+.dark .chat-markdown tbody tr:hover,
+.dark .streamdown-container tbody tr:hover {
+  background-color: rgba(56, 189, 248, 0.08);
+}
+
+.chat-markdown tbody td:first-child,
+.streamdown-container tbody td:first-child {
+  font-weight: 600;
+}
+
+.chat-markdown tbody tr:nth-child(4n+1) td:first-child,
+.streamdown-container tbody tr:nth-child(4n+1) td:first-child {
+  color: #0369a1;
+  box-shadow: inset 3px 0 0 #0ea5e9;
+}
+
+.chat-markdown tbody tr:nth-child(4n+2) td:first-child,
+.streamdown-container tbody tr:nth-child(4n+2) td:first-child {
+  color: #047857;
+  box-shadow: inset 3px 0 0 #10b981;
+}
+
+.chat-markdown tbody tr:nth-child(4n+3) td:first-child,
+.streamdown-container tbody tr:nth-child(4n+3) td:first-child {
+  color: #6d28d9;
+  box-shadow: inset 3px 0 0 #8b5cf6;
+}
+
+.chat-markdown tbody tr:nth-child(4n+4) td:first-child,
+.streamdown-container tbody tr:nth-child(4n+4) td:first-child {
+  color: #b45309;
+  box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.dark .chat-markdown tbody tr:nth-child(4n+1) td:first-child,
+.dark .streamdown-container tbody tr:nth-child(4n+1) td:first-child {
+  color: #38bdf8;
+}
+
+.dark .chat-markdown tbody tr:nth-child(4n+2) td:first-child,
+.dark .streamdown-container tbody tr:nth-child(4n+2) td:first-child {
+  color: #34d399;
+}
+
+.dark .chat-markdown tbody tr:nth-child(4n+3) td:first-child,
+.dark .streamdown-container tbody tr:nth-child(4n+3) td:first-child {
+  color: #fb7185;
+  box-shadow: inset 3px 0 0 #fb7185;
+}
+
+.dark .chat-markdown tbody tr:nth-child(4n+4) td:first-child,
+.dark .streamdown-container tbody tr:nth-child(4n+4) td:first-child {
+  color: #fbbf24;
+}
+
+.chat-markdown inline-code,
+.chat-markdown code:not(pre code) {
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  background-color: rgba(148, 163, 184, 0.15);
+}
+
+/* Floating quote selection toolbar */
+.floating-quote-toolbar {
+  position: absolute;
+  z-index: 50;
+  pointer-events: auto;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.2);
+  transform: translate(-50%, -100%);
+}
+
+/* Pulse animation for thinking state */
+@keyframes reasoning-pulse {
+
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.98);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+.animate-reasoning-pulse {
+  animation: reasoning-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Safe area support for mobile devices */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 1rem);
+}
+
+@theme inline {
+  --color-sky-border: var(--color-border);
+}
+
+.erp-sidebar-surface {
+  border-right: 1px solid var(--color-border);
+}
+
+.erp-sidebar-brand {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.erp-session-row:hover {
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-card));
+}
+
+.erp-session-row-active {
+  border-color: color-mix(in srgb, var(--color-primary) 18%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-card));
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+.erp-track-card,
+.erp-session-row,
+.erp-new-session,
+.erp-new-session-compact,
+.erp-runtime-mode,
+.erp-icon-button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-ui-v2-container :is(button, input, textarea, [role="button"]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The rounded composer already provides its own focus indicator. */
+.chat-ui-v2-container :is([data-slot="composer-input"], [data-slot="mobile-composer-input"]):focus-visible {
+  outline: none;
+}
+
+/* =========================================================================
+   A2UI SURFACE THEME TOKENS (Matches @a2ui/web_core basicCatalog variables)
+   ========================================================================= */
+.a2ui-erp-host {
+  color: var(--a2ui-color-on-surface);
+  --a2ui-color-background: var(--color-background);
+  --a2ui-color-on-background: #0f172a;
+  --a2ui-color-surface: var(--color-card);
+  --a2ui-color-on-surface: #0f172a;
+  --a2ui-color-primary: var(--color-primary, #0284c7);
+  --a2ui-color-on-primary: #0f172a;
+  --a2ui-color-secondary: var(--color-muted);
+  --a2ui-color-on-secondary: #0f172a;
+  --a2ui-color-input: var(--color-card);
+  --a2ui-color-on-input: #0f172a;
+  --a2ui-color-border: var(--color-border);
+  --a2ui-border-radius: 0.75rem;
+  --a2ui-border: 1px solid var(--color-border);
+  --a2ui-grid-base: 0.5rem;
+}
+
+.dark .a2ui-erp-host {
+  color-scheme: dark;
+  --color-card: Canvas;
+  --color-muted: color-mix(in srgb, Canvas 92%, #38bdf8);
+  --color-border: color-mix(in srgb, Canvas 65%, #38bdf8);
+  --a2ui-color-on-background: #38bdf8;
+  --a2ui-color-on-surface: #34d399;
+  --a2ui-color-on-secondary: #fbbf24;
+  --a2ui-color-on-input: #34d399;
+  --a2ui-color-on-primary: #0f172a;
+}
+
+/* Standalone CopilotKit surfaces inherit the parent markdown text color. */
+.a2ui-erp-host .a2ui-surface[data-generative-ui-root] {
+  color: var(--a2ui-color-text-default);
+}
+
+.dark .a2ui-erp-host .bg-white {
+  color: #0f172a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .chat-ui-v2-container *,
+  .chat-ui-v2-container *::before,
+  .chat-ui-v2-container *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

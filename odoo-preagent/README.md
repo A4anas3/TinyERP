@@ -1,0 +1,99 @@
+# TinyERP Copilot (Odoo x FLUX)
+
+Multi-agent ERP AI Copilot with **standalone `odoo-Auth` RS256 JWT/JWKS authentication**, **A2A Agent Card & task delegation**, **role-based customer & admin ERP surfaces**, and **seeded demo data** (MongoDB with automatic in-memory fallback).
+
+## Architecture
+- **Auth (External Microservice)**: `odoo-Auth` (Java 21 + Spring Boot, port `8081`)
+  - Signs 15-minute RS256 access tokens (`iss`, `sub`, `email`, `roles: ["USER" | "ADMIN"]`) + 7-day rotating refresh tokens
+  - Publishes public JWKS at `GET http://localhost:8081/.well-known/jwks.json`
+  - **NOT merged into this repo** — backend verifies JWTs statelessly via JWKS; frontend calls `VITE_AUTH_URL` directly for login/signup/refresh/logout.
+- **Backend (`backend/`)**: FastAPI + AWS Strands multi-agent engine + LiteLLM proxy + Skills + Memory + A2A + ERP REST APIs
+  - `GET /.well-known/agent.json` — Public A2A Agent Card (auto-generated from YAML configs)
+  - `POST /a2a` — JWT-authenticated A2A task delegation (JSON-RPC 2.0 & simple REST)
+  - `GET /api/erp/orders`, `POST /api/erp/orders`, `GET /api/erp/summary` — Customer order & status APIs
+  - `GET /api/admin/*` — `ADMIN`-guarded overview, orders status updates, POs, invoices, inventory alerts, two-phase PO approvals, audit logs
+  - `POST /tinyerp/runs` & `GET /tinyerp/runs/{id}/events` — Strands multi-agent SSE chat runtime
+  - `backend/tinyerp/core/config/erp_tools.yaml` & `backend/tinyerp/strands/config/strands_config.yaml` — Easy-to-extend YAML configs
+- **Frontend (`frontend/`)**: Vite + React 18 + Tailwind v4 + `@assistant-ui/react`
+  - Auth pages: `/login`, `/signup`, `/verify-email`, `/forgot-password`, `/reset-password`
+  - ERP Copilot Chat (`/` & `/c/:conversationId`) with slash commands, ERP module sidebar, tool cards, PDF/diagram viewers
+  - Customer Orders (`/orders`) with status KPI cards, filters, search, order creation, and "Ask Copilot"
+  - Admin Console (`/admin`, `ADMIN` role) with KPI overview, order status management, two-phase PO approvals, invoices/stock, and live A2A Agent Card tester
+- **LiteLLM Proxy (`litellm/`)**: Model routing, key pooling, and fallbacks.
+
+## Structure
+```text
+odoo-preagent/
+├── docker-compose.yml        # mongo, redis, litellm, backend, frontend (+ external odoo-Auth note)
+├── litellm/                  # LiteLLM proxy config & env example
+├── backend/
+│   ├── main.py               # FastAPI entrypoint (A2A + ERP + Admin + Strands + Skills)
+│   ├── security/             # RS256 JWKS verifier (AUTH_JWKS_URL / AUTH_ISSUER) & tenant helper
+│   ├── gateway/              # LiteLLM proxy client + token budget tracker
+│   ├── skills_md/            # Starter ERP SOPs (po-approval, invoice-reconciliation, erp-reporting, generate-svg)
+│   ├── tests/                # Pytest smoke & RS256/RBAC/A2A integration tests
+│   └── tinyerp/
+│       ├── a2a/              # /.well-known/agent.json & POST /a2a
+│       ├── erp/              # Seeded Mongo/in-memory ERP store + /api/erp & /api/admin routes
+│       ├── core/             # Config (erp_tools.yaml, settings.py), auth_context, DB/Redis, PDF
+│       ├── memory/           # Long-term + session memory
+│       ├── skills/           # Versioned skill registry & admin API
+│       └── strands/          # Orchestrator, 6 ERP specialists, tools, SSE routes
+└── frontend/
+    ├── Dockerfile
+    ├── src/lib/authApi.js    # odoo-Auth client with single-flight refresh rotation
+    ├── src/lib/AuthContext.jsx
+    ├── src/services/         # chatService.js, erpService.js
+    ├── src/pages/            # Login, Signup, AuthUtilityPages, Orders, AdminDashboard
+    └── src/features/chat-ui/ # Clean ERP Copilot chat workspace
+```
+
+## Quick Start
+
+### 1. Start `odoo-Auth` (separate repo, port `8081`)
+Set `FRONTEND_URL=http://localhost:5173` (no trailing slash) in `odoo-Auth`'s `.env` so CORS allows this frontend.
+
+### 2. Configure `.env` files
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+cp litellm/.env.example litellm/.env
+```
+
+Key auth env vars:
+- **Backend (`backend/.env`)**:
+  - `AUTH_SERVICE_URL=http://localhost:8081`
+  - `AUTH_JWKS_URL=http://localhost:8081/.well-known/jwks.json`
+  - `AUTH_ISSUER=http://localhost:8081`
+  - `ERP_DEMO_SEED=true` (seeds demo orders, POs, invoices, stock alerts automatically; works without MongoDB)
+- **Frontend (`frontend/.env`)**:
+  - `VITE_AUTH_URL=http://localhost:8081`
+  - `VITE_AI_BASE_URL=http://localhost:8000`
+
+### 3. Run Locally
+```bash
+# Backend (FastAPI)
+cd backend && pip install -r requirements.txt && uvicorn main:app --reload --port 8000
+
+# Frontend (Vite)
+cd frontend && npm install && npm run dev
+
+# Optional: LiteLLM Proxy (needed for live LLM chat replies)
+cd litellm && python run_proxy.py
+```
+
+Or run the stack with Docker Compose (with `odoo-Auth` running on host port `8081`):
+```bash
+docker compose up --build
+```
+
+## Testing
+```bash
+cd backend && pytest tests/test_tinyerp_smoke.py
+cd frontend && NODE_OPTIONS=--max-old-space-size=4096 npm run build
+```
+
+## Extending Tomorrow (Hackathon Tips)
+- **Add or toggle an ERP tool**: edit `backend/tinyerp/core/config/erp_tools.yaml` (updates `/api/erp/tools` and `/.well-known/agent.json` automatically).
+- **Wire real Odoo API**: replace the methods in `backend/tinyerp/erp/store.py` with calls to Odoo XML-RPC/JSON-RPC or REST endpoints.
+- **Promote a user to `ADMIN`**: insert into `user_roles` in `odoo-Auth`'s PostgreSQL database per the auth README, then log in or refresh token.

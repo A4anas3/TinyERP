@@ -1,0 +1,57 @@
+# Declarative TinyERP Tool Registry Configuration
+# Add, toggle, or adjust role access for ERP agent tools here without changing routing code.
+# Tomorrow at the hackathon, wire each tool's implementation in `tinyerp/erp/store.py`
+# (or `tinyerp/strands/tools/erp_tools.py`) to live Odoo / ERP REST APIs.
+
+version: "1.0"
+default_currency: "INR"
+
+tools:
+  erp_get_customer_orders:
+    enabled: true
+    category: "orders"
+    read_only: true
+    roles: ["user", "sales", "manager", "admin"]
+    description: "Look up customer sales orders and shipment status scoped to the authenticated user (admins see all)."
+
+  erp_get_po_summary:
+    enabled: true
+    category: "procurement"
+    read_only: true
+    roles: ["user", "procurement", "finance", "manager", "admin"]
+    description: "Fetch Purchase Order (PO) summary counts and totals filtered by status."
+
+  erp_get_invoice_status:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["user", "finance", "manager", "admin"]
+    description: "Look up invoice payment and reconciliation status by invoice number or aging bucket."
+
+  erp_get_inventory_alerts:
+    enabled: true
+    category: "inventory"
+    read_only: true
+    roles: ["user", "inventory", "procurement", "manager", "admin"]
+    description: "List low-stock or reorder-threshold SKU alerts for the caller's warehouse/branch."
+
+  erp_get_kpi_snapshot:
+    enabled: true
+    category: "executive"
+    read_only: true
+    roles: ["finance", "manager", "admin"]
+    description: "Compute verified executive ERP KPI snapshot directly from backend records."
+
+  erp_propose_po_action:
+    enabled: true
+    category: "procurement"
+    read_only: false
+    two_phase_approval: true
+    roles: ["procurement", "finance", "manager", "admin"]
+    description: "Create a two-phase approval proposal to approve, reject, or hold a Purchase Order."
+
+a2a:
+  agent_name: "TinyERP Copilot"
+  description: "Multi-agent ERP assistant for customer orders, purchase orders, invoices, inventory alerts, and KPI reporting."
+  protocol_version: "0.2.1"
+  supported_modes: ["text", "json"]

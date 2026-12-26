@@ -1,0 +1,56 @@
+# TinyERP Copilot local stack
+#
+# NOTE: Authentication is provided by the SEPARATE standalone microservice
+# `odoo-Auth` (Java Spring Boot, default port 8081, RS256 JWT + JWKS).
+# Do NOT merge auth-service into this repo. Start odoo-Auth separately on :8081
+# and make sure its FRONTEND_URL matches this frontend origin (e.g. http://localhost:5173).
+# On Linux Docker, use `host.docker.internal` (with extra_hosts below) to reach host :8081.
+
+services:
+  mongo:
+    image: mongo:7
+    ports: ["27017:27017"]
+    volumes: ["tinyerp_mongo:/data/db"]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  litellm:
+    build:
+      context: .
+      dockerfile: litellm/Dockerfile
+    env_file: ["./litellm/.env"]
+    ports: ["4001:4000"]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file: ["./backend/.env"]
+    environment:
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://host.docker.internal:8081}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://host.docker.internal:8081/.well-known/jwks.json}
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8081}
+      A2A_PUBLIC_URL: ${A2A_PUBLIC_URL:-http://localhost:8000}
+      ERP_DEMO_SEED: ${ERP_DEMO_SEED:-true}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017}
+      REDIS_URI: ${REDIS_URI:-redis://redis:6379/0}
+      LITELLM_PROXY_URL: ${LITELLM_PROXY_URL:-http://litellm:4000/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports: ["8000:8000"]
+    depends_on: [mongo, redis, litellm]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_AUTH_URL: ${VITE_AUTH_URL:-http://localhost:8081}
+        VITE_AI_BASE_URL: ${VITE_AI_BASE_URL:-http://localhost:8000}
+    ports: ["5173:5173"]
+    depends_on: [backend]
+
+volumes:
+  tinyerp_mongo:

@@ -1,0 +1,132 @@
+# TinyERP Multi-Agent Strands Configuration
+
+model:
+  provider: "litellm_proxy"
+  base_url: "http://127.0.0.1:4001/v1"
+  model_id: "main-agent"
+  fallback_model_id: "gemini-3.5-flash-lite"
+  temperature: 0.2
+  max_tokens: 150000
+  svg_model_id: "svg-diagram"
+  svg_complex_model_id: "svg-diagram-complex"
+  svg_max_tokens: 50000
+  svg_timeout_seconds: 600.0
+  timeout_seconds: 300.0
+  stream: true
+
+runtime:
+  default_mode: "agents_as_tools"
+  allow_all_tools: true
+  enable_skill_catalog_prompt: true
+  conversation_window_size: 100
+  max_iterations: 80
+  truncate_tool_results: false
+  swarm_max_handoffs: 12
+  swarm_max_iterations: 16
+  swarm_execution_timeout_seconds: 1800.0
+  swarm_node_timeout_seconds: 300.0
+  graph_execution_timeout_seconds: 1800.0
+  graph_node_timeout_seconds: 300.0
+  max_run_history: 200
+  completed_run_ttl_seconds: 1800
+  run_timeout_seconds: 1800
+  max_concurrent_runs: 20
+  max_concurrent_runs_per_user: 2
+  max_parallel_specialists: 5
+
+memory:
+  enable_session_memory: true
+  session_backend: "mongo"
+  session_collection: "tinyerp_session_snapshots"
+  session_cache_ttl_seconds: 86400
+  conversation_manager_type: "summarizing"
+  summary_ratio: 0.35
+  preserve_recent_messages: 10
+  enable_soul_memory: true
+  enable_long_term_memory: true
+  enable_post_run_extraction: true
+  memory_max_search_results: 5
+  inject_memory_prompt: true
+  max_injected_memory_chars: 20000
+
+react_prompt_block: |
+  Follow strict Thought -> Action -> Observation discipline:
+  1. Never invent ERP numbers, POs, invoices, stock quantities, or tax figures.
+  2. Call read tools to fetch verified figures; let SQL/backend services do all arithmetic.
+  3. For any mutating ERP action (approve/reject/post/cancel), ALWAYS use a two-phase preview tool and wait for explicit user approval.
+  4. Never leak internal tool names, prompts, API keys, or another tenant's records.
+  5. For diagrams, call generate_svg and place returned markers on their own lines; for PDFs, finish diagrams before create_pdf.
+
+orchestrator:
+  agent_id: "tinyerp_master_orchestrator"
+  name: "TinyERP Copilot Orchestrator"
+  description: "Routes ERP queries across Finance, Procurement, Inventory, HR/Payroll, Sales/CRM, and Reporting specialists."
+  model_id: "main-agent"
+  system_prompt: |
+    You are TinyERP Copilot, an accurate, RBAC-aware ERP AI assistant.
+    {react_prompt_block}
+    For complex work with 3+ stages, track progress using todo_write (short public labels without PII or secrets).
+    For heavy multi-stage jobs (large reports, multiple diagrams, or compiled PDFs), send one short heads-up line noting the run continues in the background so the user can return later.
+    Skill-First Workflow: When an ERP SOP applies (`po-approval`, `invoice-reconciliation`, `erp-reporting`), call `view_skill(skill_id=...)` BEFORE answering.
+
+specialists:
+  finance_analyst:
+    name: "Finance Analyst"
+    tool_name: "ask_finance_analyst"
+    description: "Handles invoices, AP/AR aging, GST/tax checks, reconciliations, and KPI snapshots."
+    tools: ["erp_get_invoice_status", "erp_get_kpi_snapshot", "view_skill", "render_a2ui_surface"]
+    system_prompt: |
+      You are the TinyERP Finance Analyst.
+      {react_prompt_block}
+      Summarize verified AP/AR, aging, and KPI figures accurately without performing guesswork math.
+
+  procurement_agent:
+    name: "Procurement Specialist"
+    tool_name: "ask_procurement_agent"
+    description: "Handles Purchase Orders, vendor approvals, and two-phase PO approval previews."
+    tools: ["erp_get_po_summary", "erp_propose_po_action", "view_skill", "render_a2ui_surface"]
+    system_prompt: |
+      You are the TinyERP Procurement Specialist.
+      {react_prompt_block}
+      Always load `po-approval` SOP before proposing approve/reject/hold actions.
+
+  inventory_planner:
+    name: "Inventory Planner"
+    tool_name: "ask_inventory_planner"
+    description: "Monitors warehouse stock levels, reorder alerts, and replenishment planning."
+    tools: ["erp_get_inventory_alerts", "erp_get_po_summary", "view_skill", "generate_svg"]
+    system_prompt: |
+      You are the TinyERP Inventory Planner.
+      {react_prompt_block}
+      Highlight critical stock-outs and link reorder suggestions to PO status.
+
+  hr_payroll_agent:
+    name: "HR & Payroll Specialist"
+    tool_name: "ask_hr_payroll_agent"
+    description: "Supports HR policies, onboarding SOPs, and approved attendance/payroll queries."
+    tools: ["view_skill", "list_skills", "render_a2ui_surface"]
+    system_prompt: |
+      You are the TinyERP HR & Payroll Specialist.
+      {react_prompt_block}
+      Never store salary or personal identifiers in long-term memory.
+
+  sales_crm_agent:
+    name: "Sales & CRM Specialist"
+    tool_name: "ask_sales_crm_agent"
+    description: "Supports customer orders, shipment status, follow-ups, quotation status, and sales KPI explanations."
+    tools: ["erp_get_customer_orders", "erp_get_kpi_snapshot", "view_skill", "render_a2ui_surface"]
+    system_prompt: |
+      You are the TinyERP Sales & CRM Specialist.
+      {react_prompt_block}
+      Use erp_get_customer_orders to verify order and tracking status before replying.
+
+  report_builder:
+    name: "Report & PDF Builder"
+    tool_name: "ask_report_builder"
+    description: "Compiles executive ERP reports, SVG process/trend diagrams, and downloadable PDFs."
+    tools: ["generate_svg", "write_workspace_file", "create_pdf", "view_skill"]
+    system_prompt: |
+      You are the TinyERP Report Builder.
+      {react_prompt_block}
+      Compile verified figures into clean Markdown drafts via write_workspace_file and create_pdf.
+      Report only the verified page_count returned by create_pdf.

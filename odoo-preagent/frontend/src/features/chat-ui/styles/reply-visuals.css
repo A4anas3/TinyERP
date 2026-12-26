@@ -1,0 +1,162 @@
+.chat-markdown [data-tone="blue"] {
+  --reply-step: #2764d5;
+  --reply-ink: #1043a3;
+  --reply-tint: #e7f0ff;
+  --reply-accent: #38bdf8;
+}
+
+.chat-markdown [data-tone="green"] {
+  --reply-step: #047857;
+  --reply-ink: #065f46;
+  --reply-tint: #e2f5e9;
+  --reply-accent: #34d399;
+}
+
+.chat-markdown [data-tone="violet"] {
+  --reply-step: #7134da;
+  --reply-ink: #6322a5;
+  --reply-tint: #f3e9ff;
+  --reply-accent: #fb7185;
+}
+
+.chat-markdown [data-tone="amber"] {
+  --reply-step: #a84a07;
+  --reply-ink: #92400e;
+  --reply-tint: #fff3c6;
+  --reply-accent: #fbbf24;
+}
+
+.chat-markdown [data-tone="rose"] {
+  --reply-ink: #a31343;
+  --reply-tint: #ffe4ec;
+  --reply-accent: #fb7185;
+}
+
+.chat-markdown :is(p, li, td) .reply-emphasis[data-tone] {
+  color: var(--reply-ink);
+  background: linear-gradient(transparent 68%, var(--reply-tint) 68%);
+  box-decoration-break: clone;
+}
+
+.chat-markdown td .reply-table-kw[data-tone] {
+  color: var(--reply-ink);
+  background-color: var(--reply-tint);
+  padding: 0.08rem 0.35rem;
+  border-radius: 0.35rem;
+  font-weight: 600;
+  box-decoration-break: clone;
+}
+
+.chat-markdown tbody td:first-child .reply-table-kw[data-tone] {
+  color: inherit;
+  background-color: transparent;
+  padding: 0;
+}
+
+.reply-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+  margin-block: 0.85rem 1.25rem;
+  container-type: inline-size;
+}
+
+.reply-metric,
+.reply-step {
+  --color-card: var(--reply-tint);
+  color: #0f172a;
+  border-color: color-mix(in srgb, var(--reply-ink) 6%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.reply-metric dt {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.reply-value {
+  order: -1;
+  color: var(--reply-ink);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.reply-value svg {
+  margin-bottom: 0.375rem;
+}
+
+@container (max-width: 420px) {
+  .reply-metric {
+    padding: 0.7rem;
+  }
+  .reply-value {
+    font-size: 1.125rem;
+  }
+}
+
+@container (max-width: 295px) {
+  .reply-metric {
+    grid-column: 1 / -1;
+  }
+}
+
+.chat-markdown ol.reply-flow {
+  padding: 1.25rem 0.875rem;
+  margin-block: 1rem;
+  list-style: none;
+}
+
+.chat-markdown .reply-flow li {
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  padding: 0;
+  color: #475569;
+}
+
+.reply-step {
+  --color-card: var(--reply-step);
+  color: #f8fbff;
+  width: min(100%, 23rem);
+  text-align: center;
+  padding: 1rem;
+  font-size: 0.9rem;
+}
+
+.reply-step b {
+  font-size: 1.2rem;
+}
+
+.dark .chat-markdown :is(.reply-flow, .reply-metrics, .reply-emphasis[data-tone], .reply-table-kw[data-tone]) {
+  color-scheme: dark;
+  --color-card: Canvas;
+}
+
+.dark .chat-markdown :is(.reply-metric, .reply-step, .reply-emphasis[data-tone], .reply-table-kw[data-tone]) {
+  --reply-ink: var(--reply-accent);
+  --reply-tint: color-mix(in srgb, Canvas 88%, var(--reply-accent));
+  color: var(--reply-accent);
+}
+
+.dark .chat-markdown :is(p, li, td) .reply-emphasis[data-tone] {
+  background: var(--reply-tint);
+  border-radius: 0.2rem;
+}
+
+.dark .chat-markdown .reply-step {
+  --color-card: var(--reply-tint);
+}
+
+.dark .chat-markdown .reply-flow li {
+  color: #22d3ee;
+}
