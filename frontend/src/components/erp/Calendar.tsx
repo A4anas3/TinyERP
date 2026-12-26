@@ -93,6 +93,16 @@ export function Calendar({
             <li key={ev.id} className="p-3">
               <div
                 onClick={ev.onClick}
+                onKeyDown={
+                  ev.onClick
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          ev.onClick?.();
+                        }
+                      }
+                    : undefined
+                }
                 role={ev.onClick ? 'button' : undefined}
                 tabIndex={ev.onClick ? 0 : undefined}
                 className={cn(
