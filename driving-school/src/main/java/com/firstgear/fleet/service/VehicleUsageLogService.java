@@ -1,0 +1,114 @@
+package com.firstgear.fleet.service;
+
+import com.firstgear.fleet.dto.request.AddUsageRequest;
+import com.firstgear.fleet.dto.response.NearbyTripResponse;
+import com.firstgear.fleet.dto.response.UsageResponse;
+import com.firstgear.fleet.entity.UsagePurpose;
+import com.firstgear.fleet.entity.Vehicle;
+import com.firstgear.fleet.entity.VehicleUsageLog;
+import com.firstgear.fleet.mapper.VehicleUsageLogMapper;
+import com.firstgear.fleet.repository.VehicleRepository;
+import com.firstgear.fleet.repository.VehicleUsageLogRepository;
+import com.firstgear.shared.dto.PageResponse;
+import com.firstgear.shared.exception.BusinessRuleException;
+import com.firstgear.shared.exception.ResourceNotFoundException;
+import com.firstgear.shared.security.CurrentUser;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class VehicleUsageLogService {
+
+    private final VehicleUsageLogRepository usageLogRepository;
+    private final VehicleRepository vehicleRepository;
+    private final VehicleUsageLogMapper usageLogMapper;
+    private final CurrentUser currentUser;
+
+    @Transactional
+    public UsageResponse addManualUsage(UUID vehicleId, AddUsageRequest request) {
+        Vehicle vehicle = vehicleRepository.findById(vehicleId)
+            .orElseThrow(() -> new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId));
+
+        if (request.toAt() != null && request.toAt().isBefore(request.fromAt())) {
+            throw new BusinessRuleException("INVALID_TIME_RANGE", "End time cannot be before start time");
+        }
+        if (request.startKm() != null && request.endKm() != null && request.endKm() < request.startKm()) {
+            throw new BusinessRuleException("INVALID_ODOMETER", "End odometer cannot be less than start odometer");
+        }
+
+        VehicleUsageLog usageLog = VehicleUsageLog.builder()
+            .vehicleId(vehicle.getId())
+            .vehicleCode(vehicle.getCode())
+            .registrationNo(vehicle.getRegistrationNo())
+            .purpose(request.purpose())
+            .fromAt(request.fromAt())
+            .toAt(request.toAt())
+            .otherDriverName(FleetTimeUtils.blankToNull(request.otherDriverName()))
+            .startKm(request.startKm())
+            .endKm(request.endKm())
+            .createdByEmail(currentUser.email())
+            .build();
+
+        VehicleUsageLog saved = usageLogRepository.save(usageLog);
+
+        // Advance vehicle odometer only if higher (never goes down)
+        Integer highestKm = request.endKm() != null ? request.endKm() : request.startKm();
+        if (highestKm != null && highestKm > vehicle.getOdometerKm()) {
+            vehicle.setOdometerKm(highestKm);
+            vehicleRepository.save(vehicle);
+        }
+
+        log.info("Added manual usage log id={} vehicle={} purpose={}", saved.getId(), vehicle.getCode(), saved.getPurpose());
+        return usageLogMapper.toResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<UsageResponse> listUsage(
+        UUID vehicleId,
+        UsagePurpose purpose,
+        Instant fromAt,
+        Instant toAt,
+        Pageable pageable
+    ) {
+        if (!vehicleRepository.existsById(vehicleId)) {
+            throw new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId);
+        }
+        Page<UsageResponse> page = usageLogRepository
+            .findFiltered(vehicleId, purpose, fromAt, toAt, pageable)
+            .map(usageLogMapper::toResponse);
+        return PageResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public List<VehicleUsageLog> findMatchingTrips(UUID vehicleId, Instant offenceAt) {
+        return usageLogRepository.findMatchingByTimeWindow(vehicleId, offenceAt);
+    }
+
+    @Transactional(readOnly = true)
+    public List<NearbyTripResponse> findNearbyTrips(UUID vehicleId, Instant offenceAt) {
+        Pageable limitOne = PageRequest.of(0, 1);
+        List<NearbyTripResponse> nearby = new ArrayList<>();
+
+        List<VehicleUsageLog> before = usageLogRepository.findTripsBefore(vehicleId, offenceAt, limitOne);
+        for (VehicleUsageLog logRow : before) {
+            nearby.add(usageLogMapper.toNearbyTrip(logRow, "BEFORE"));
+        }
+        List<VehicleUsageLog> after = usageLogRepository.findTripsAfter(vehicleId, offenceAt, limitOne);
+        for (VehicleUsageLog logRow : after) {
+            nearby.add(usageLogMapper.toNearbyTrip(logRow, "AFTER"));
+        }
+        return nearby;
+    }
+}
