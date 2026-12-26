@@ -1,0 +1,347 @@
+package com.firstgear.fleet.service;
+
+import com.firstgear.fleet.dto.request.CorrectOdometerRequest;
+import com.firstgear.fleet.dto.request.RegisterVehicleRequest;
+import com.firstgear.fleet.dto.request.RetireVehicleRequest;
+import com.firstgear.fleet.dto.request.UpdateVehicleRequest;
+import com.firstgear.fleet.dto.response.FleetDashboardResponse;
+import com.firstgear.fleet.dto.response.FleetReminderResponse;
+import com.firstgear.fleet.dto.response.VehicleDetailResponse;
+import com.firstgear.fleet.dto.response.VehicleSummaryResponse;
+import com.firstgear.fleet.entity.BreakdownStatus;
+import com.firstgear.fleet.entity.FinePaymentStatus;
+import com.firstgear.fleet.entity.ServiceStatus;
+import com.firstgear.fleet.entity.Vehicle;
+import com.firstgear.fleet.entity.VehicleDocType;
+import com.firstgear.fleet.entity.VehicleDocument;
+import com.firstgear.fleet.entity.VehicleStatus;
+import com.firstgear.fleet.entity.VehicleType;
+import com.firstgear.fleet.mapper.VehicleMapper;
+import com.firstgear.fleet.repository.BreakdownRepository;
+import com.firstgear.fleet.repository.ServiceRecordRepository;
+import com.firstgear.fleet.repository.TrafficFineRepository;
+import com.firstgear.fleet.repository.VehicleDocumentRepository;
+import com.firstgear.fleet.repository.VehicleRepository;
+import com.firstgear.fleet.repository.VehicleUsageLogRepository;
+import com.firstgear.shared.dto.response.PageResponse;
+import com.firstgear.shared.event.VehicleSaved;
+import com.firstgear.shared.exception.BadRequestException;
+import com.firstgear.shared.exception.ConflictException;
+import com.firstgear.shared.exception.ResourceNotFoundException;
+import com.firstgear.shared.security.CurrentUserProvider;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class VehicleService {
+
+    private final VehicleRepository vehicleRepository;
+    private final VehicleDocumentRepository documentRepository;
+    private final BreakdownRepository breakdownRepository;
+    private final ServiceRecordRepository serviceRecordRepository;
+    private final TrafficFineRepository trafficFineRepository;
+    private final VehicleUsageLogRepository usageLogRepository;
+    private final FleetReminderService reminderService;
+    private final VehicleMapper vehicleMapper;
+    private final ApplicationEventPublisher eventPublisher;
+    private final CurrentUserProvider currentUserProvider;
+
+    @Transactional
+    public VehicleDetailResponse registerVehicle(RegisterVehicleRequest request) {
+        String code = FleetTimeUtils.normalizeCode(request.code());
+        String regNo = FleetTimeUtils.normalizeRegistrationNo(request.registrationNo());
+
+        if (vehicleRepository.existsByCodeIgnoreCase(code)) {
+            throw new ConflictException("VEHICLE_CODE_EXISTS", "Vehicle code already exists: " + code);
+        }
+        if (vehicleRepository.existsByRegistrationNo(regNo)) {
+            throw new ConflictException("REGISTRATION_NO_EXISTS", "Registration number already exists: " + regNo);
+        }
+
+        Vehicle vehicle = Vehicle.builder()
+            .code(code)
+            .registrationNo(regNo)
+            .vehicleType(request.vehicleType())
+            .make(FleetTimeUtils.blankToNull(request.make()))
+            .model(FleetTimeUtils.blankToNull(request.model()))
+            .manufactureYear(request.manufactureYear())
+            .fuelType(request.fuelType())
+            .transmission(request.transmission())
+            .dualControl(Boolean.TRUE.equals(request.dualControl()))
+            .chassisNo(FleetTimeUtils.blankToNull(request.chassisNo()))
+            .engineNo(FleetTimeUtils.blankToNull(request.engineNo()))
+            .registeredOn(request.registeredOn())
+            .odometerKm(request.odometerKm())
+            .status(VehicleStatus.AVAILABLE)
+            .nextServiceOn(request.nextServiceOn())
+            .nextServiceKm(request.nextServiceKm())
+            .breakdownCount(0)
+            .photoPath(FleetTimeUtils.blankToNull(request.photoPath()))
+            .createdByEmail(currentUserProvider.currentEmailOrNull())
+            .build();
+
+        Vehicle saved = vehicleRepository.save(vehicle);
+        publishVehicleSaved(saved);
+        log.info("Registered vehicle id={} code={} regNo={}", saved.getId(), saved.getCode(), saved.getRegistrationNo());
+        return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<VehicleSummaryResponse> listVehicles(
+        VehicleType vehicleType,
+        VehicleStatus status,
+        Boolean dualControl,
+        String search,
+        Pageable pageable
+    ) {
+        Page<VehicleSummaryResponse> page = vehicleRepository.findSummaries(
+            vehicleType,
+            status,
+            dualControl,
+            FleetTimeUtils.blankToNull(search),
+            pageable
+        );
+        return PageResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public VehicleDetailResponse getVehicleDetail(UUID vehicleId) {
+        Vehicle vehicle = findEntity(vehicleId);
+        return vehicleMapper.toDetail(vehicle, computeActiveBlockReasons(vehicle));
+    }
+
+    @Transactional
+    public VehicleDetailResponse updateVehicle(UUID vehicleId, UpdateVehicleRequest request) {
+        Vehicle vehicle = findEntity(vehicleId);
+        assertVersionMatches(vehicle, request.version());
+
+        if (vehicle.getStatus() == VehicleStatus.RETIRED) {
+            throw new BadRequestException("VEHICLE_RETIRED", "Retired vehicles cannot be updated");
+        }
+
+        vehicle.setMake(FleetTimeUtils.blankToNull(request.make()));
+        vehicle.setModel(FleetTimeUtils.blankToNull(request.model()));
+        vehicle.setManufactureYear(request.manufactureYear());
+        vehicle.setFuelType(request.fuelType());
+        vehicle.setTransmission(request.transmission());
+        vehicle.setDualControl(Boolean.TRUE.equals(request.dualControl()));
+        vehicle.setChassisNo(FleetTimeUtils.blankToNull(request.chassisNo()));
+        vehicle.setEngineNo(FleetTimeUtils.blankToNull(request.engineNo()));
+        vehicle.setRegisteredOn(request.registeredOn());
+        vehicle.setNextServiceOn(request.nextServiceOn());
+        vehicle.setNextServiceKm(request.nextServiceKm());
+        vehicle.setPhotoPath(FleetTimeUtils.blankToNull(request.photoPath()));
+
+        Vehicle saved = vehicleRepository.save(vehicle);
+        publishVehicleSaved(saved);
+        log.info("Updated vehicle id={} code={}", saved.getId(), saved.getCode());
+        return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
+    }
+
+    @Transactional
+    public VehicleDetailResponse correctOdometer(UUID vehicleId, CorrectOdometerRequest request) {
+        Vehicle vehicle = findEntity(vehicleId);
+        assertVersionMatches(vehicle, request.version());
+
+        int previousKm = vehicle.getOdometerKm();
+        vehicle.setOdometerKm(request.odometerKm());
+        String correctionNote = String.format("Odometer corrected from %d to %d by %s: %s",
+            previousKm, request.odometerKm(), currentUserProvider.currentEmailOrNull(), request.reason().trim());
+        vehicle.setStatusNote(correctionNote);
+
+        Vehicle saved = vehicleRepository.save(vehicle);
+        log.info("Owner odometer correction vehicle={} from={} to={} by={}",
+            saved.getCode(), previousKm, request.odometerKm(), currentUserProvider.currentEmailOrNull());
+        return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
+    }
+
+    @Transactional
+    public VehicleDetailResponse retireVehicle(UUID vehicleId, RetireVehicleRequest request) {
+        Vehicle vehicle = findEntity(vehicleId);
+        assertVersionMatches(vehicle, request.version());
+
+        if (vehicle.getStatus() == VehicleStatus.RETIRED) {
+            throw new BadRequestException("VEHICLE_ALREADY_RETIRED", "Vehicle is already retired");
+        }
+        if (breakdownRepository.existsByVehicleIdAndStatusNot(vehicleId, BreakdownStatus.RESOLVED)) {
+            throw new ConflictException("OPEN_BREAKDOWN_EXISTS",
+                "Cannot retire vehicle while an unresolved breakdown exists");
+        }
+        if (serviceRecordRepository.existsByVehicleIdAndStatus(vehicleId, ServiceStatus.IN_GARAGE)) {
+            throw new ConflictException("ACTIVE_SERVICE_EXISTS",
+                "Cannot retire vehicle while it is currently in the garage");
+        }
+        if (usageLogRepository.existsOpenOrFutureLessonUsage(vehicleId, Instant.now())) {
+            throw new ConflictException("FUTURE_LESSONS_EXIST",
+                "Cannot retire vehicle while open or future lessons exist");
+        }
+
+        vehicle.setStatus(VehicleStatus.RETIRED);
+        vehicle.setStatusNote(FleetTimeUtils.blankToNull(request.reason()));
+
+        Vehicle saved = vehicleRepository.save(vehicle);
+        publishVehicleSaved(saved);
+        log.info("Retired vehicle id={} code={} by={}", saved.getId(), saved.getCode(), currentUserProvider.currentEmailOrNull());
+        return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
+    }
+
+    @Transactional(readOnly = true)
+    public FleetDashboardResponse getDashboard() {
+        LocalDate today = FleetTimeUtils.today();
+        LocalDate thirtyDays = today.plusDays(FleetReminderService.PAPER_REMINDER_WINDOW_DAYS);
+        LocalDate serviceThreshold = today.plusDays(FleetReminderService.SERVICE_REMINDER_DAYS);
+
+        long totalCars = vehicleRepository.countByVehicleType(VehicleType.CAR);
+        long totalScooters = vehicleRepository.countByVehicleType(VehicleType.SCOOTER);
+        long available = vehicleRepository.countByStatus(VehicleStatus.AVAILABLE);
+        long inService = vehicleRepository.countByStatus(VehicleStatus.IN_SERVICE);
+        long breakdown = vehicleRepository.countByStatus(VehicleStatus.BREAKDOWN);
+        long retired = vehicleRepository.countByStatus(VehicleStatus.RETIRED);
+        long openBreakdowns = breakdownRepository.countByStatusNot(BreakdownStatus.RESOLVED);
+        long expiredPapers = documentRepository.countExpiredCurrent(today);
+        long expiringSoon = documentRepository.countCurrentExpiringBetween(today, thirtyDays);
+        long servicesDueSoon = vehicleRepository.findVehiclesDueForService(
+            VehicleStatus.RETIRED, serviceThreshold, FleetReminderService.SERVICE_REMINDER_KM
+        ).size();
+        long unpaidFines = trafficFineRepository.countByPaymentStatus(FinePaymentStatus.UNPAID);
+
+        List<FleetReminderResponse> urgentReminders = reminderService.getActiveReminders(today)
+            .stream()
+            .filter(r -> "CRITICAL".equals(r.severity()) || "HIGH".equals(r.severity()))
+            .limit(20)
+            .toList();
+
+        return new FleetDashboardResponse(
+            totalCars + totalScooters,
+            totalCars,
+            totalScooters,
+            available,
+            inService,
+            breakdown,
+            retired,
+            openBreakdowns,
+            expiredPapers,
+            expiringSoon,
+            servicesDueSoon,
+            unpaidFines,
+            urgentReminders
+        );
+    }
+
+    @Transactional
+    public Vehicle syncPaperExpiries(UUID vehicleId) {
+        Vehicle vehicle = findEntity(vehicleId);
+        List<VehicleDocument> currentDocs = documentRepository.findByVehicleIdAndIsCurrentTrue(vehicleId);
+
+        LocalDate insuranceExpiry = null;
+        LocalDate pucExpiry = null;
+        LocalDate fitnessExpiry = null;
+        LocalDate earliestExpiry = null;
+
+        for (VehicleDocument doc : currentDocs) {
+            if (doc.getDocType() == VehicleDocType.INSURANCE) {
+                insuranceExpiry = doc.getExpiresOn();
+            } else if (doc.getDocType() == VehicleDocType.PUC) {
+                pucExpiry = doc.getExpiresOn();
+            } else if (doc.getDocType() == VehicleDocType.FITNESS) {
+                fitnessExpiry = doc.getExpiresOn();
+            }
+            if (doc.getExpiresOn() != null) {
+                if (earliestExpiry == null || doc.getExpiresOn().isBefore(earliestExpiry)) {
+                    earliestExpiry = doc.getExpiresOn();
+                }
+            }
+        }
+
+        vehicle.setInsuranceExpiresOn(insuranceExpiry);
+        vehicle.setPucExpiresOn(pucExpiry);
+        vehicle.setFitnessExpiresOn(fitnessExpiry);
+        vehicle.setNextPaperExpiryOn(earliestExpiry);
+        return vehicleRepository.save(vehicle);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> computeActiveBlockReasons(Vehicle vehicle) {
+        List<String> reasons = new ArrayList<>();
+        LocalDate today = FleetTimeUtils.today();
+
+        if (vehicle.getStatus() == VehicleStatus.RETIRED) {
+            reasons.add("RETIRED");
+        }
+        if (vehicle.getVehicleType() == VehicleType.CAR && !Boolean.TRUE.equals(vehicle.getDualControl())) {
+            reasons.add("NO_DUAL_CONTROL");
+        }
+        if (breakdownRepository.existsByVehicleIdAndStatusNot(vehicle.getId(), BreakdownStatus.RESOLVED)) {
+            reasons.add("BREAKDOWN");
+        }
+        if (serviceRecordRepository.existsByVehicleIdAndStatus(vehicle.getId(), ServiceStatus.IN_GARAGE)) {
+            reasons.add("IN_SERVICE");
+        }
+        if (vehicle.getInsuranceExpiresOn() != null && vehicle.getInsuranceExpiresOn().isBefore(today)) {
+            reasons.add("INSURANCE_EXPIRED");
+        }
+        return reasons;
+    }
+
+    @Transactional
+    public void advanceOdometer(Vehicle vehicle, Integer newOdometerKm) {
+        if (newOdometerKm == null) {
+            return;
+        }
+        if (newOdometerKm < vehicle.getOdometerKm()) {
+            throw new BadRequestException("ODOMETER_DECREASE_NOT_ALLOWED",
+                String.format("Odometer cannot go down (current %d km, received %d km). "
+                    + "Only OWNER may correct a mistake with a reason.",
+                    vehicle.getOdometerKm(), newOdometerKm));
+        }
+        if (newOdometerKm > vehicle.getOdometerKm()) {
+            vehicle.setOdometerKm(newOdometerKm);
+            vehicleRepository.save(vehicle);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Vehicle findEntity(UUID vehicleId) {
+        return vehicleRepository.findById(vehicleId)
+            .orElseThrow(() -> new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId));
+    }
+
+    public void publishVehicleSaved(Vehicle vehicle) {
+        // VehicleSaved has no "bookable" flag: consumers derive it as
+        // status != RETIRED && (vehicleType == SCOOTER || dualControl).
+        eventPublisher.publishEvent(new VehicleSaved(
+            vehicle.getId(),
+            vehicle.getCode(),
+            vehicle.getRegistrationNo(),
+            vehicle.getVehicleType().name(),
+            vehicle.getMake(),
+            vehicle.getModel(),
+            vehicle.getFuelType().name(),
+            vehicle.getTransmission() == null ? null : vehicle.getTransmission().name(),
+            Boolean.TRUE.equals(vehicle.getDualControl()),
+            vehicle.getStatus().name(),
+            Instant.now()
+        ));
+    }
+
+    public void assertVersionMatches(Vehicle vehicle, Long expectedVersion) {
+        if (!Objects.equals(vehicle.getVersion(), expectedVersion)) {
+            throw new ConflictException("STALE_VERSION",
+                "Vehicle was modified by another user. Please refresh and retry.");
+        }
+    }
+}

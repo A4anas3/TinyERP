@@ -28,6 +28,9 @@ spring:
     schemas: common,learner,fleet,training,finance
     default-schema: common
     create-schemas: true
+    # V4 is reserved for the training module and will arrive after V5 has already run.
+    # Without this, Flyway validation fails on every database that is already at V5.
+    out-of-order: true
 
   servlet:
     multipart:
