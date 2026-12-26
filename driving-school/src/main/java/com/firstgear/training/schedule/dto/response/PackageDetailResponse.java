@@ -1,0 +1,62 @@
+package com.firstgear.training.schedule.dto.response;
+
+import com.firstgear.training.schedule.entity.PackageStatus;
+import com.firstgear.training.schedule.entity.TrainingVehicleType;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.UUID;
+
+public record PackageDetailResponse(
+        UUID id,
+        UUID enrolmentId,
+        String enrolmentNo,
+        UUID learnerId,
+        String learnerName,
+        String learnerPhone,
+        String learnerEmail,
+        String parentName,
+        String parentPhone,
+        String parentEmail,
+        boolean parentCanView,
+        String courseCode,
+        String courseName,
+        TrainingVehicleType vehicleType,
+        int lessonMinutes,
+        int lessonsTotal,
+        int lessonsUsed,
+        int lessonsBooked,
+        int lessonsLeftToBook,
+        int lateCancelCount,
+        int noShowCount,
+        int simulatorSessions,
+        boolean includesTheory,
+        boolean includesRoadSigns,
+        boolean includesTestCar,
+        BigDecimal extraLessonPrice,
+        boolean pickupRequired,
+        String pickupAddress,
+        String pickupArea,
+        BigDecimal pickupLat,
+        BigDecimal pickupLng,
+        boolean wantsWomanInstructor,
+        List<String> preferredDays,
+        LocalTime preferredTimeFrom,
+        LocalTime preferredTimeTo,
+        boolean hasLearnerLicence,
+        String llNumber,
+        LocalDate llExpiresOn,
+        boolean hasDrivingLicence,
+        UUID usualInstructorId,
+        String usualInstructorName,
+        UUID usualVehicleId,
+        String usualVehicleCode,
+        LocalDate lastLessonOn,
+        PackageStatus status,
+        Instant activatedAt,
+        long version
+) {
+}
