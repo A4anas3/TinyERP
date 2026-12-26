@@ -17,6 +17,8 @@ public interface TrainingApi {
 
     void releaseTestCar(UUID testLessonId, String reason);
 
+    boolean hasFutureLessons(UUID vehicleId);
+
     record BookTrialCommand(
             UUID enquiryId,
             String learnerName,
@@ -51,7 +53,12 @@ public interface TrainingApi {
     record ReservedTestCarResult(
             UUID vehicleId,
             String vehicleCode,
-            UUID testLessonId
+            UUID testLessonId,
+            boolean held,
+            String reason
     ) {
+        public ReservedTestCarResult(UUID vehicleId, String vehicleCode, UUID testLessonId) {
+            this(vehicleId, vehicleCode, testLessonId, true, null);
+        }
     }
 }

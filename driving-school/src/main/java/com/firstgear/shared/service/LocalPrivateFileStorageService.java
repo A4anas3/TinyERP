@@ -54,6 +54,17 @@ public class LocalPrivateFileStorageService implements FileStorageService {
     }
 
     @Override
+    public void claimUpload(String filePath, String category, String usedBy) {
+        if (filePath == null || filePath.isBlank()) {
+            throw new BadRequestException("INVALID_FILE_PATH", "File path is required.");
+        }
+        Path target = resolveSafe(filePath);
+        if (!Files.exists(target)) {
+            throw new ResourceNotFoundException("FILE_NOT_FOUND", "Uploaded file was not found.");
+        }
+    }
+
+    @Override
     public void validateFileMetadata(String mimeType, long sizeBytes) {
         if (mimeType == null || !ALLOWED_MIME_TYPES.contains(mimeType.trim().toLowerCase(Locale.ROOT))) {
             throw new BadRequestException("INVALID_FILE_TYPE", "Only JPG, PNG, and PDF files are allowed.");

@@ -69,11 +69,13 @@ public class EnrolmentService {
     private final EnrolmentPdfService pdfService;
     private final FileStorageService fileStorageService;
     private final SettingService settingService;
+    private final LearnerDocumentService documentService;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
     private final CurrentUserProvider currentUserProvider;
     private final long formLinkTtlHours;
     private final String formVersion;
+    private final String frontendUrl;
 
     public EnrolmentService(EnrolmentRepository enrolmentRepository,
                             LearnerRepository learnerRepository,
@@ -86,11 +88,13 @@ public class EnrolmentService {
                             EnrolmentPdfService pdfService,
                             FileStorageService fileStorageService,
                             SettingService settingService,
+                            LearnerDocumentService documentService,
                             NotificationService notificationService,
                             ApplicationEventPublisher eventPublisher,
                             CurrentUserProvider currentUserProvider,
                             @Value("${app.learner.form-link-ttl-hours:48}") long formLinkTtlHours,
-                            @Value("${app.learner.form-version:2026.1}") String formVersion) {
+                            @Value("${app.learner.form-version:2026.1}") String formVersion,
+                            @Value("${app.frontend-url}") String frontendUrl) {
         this.enrolmentRepository = enrolmentRepository;
         this.learnerRepository = learnerRepository;
         this.courseRepository = courseRepository;
@@ -102,11 +106,13 @@ public class EnrolmentService {
         this.pdfService = pdfService;
         this.fileStorageService = fileStorageService;
         this.settingService = settingService;
+        this.documentService = documentService;
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
         this.currentUserProvider = currentUserProvider;
         this.formLinkTtlHours = formLinkTtlHours;
         this.formVersion = formVersion;
+        this.frontendUrl = frontendUrl;
     }
 
     @Transactional
@@ -218,7 +224,10 @@ public class EnrolmentService {
         e.setStatus(EnrolmentStatus.AWAITING_SIGNATURE);
         enrolmentRepository.save(e);
 
-        // Never log raw token or signed URL!
+        String formPath = "/enrolment-forms/" + rawToken;
+
+        // The link must be in the message body: this message is the only thing the learner receives.
+        // The outbox is the one place it is stored, and it is never written to the logs.
         notificationService.enqueue(new NotificationService.EnqueueCommand(
                 NotificationChannel.SMS,
                 "LEARNER",
@@ -227,7 +236,8 @@ public class EnrolmentService {
                 null,
                 "ENROLMENT_FORM_SENT",
                 "Please sign your FirstGear enrolment form",
-                "Your enrolment form " + e.getEnrolmentNo() + " is ready for signature. The link expires in " + formLinkTtlHours + " hours.",
+                "Your enrolment form " + e.getEnrolmentNo() + " is ready. Sign it here within "
+                        + formLinkTtlHours + " hours: " + frontendUrl + formPath,
                 NotificationPriority.NORMAL,
                 "ENROLMENT",
                 e.getId(),
@@ -235,14 +245,13 @@ public class EnrolmentService {
                 Instant.now()
         ));
 
-        return new EnrolmentFormLinkResponse(e.getId(), "/enrolment-forms/" + rawToken, expiresAt);
+        return new EnrolmentFormLinkResponse(e.getId(), formPath, expiresAt);
     }
 
     @Transactional(readOnly = true)
     public EnrolmentFormResponse getFormByToken(String rawToken) {
         Enrolment e = findValidTokenEnrolment(rawToken);
-        String schoolName = settingService.getString("school_name", "FirstGear Driving School");
-        return enrolmentMapper.toFormResponse(e, schoolName);
+        return enrolmentMapper.toFormResponse(e, schoolName());
     }
 
     /**
@@ -285,9 +294,8 @@ public class EnrolmentService {
         e.setSignedIp(clientIp);
         e.setFormTokenUsedAt(now);
 
-        String schoolName = settingService.getString("school_name", "FirstGear Driving School");
         String schoolAddress = settingService.getString("school_address", "");
-        byte[] pdfBytes = pdfService.generateSignedFormPdf(e, schoolName, schoolAddress, signatureBytes);
+        byte[] pdfBytes = pdfService.generateSignedFormPdf(e, schoolName(), schoolAddress, signatureBytes);
         String pdfPath = fileStorageService.saveInternalBytes(
                 "enrolment-pdfs", e.getEnrolmentNo() + ".pdf", "application/pdf", pdfBytes);
         e.setFormPdfPath(pdfPath);
@@ -322,21 +330,25 @@ public class EnrolmentService {
         if (e.getStatus() == EnrolmentStatus.COMPLETED) {
             throw new BadRequestException("ALREADY_COMPLETED", "Completed enrolment cannot be cancelled.");
         }
+        boolean wasActive = e.getStatus() == EnrolmentStatus.ACTIVE;
         Instant now = Instant.now();
         e.setStatus(EnrolmentStatus.CANCELLED);
         e.setCancelledAt(now);
         e.setCancelReason(req.cancelReason().trim());
         Enrolment saved = enrolmentRepository.save(e);
 
-        eventPublisher.publishEvent(new EnrolmentCancelled(
-                saved.getId(),
-                saved.getEnrolmentNo(),
-                saved.getLearnerId(),
-                saved.getLearnerName(),
-                saved.getCourseCode(),
-                saved.getCancelReason(),
-                now
-        ));
+        // An enrolment that was never activated has no bill or lessons, so there is nothing to settle or cancel.
+        if (wasActive) {
+            eventPublisher.publishEvent(new EnrolmentCancelled(
+                    saved.getId(),
+                    saved.getEnrolmentNo(),
+                    saved.getLearnerId(),
+                    saved.getLearnerName(),
+                    saved.getCourseCode(),
+                    saved.getCancelReason(),
+                    now
+            ));
+        }
 
         return enrolmentMapper.toResponse(saved, signedUrlOrNull(saved.getFormPdfPath()));
     }
@@ -361,6 +373,7 @@ public class EnrolmentService {
 
         Optional<LicenceCase> licenceCase = licenceCaseRepository.findByLearnerIdAndVehicleType(
                 learner.getId(), saved.getVehicleType());
+        licenceCase.ifPresent(lc -> linkLicenceCase(lc, saved, course));
 
         eventPublisher.publishEvent(new EnrolmentActivated(
                 saved.getId(),
@@ -395,6 +408,10 @@ public class EnrolmentService {
                 learner.getPickupLat(),
                 learner.getPickupLng(),
                 Boolean.TRUE.equals(learner.getWantsWomanInstructor()),
+                false,
+                null,
+                null,
+                null,
                 licenceCase.map(LicenceCase::getLlNumber).orElse(null),
                 licenceCase.map(LicenceCase::getLlIssuedOn).orElse(null),
                 licenceCase.map(LicenceCase::getLlExpiresOn).orElse(null),
@@ -402,6 +419,31 @@ public class EnrolmentService {
         ));
 
         return enrolmentMapper.toResponse(saved, signedUrlOrNull(saved.getFormPdfPath()));
+    }
+
+    /**
+     * A learner taking a second course keeps the same licence case. Point it at the new enrolment so that licence help
+     * and the test-day car come from the course the learner is on now, unless the licence is already finished.
+     */
+    private void linkLicenceCase(LicenceCase lc, Enrolment enrolment, Course course) {
+        if (course.getPricingType() == PricingType.PER_LESSON
+                || enrolment.getId().equals(lc.getEnrolmentId())
+                || lc.getStage() == LicenceStage.PASSED
+                || lc.getStage() == LicenceStage.DL_ISSUED
+                || lc.getStage() == LicenceStage.CLOSED) {
+            return;
+        }
+        lc.setEnrolmentId(enrolment.getId());
+        lc.setCourseName(enrolment.getCourseName());
+        if (Boolean.TRUE.equals(enrolment.getIncludesLicenceHelp())) {
+            lc.setHandledBy(LicenceHandledBy.SCHOOL);
+        }
+        licenceCaseRepository.save(lc);
+    }
+
+    private String schoolName() {
+        String name = settingService.getString("school_name", "");
+        return name.isBlank() ? "FirstGear Driving School" : name;
     }
 
     private void ensureLicenceCase(Learner learner, Enrolment enrolment, Course course) {
@@ -413,6 +455,7 @@ public class EnrolmentService {
         LicenceStage initialStage = Boolean.TRUE.equals(learner.getDocumentsComplete())
                 ? LicenceStage.DOCS_COLLECTED
                 : LicenceStage.DOCS_PENDING;
+        List<String> missingDocuments = documentService.missingRequiredDocuments(learner.getId());
         LicenceCase lc = LicenceCase.builder()
                 .learnerId(learner.getId())
                 .enrolmentId(enrolment.getId())
@@ -424,6 +467,7 @@ public class EnrolmentService {
                 .handledBy(Boolean.TRUE.equals(course.getIncludesLicenceHelp())
                         ? LicenceHandledBy.SCHOOL : LicenceHandledBy.LEARNER)
                 .stage(initialStage)
+                .missingDocuments(missingDocuments.isEmpty() ? null : missingDocuments.toArray(String[]::new))
                 .mockReady(false)
                 .dlAttempts(0)
                 .build();

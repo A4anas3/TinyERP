@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,6 +30,9 @@ public interface ServiceRecordRepository extends JpaRepository<ServiceRecord, UU
         @Param("serviceType") ServiceType serviceType,
         Pageable pageable
     );
+
+    @Query("SELECT COALESCE(SUM(s.cost), 0) FROM ServiceRecord s WHERE s.breakdownId = :breakdownId")
+    BigDecimal sumCostByBreakdownId(@Param("breakdownId") UUID breakdownId);
 
     boolean existsByVehicleIdAndStatus(UUID vehicleId, ServiceStatus status);
 

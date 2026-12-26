@@ -43,7 +43,8 @@ public class CurrentUserProvider {
         String sub = jwt.getSubject();
         String rawEmail = jwt.getClaimAsString("email");
         String email = rawEmail == null ? null : rawEmail.trim().toLowerCase(Locale.ROOT);
-        Set<AppRole> roles = AppJwtAuthenticationConverter.extractAppRoles(jwt, jwtProperties.roleClaimPath());
+        Set<AppRole> roles = AppJwtAuthenticationConverter.extractAppRoles(
+                jwt, jwtProperties.roleClaimPath(), jwtProperties.roleAliases());
         if (roles.isEmpty()) {
             throw new ForbiddenException("MISSING_ROLE", "Authenticated token has no valid application role.");
         }

@@ -32,7 +32,7 @@ public record MyLearnerResponse(
         Boolean documentsComplete,
         List<EnrolmentResponse> enrolments,
         List<LicenceCaseResponse> licenceCases,
-        List<RtoTestResponse> rtoTests,
+        List<MyRtoTestResponse> rtoTests,
         List<ReviewResponse> reviews
 ) {
 }

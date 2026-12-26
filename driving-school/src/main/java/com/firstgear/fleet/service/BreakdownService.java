@@ -27,7 +27,6 @@ import com.firstgear.shared.service.SettingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -63,7 +62,8 @@ public class BreakdownService {
 
     @Transactional
     public BreakdownResponse reportBreakdown(ReportBreakdownRequest request) {
-        Vehicle vehicle = vehicleService.findEntity(request.vehicleId());
+        // Locked first: two people reporting the same car at once must both get the same open breakdown.
+        Vehicle vehicle = vehicleService.lockEntity(request.vehicleId());
         if (vehicle.getStatus() == VehicleStatus.RETIRED) {
             throw new BadRequestException("VEHICLE_RETIRED", "Cannot report breakdown for a retired vehicle");
         }
@@ -114,14 +114,7 @@ public class BreakdownService {
             .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
 
-        Breakdown saved;
-        try {
-            saved = breakdownRepository.saveAndFlush(breakdown);
-        } catch (DataIntegrityViolationException ex) {
-            return breakdownRepository.findFirstByVehicleIdAndStatusNot(vehicle.getId(), BreakdownStatus.RESOLVED)
-                .map(open -> toResponseWithBlockState(open, vehicle))
-                .orElseThrow(() -> ex);
-        }
+        Breakdown saved = breakdownRepository.saveAndFlush(breakdown);
 
         vehicle.setStatus(VehicleStatus.BREAKDOWN);
         vehicle.setBreakdownCount(vehicle.getBreakdownCount() + 1);
@@ -169,10 +162,9 @@ public class BreakdownService {
         Page<BreakdownResponse> page = breakdownRepository
             .findFiltered(vehicleId, status, pageable)
             .map(breakdown -> {
-                Vehicle vehicle = vehicleRepository.findById(breakdown.getVehicleId()).orElse(null);
-                return vehicle == null
-                    ? breakdownMapper.toResponse(breakdown)
-                    : toResponseWithBlockState(breakdown, vehicle);
+                // Lists read one table only; other blocks on the vehicle are shown on the vehicle itself.
+                boolean open = breakdown.getStatus() != BreakdownStatus.RESOLVED;
+                return breakdownMapper.toResponse(breakdown, open, open ? "BREAKDOWN" : null);
             });
         return PageResponse.from(page);
     }
@@ -221,7 +213,13 @@ public class BreakdownService {
             return toResponseWithBlockState(breakdown, vehicle);
         }
 
-        Vehicle vehicle = vehicleService.findEntity(breakdown.getVehicleId());
+        Vehicle vehicle = vehicleService.lockEntity(breakdown.getVehicleId());
+        if (request.repairCost() != null && request.repairCost().signum() > 0
+            && serviceRecordRepository.sumCostByBreakdownId(breakdownId).signum() > 0) {
+            throw new ConflictException("REPAIR_COST_ALREADY_RECORDED",
+                "The repair is already billed on a service record for this breakdown");
+        }
+
         Instant resolvedAt = request.resolvedAt() != null ? request.resolvedAt() : Instant.now();
         if (resolvedAt.isBefore(breakdown.getReportedAt())) {
             resolvedAt = Instant.now();
@@ -240,15 +238,12 @@ public class BreakdownService {
         fleetCostService.recordBreakdownDowntime(vehicle, resolvedDate, downtimeMinutes, currentUserProvider.currentEmailOrNull());
 
         if (request.repairCost() != null && request.repairCost().compareTo(BigDecimal.ZERO) > 0) {
-            fleetCostService.recordCostDelta(
+            fleetCostService.recordCost(
                 vehicle,
                 FleetCostService.CATEGORY_SERVICE,
                 saved.getId(),
-                resolvedDate,
-                request.repairCost(),
-                request.repairCost(),
-                false,
-                0,
+                null,
+                new FleetCostService.CostLine(resolvedDate, request.repairCost()),
                 "Breakdown repair cost for " + saved.getBreakdownNo() + " (" + vehicle.getCode() + ")",
                 currentUserProvider.currentEmailOrNull()
             );

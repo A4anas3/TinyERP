@@ -2,6 +2,7 @@ package com.firstgear.shared.service;
 
 import com.firstgear.shared.dto.response.NotificationResponse;
 import com.firstgear.shared.dto.response.PageResponse;
+import com.firstgear.shared.entity.AppRole;
 import com.firstgear.shared.entity.Notification;
 import com.firstgear.shared.entity.NotificationChannel;
 import com.firstgear.shared.entity.NotificationPriority;
@@ -69,7 +70,7 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public PageResponse<NotificationResponse> listMine(boolean unreadOnly, Pageable pageable) {
         CurrentUser user = currentUserProvider.require();
-        String roleFilter = user.isStaffOrOwner() ? "STAFF" : user.role().name();
+        String roleFilter = sharedInboxRole(user);
         Page<NotificationResponse> page = unreadOnly
                 ? notificationRepository.findUnreadForRecipient(user.email(), roleFilter, pageable)
                 : notificationRepository.findForRecipient(user.email(), roleFilter, pageable);
@@ -83,9 +84,10 @@ public class NotificationService {
                 .orElseThrow(() -> new ResourceNotFoundException("NOTIFICATION_NOT_FOUND", "Notification not found."));
         boolean ownsByEmail = n.getRecipientEmail() != null && user.email() != null
                 && n.getRecipientEmail().equalsIgnoreCase(user.email());
-        boolean ownsByRole = n.getRecipientEmail() == null && n.getRecipientRole() != null
-                && (n.getRecipientRole().equalsIgnoreCase(user.role().name())
-                || (user.isStaffOrOwner() && "STAFF".equalsIgnoreCase(n.getRecipientRole())));
+        String sharedRole = sharedInboxRole(user);
+        boolean ownsByRole = n.getRecipientEmail() == null && sharedRole != null
+                && n.getChannel() == NotificationChannel.IN_APP
+                && sharedRole.equalsIgnoreCase(n.getRecipientRole());
         if (!ownsByEmail && !ownsByRole && !user.isOwner()) {
             throw new ForbiddenException("FORBIDDEN", "You cannot modify another user's notification.");
         }
@@ -94,6 +96,17 @@ public class NotificationService {
             n = notificationRepository.save(n);
         }
         return notificationMapper.toResponse(n);
+    }
+
+    /**
+     * Role whose shared in-app inbox the caller may read. Learners and parents have none: a message to one learner
+     * often has only a phone number, and matching it by role would show it to every learner.
+     */
+    private static String sharedInboxRole(CurrentUser user) {
+        if (user.isStaffOrOwner()) {
+            return AppRole.STAFF.name();
+        }
+        return user.isInstructor() ? AppRole.INSTRUCTOR.name() : null;
     }
 
     public record EnqueueCommand(

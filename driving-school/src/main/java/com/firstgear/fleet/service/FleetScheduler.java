@@ -32,6 +32,7 @@ public class FleetScheduler {
     private final BreakdownRepository breakdownRepository;
     private final VehicleRepository vehicleRepository;
     private final FleetReminderService reminderService;
+    private final VehicleDocumentService vehicleDocumentService;
     private final SettingService settingService;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
@@ -44,7 +45,11 @@ public class FleetScheduler {
     @Scheduled(cron = "0 0 19 * * *", zone = "Asia/Kolkata")
     @Transactional
     public int extendUnresolvedBreakdowns() {
-        LocalDate today = FleetTimeUtils.today();
+        return extendUnresolvedBreakdowns(FleetTimeUtils.today());
+    }
+
+    @Transactional
+    public int extendUnresolvedBreakdowns(LocalDate today) {
         LocalTime closeTime = FleetTimeUtils.parseTime(
             settingService.getString("close_time", "20:00"),
             FleetTimeUtils.DEFAULT_CLOSE_TIME
@@ -81,21 +86,17 @@ public class FleetScheduler {
     @Scheduled(cron = "0 5 6 * * *", zone = "Asia/Kolkata")
     @Transactional
     public void runDailyComplianceAndReminderCheck() {
-        LocalDate today = FleetTimeUtils.today();
+        runDailyComplianceAndReminderCheck(FleetTimeUtils.today());
+    }
 
+    @Transactional
+    public void runDailyComplianceAndReminderCheck(LocalDate today) {
         // Expired insurance blocking
         List<Vehicle> expiredInsuranceVehicles = vehicleRepository
             .findVehiclesWithExpiredInsurance(VehicleStatus.RETIRED, today);
         for (Vehicle vehicle : expiredInsuranceVehicles) {
-            Instant startOfDay = today.atStartOfDay(FleetTimeUtils.BUSINESS_ZONE).toInstant();
-            eventPublisher.publishEvent(new VehicleUnavailable(
-                vehicle.getId(),
-                vehicle.getCode(),
-                VehicleDocumentService.INSURANCE_SOURCE_PREFIX + vehicle.getId(),
-                "Insurance expired on " + vehicle.getInsuranceExpiresOn(),
-                startOfDay,
-                null
-            ));
+            vehicleDocumentService.publishInsuranceExpired(vehicle, today);
+
             if (vehicle.getStatus() == VehicleStatus.AVAILABLE
                 && (vehicle.getStatusNote() == null || !vehicle.getStatusNote().contains("Insurance expired"))) {
                 vehicle.setStatusNote("Insurance expired on " + vehicle.getInsuranceExpiresOn());
@@ -123,7 +124,7 @@ public class FleetScheduler {
             }
 
             String dedupeKey = String.format("FLEET_REMINDER:%s:%s:%s:%s",
-                reminder.category(), reminder.referenceType(), reminder.vehicleId(), today);
+                reminder.category(), reminder.referenceType(), reminder.vehicleId(), reminderPeriod(reminder, today));
             String title = reminder.category() + " reminder: " + reminder.vehicleCode();
 
             if ("CRITICAL".equals(reminder.severity())) {
@@ -160,5 +161,14 @@ public class FleetScheduler {
                 ));
             }
         }
+    }
+
+    /**
+     * An upcoming service is announced once per due date or due km. Everything else is announced at most once a day,
+     * so expired papers and overdue services come back daily until they are dealt with.
+     */
+    private static String reminderPeriod(FleetReminderResponse reminder, LocalDate today) {
+        boolean upcomingService = "SERVICE".equals(reminder.category()) && !"CRITICAL".equals(reminder.severity());
+        return upcomingService ? reminder.dueOn() + "/" + reminder.dueKm() : today.toString();
     }
 }

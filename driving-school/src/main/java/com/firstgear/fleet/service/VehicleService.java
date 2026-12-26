@@ -56,6 +56,7 @@ public class VehicleService {
     private final TrafficFineRepository trafficFineRepository;
     private final VehicleUsageLogRepository usageLogRepository;
     private final FleetReminderService reminderService;
+    private final FleetCostService fleetCostService;
     private final VehicleMapper vehicleMapper;
     private final ApplicationEventPublisher eventPublisher;
     private final CurrentUserProvider currentUserProvider;
@@ -154,11 +155,14 @@ public class VehicleService {
 
     @Transactional
     public VehicleDetailResponse correctOdometer(UUID vehicleId, CorrectOdometerRequest request) {
-        Vehicle vehicle = findEntity(vehicleId);
+        Vehicle vehicle = lockEntity(vehicleId);
         assertVersionMatches(vehicle, request.version());
 
         int previousKm = vehicle.getOdometerKm();
         vehicle.setOdometerKm(request.odometerKm());
+        fleetCostService.recordKmRun(vehicle, FleetTimeUtils.today(), request.odometerKm() - previousKm,
+            currentUserProvider.currentEmailOrNull());
+
         String correctionNote = String.format("Odometer corrected from %d to %d by %s: %s",
             previousKm, request.odometerKm(), currentUserProvider.currentEmailOrNull(), request.reason().trim());
         vehicle.setStatusNote(correctionNote);
@@ -207,7 +211,9 @@ public class VehicleService {
 
         long totalCars = vehicleRepository.countByVehicleType(VehicleType.CAR);
         long totalScooters = vehicleRepository.countByVehicleType(VehicleType.SCOOTER);
-        long available = vehicleRepository.countByStatus(VehicleStatus.AVAILABLE);
+        long insuranceExpired = vehicleRepository
+            .countByStatusAndInsuranceExpiresOnBefore(VehicleStatus.AVAILABLE, today);
+        long available = vehicleRepository.countByStatus(VehicleStatus.AVAILABLE) - insuranceExpired;
         long inService = vehicleRepository.countByStatus(VehicleStatus.IN_SERVICE);
         long breakdown = vehicleRepository.countByStatus(VehicleStatus.BREAKDOWN);
         long retired = vehicleRepository.countByStatus(VehicleStatus.RETIRED);
@@ -230,6 +236,7 @@ public class VehicleService {
             totalCars,
             totalScooters,
             available,
+            insuranceExpired,
             inService,
             breakdown,
             retired,
@@ -308,15 +315,36 @@ public class VehicleService {
                     + "Only OWNER may correct a mistake with a reason.",
                     vehicle.getOdometerKm(), newOdometerKm));
         }
-        if (newOdometerKm > vehicle.getOdometerKm()) {
-            vehicle.setOdometerKm(newOdometerKm);
-            vehicleRepository.save(vehicle);
+        raiseOdometer(vehicle, newOdometerKm, FleetTimeUtils.today());
+    }
+
+    /**
+     * Moves the odometer forward when the reading is higher and adds the difference to the month's kilometres.
+     * A lower reading is ignored: the odometer never goes down. Call it with a locked vehicle.
+     */
+    @Transactional
+    public void raiseOdometer(Vehicle vehicle, Integer readingKm, LocalDate onDate) {
+        if (readingKm == null || readingKm <= vehicle.getOdometerKm()) {
+            return;
         }
+        int kmRun = readingKm - vehicle.getOdometerKm();
+        vehicle.setOdometerKm(readingKm);
+        vehicleRepository.save(vehicle);
+        fleetCostService.recordKmRun(vehicle, onDate, kmRun, currentUserProvider.currentEmailOrNull());
     }
 
     @Transactional(readOnly = true)
     public Vehicle findEntity(UUID vehicleId) {
         return vehicleRepository.findById(vehicleId)
+            .orElseThrow(() -> new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId));
+    }
+
+    /**
+     * Loads the vehicle with a row lock, so that parallel changes wait for each other instead of failing.
+     */
+    @Transactional
+    public Vehicle lockEntity(UUID vehicleId) {
+        return vehicleRepository.findByIdForUpdate(vehicleId)
             .orElseThrow(() -> new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId));
     }
 

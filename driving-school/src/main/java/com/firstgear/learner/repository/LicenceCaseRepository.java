@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -42,8 +43,17 @@ public interface LicenceCaseRepository extends JpaRepository<LicenceCase, UUID> 
 
     @Query("""
             SELECT lc FROM LicenceCase lc
-            WHERE lc.dlEligibleOn = :today
+            WHERE lc.dlEligibleOn <= :today
+              AND lc.llExpiresOn >= :today
               AND lc.stage = com.firstgear.learner.entity.LicenceStage.LL_ISSUED
             """)
-    List<LicenceCase> findNewlyEligibleForDlTest(@Param("today") LocalDate today);
+    List<LicenceCase> findEligibleForDlTest(@Param("today") LocalDate today);
+
+    @Query("""
+            SELECT lc FROM LicenceCase lc
+            WHERE lc.stage = com.firstgear.learner.entity.LicenceStage.DL_TEST_BOOKED
+              AND lc.dlTestAt >= :fromAt
+              AND lc.dlTestAt < :beforeAt
+            """)
+    List<LicenceCase> findDrivingTestsBetween(@Param("fromAt") Instant fromAt, @Param("beforeAt") Instant beforeAt);
 }

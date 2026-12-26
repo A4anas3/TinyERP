@@ -54,6 +54,9 @@ public class LearnerEventListener {
                         && e.getStatus() != EnquiryStatus.CONVERTED
                         && e.getStatus() != EnquiryStatus.LOST) {
                     e.setStatus(EnquiryStatus.TRIAL_DONE);
+                } else if (("CANCELLED".equals(s) || "CANCELED".equals(s))
+                        && e.getStatus() == EnquiryStatus.TRIAL_BOOKED) {
+                    e.setStatus(EnquiryStatus.CONTACTED);
                 }
             }
             if (event.feedback() != null) {

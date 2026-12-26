@@ -4,9 +4,11 @@ import com.firstgear.fleet.dto.response.VehicleSummaryResponse;
 import com.firstgear.fleet.entity.Vehicle;
 import com.firstgear.fleet.entity.VehicleStatus;
 import com.firstgear.fleet.entity.VehicleType;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -18,6 +20,13 @@ import java.util.UUID;
 
 @Repository
 public interface VehicleRepository extends JpaRepository<Vehicle, UUID> {
+
+    /**
+     * Row lock for changes that several people can make at the same moment (odometer, breakdown, status).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT v FROM Vehicle v WHERE v.id = :id")
+    Optional<Vehicle> findByIdForUpdate(@Param("id") UUID id);
 
     Optional<Vehicle> findByCodeIgnoreCase(String code);
 
@@ -71,6 +80,8 @@ public interface VehicleRepository extends JpaRepository<Vehicle, UUID> {
     long countByVehicleType(VehicleType vehicleType);
 
     long countByStatus(VehicleStatus status);
+
+    long countByStatusAndInsuranceExpiresOnBefore(VehicleStatus status, LocalDate today);
 
     @Query("""
         SELECT v FROM Vehicle v

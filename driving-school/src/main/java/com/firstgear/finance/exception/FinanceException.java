@@ -1,22 +1,15 @@
 package com.firstgear.finance.exception;
 
+import com.firstgear.shared.exception.AppException;
 import org.springframework.http.HttpStatus;
 
-public class FinanceException extends RuntimeException {
-    private final HttpStatus status;
-    private final String code;
+/**
+ * Extends AppException so the status survives when a finance listener refuses a request that came in through
+ * another module's controller; FinanceExceptionHandler only covers finance controllers.
+ */
+public class FinanceException extends AppException {
 
     public FinanceException(HttpStatus status, String code, String message) {
-        super(message);
-        this.status = status;
-        this.code = code;
-    }
-
-    public HttpStatus getStatus() {
-        return status;
-    }
-
-    public String getCode() {
-        return code;
+        super(status, code, message);
     }
 }

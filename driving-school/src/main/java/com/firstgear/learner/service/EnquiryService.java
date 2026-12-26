@@ -231,7 +231,7 @@ public class EnquiryService {
         EnquiryFollowUp savedFollowUp = followUpRepository.save(followUp);
 
         enquiry.setLastNote(req.note().trim());
-        if (req.nextFollowUpAt() != null) {
+        if (req.nextFollowUpAt() != null && isOpen(enquiry.getStatus())) {
             enquiry.setNextFollowUpAt(req.nextFollowUpAt());
         }
         if (enquiry.getStatus() == EnquiryStatus.NEW) {
@@ -311,6 +311,14 @@ public class EnquiryService {
         LocalDate dob = req != null && req.dateOfBirth() != null ? req.dateOfBirth() : enquiry.getDateOfBirth();
         if (dob == null) {
             throw new BadRequestException("DOB_REQUIRED", "dateOfBirth is required to convert an enquiry to a learner.");
+        }
+
+        // learner.email is unique because it identifies the login; say so instead of failing on the constraint.
+        if (enquiry.getEmail() != null) {
+            learnerRepository.findByEmailIgnoreCase(enquiry.getEmail()).ifPresent(other -> {
+                throw new ConflictException("EMAIL_IN_USE", "Learner " + other.getLearnerNo()
+                        + " already uses this email. Enrol that learner in the new course, or correct the enquiry's email.");
+            });
         }
 
         String parentName = firstNonBlank(req != null ? req.parentName() : null,

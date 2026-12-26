@@ -7,6 +7,7 @@ public record FleetDashboardResponse(
     long totalCars,
     long totalScooters,
     long availableCount,
+    long insuranceExpiredCount,
     long inServiceCount,
     long breakdownCount,
     long retiredCount,

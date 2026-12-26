@@ -27,11 +27,16 @@ public class StubTrainingApi implements TrainingApi {
 
     @Override
     public ReservedTestCarResult reserveTestCar(ReserveTestCarCommand command) {
-        throw new FeatureNotAvailableException(MSG);
+        return new ReservedTestCarResult(null, null, null, false, MSG);
     }
 
     @Override
     public void releaseTestCar(UUID testLessonId, String reason) {
         throw new FeatureNotAvailableException(MSG);
+    }
+
+    @Override
+    public boolean hasFutureLessons(UUID vehicleId) {
+        return false;
     }
 }

@@ -33,14 +33,13 @@ public class VehicleUsageLogService {
 
     private final VehicleUsageLogRepository usageLogRepository;
     private final VehicleRepository vehicleRepository;
+    private final VehicleService vehicleService;
     private final VehicleUsageLogMapper usageLogMapper;
     private final CurrentUserProvider currentUserProvider;
 
     @Transactional
     public UsageResponse addManualUsage(UUID vehicleId, AddUsageRequest request) {
-        Vehicle vehicle = vehicleRepository.findById(vehicleId)
-            .orElseThrow(() -> new ResourceNotFoundException("VEHICLE_NOT_FOUND", "Vehicle not found: " + vehicleId));
-
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
         if (request.toAt() != null && request.toAt().isBefore(request.fromAt())) {
             throw new BadRequestException("INVALID_TIME_RANGE", "End time cannot be before start time");
         }
@@ -65,10 +64,7 @@ public class VehicleUsageLogService {
 
         // Advance vehicle odometer only if higher (never goes down)
         Integer highestKm = request.endKm() != null ? request.endKm() : request.startKm();
-        if (highestKm != null && highestKm > vehicle.getOdometerKm()) {
-            vehicle.setOdometerKm(highestKm);
-            vehicleRepository.save(vehicle);
-        }
+        vehicleService.raiseOdometer(vehicle, highestKm, FleetTimeUtils.toBusinessDate(request.fromAt()));
 
         log.info("Added manual usage log id={} vehicle={} purpose={}", saved.getId(), vehicle.getCode(), saved.getPurpose());
         return usageLogMapper.toResponse(saved);
@@ -94,6 +90,13 @@ public class VehicleUsageLogService {
     @Transactional(readOnly = true)
     public List<VehicleUsageLog> findMatchingTrips(UUID vehicleId, Instant offenceAt) {
         return usageLogRepository.findMatchingByTimeWindow(vehicleId, offenceAt);
+    }
+
+    @Transactional(readOnly = true)
+    public String findOtherDriverName(UUID usageLogId) {
+        return usageLogRepository.findById(usageLogId)
+            .map(VehicleUsageLog::getOtherDriverName)
+            .orElse(null);
     }
 
     @Transactional(readOnly = true)

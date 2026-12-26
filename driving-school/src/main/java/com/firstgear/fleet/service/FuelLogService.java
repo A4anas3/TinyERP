@@ -40,8 +40,14 @@ public class FuelLogService {
 
     @Transactional
     public FuelResponse addFuel(UUID vehicleId, AddFuelRequest request) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
-        vehicleService.advanceOdometer(vehicle, request.odometerKm());
+        // Locked first: two receipts saved at the same moment must both be counted.
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
+        boolean lateReceipt = request.odometerKm() < vehicle.getOdometerKm()
+            && fuelLogRepository.existsByVehicleIdAndFilledAtGreaterThanEqualAndOdometerKmGreaterThanEqual(
+                vehicleId, request.filledAt(), request.odometerKm());
+        if (!lateReceipt) {
+            vehicleService.advanceOdometer(vehicle, request.odometerKm());
+        }
 
         Optional<FuelLog> previousLog = fuelLogRepository
             .findFirstByVehicleIdAndFilledAtLessThanEqualOrderByFilledAtDescCreatedAtDesc(
@@ -69,15 +75,12 @@ public class FuelLogService {
         FuelLog saved = fuelLogRepository.save(fuelLog);
 
         LocalDate filledDate = FleetTimeUtils.toBusinessDate(saved.getFilledAt());
-        fleetCostService.recordCostDelta(
+        fleetCostService.recordCost(
             vehicle,
             FleetCostService.CATEGORY_FUEL,
             saved.getId(),
-            filledDate,
-            saved.getAmount(),
-            saved.getAmount(),
-            false,
-            kmSinceLast == null ? 0 : kmSinceLast,
+            null,
+            new FleetCostService.CostLine(filledDate, saved.getAmount()),
             String.format("Fuel fill %s %s for %s", saved.getQuantity(), saved.getQuantityUnit(), vehicle.getCode()),
             currentUserProvider.currentEmailOrNull()
         );
@@ -89,7 +92,7 @@ public class FuelLogService {
 
     @Transactional
     public FuelResponse updateFuel(UUID vehicleId, UUID fuelId, UpdateFuelRequest request) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
         FuelLog fuelLog = fuelLogRepository.findByIdAndVehicleId(fuelId, vehicleId)
             .orElseThrow(() -> new ResourceNotFoundException("FUEL_LOG_NOT_FOUND", "Fuel log not found: " + fuelId));
 
@@ -100,7 +103,6 @@ public class FuelLogService {
 
         BigDecimal oldAmount = fuelLog.getAmount();
         LocalDate oldDate = FleetTimeUtils.toBusinessDate(fuelLog.getFilledAt());
-        int oldKmSinceLast = fuelLog.getKmSinceLast() == null ? 0 : fuelLog.getKmSinceLast();
 
         Optional<FuelLog> previousLog = fuelLogRepository
             .findFirstByVehicleIdAndIdNotAndFilledAtLessThanEqualOrderByFilledAtDescCreatedAtDesc(
@@ -121,55 +123,18 @@ public class FuelLogService {
 
         FuelLog saved = fuelLogRepository.save(fuelLog);
 
-        if (request.odometerKm() > vehicle.getOdometerKm()) {
-            vehicle.setOdometerKm(request.odometerKm());
-            vehicleRepository.save(vehicle);
-        }
-
         LocalDate newDate = FleetTimeUtils.toBusinessDate(saved.getFilledAt());
-        int newKm = newKmSinceLast == null ? 0 : newKmSinceLast;
+        vehicleService.raiseOdometer(vehicle, request.odometerKm(), newDate);
 
-        if (FleetTimeUtils.monthStart(oldDate).equals(FleetTimeUtils.monthStart(newDate))) {
-            BigDecimal amountDelta = saved.getAmount().subtract(oldAmount);
-            int kmDelta = newKm - oldKmSinceLast;
-            fleetCostService.recordCostDelta(
-                vehicle,
-                FleetCostService.CATEGORY_FUEL,
-                saved.getId(),
-                newDate,
-                amountDelta,
-                saved.getAmount(),
-                false,
-                kmDelta,
-                String.format("Corrected fuel bill for %s (%s -> %s)", vehicle.getCode(), oldAmount, saved.getAmount()),
-                currentUserProvider.currentEmailOrNull()
-            );
-        } else {
-            fleetCostService.recordCostDelta(
-                vehicle,
-                FleetCostService.CATEGORY_FUEL,
-                saved.getId(),
-                oldDate,
-                oldAmount.negate(),
-                BigDecimal.ZERO,
-                false,
-                -oldKmSinceLast,
-                String.format("Moved fuel bill out of month for %s", vehicle.getCode()),
-                currentUserProvider.currentEmailOrNull()
-            );
-            fleetCostService.recordCostDelta(
-                vehicle,
-                FleetCostService.CATEGORY_FUEL,
-                saved.getId(),
-                newDate,
-                saved.getAmount(),
-                saved.getAmount(),
-                false,
-                newKm,
-                String.format("Moved fuel bill into month for %s", vehicle.getCode()),
-                currentUserProvider.currentEmailOrNull()
-            );
-        }
+        fleetCostService.recordCost(
+            vehicle,
+            FleetCostService.CATEGORY_FUEL,
+            saved.getId(),
+            new FleetCostService.CostLine(oldDate, oldAmount),
+            new FleetCostService.CostLine(newDate, saved.getAmount()),
+            String.format("Corrected fuel bill for %s (%s -> %s)", vehicle.getCode(), oldAmount, saved.getAmount()),
+            currentUserProvider.currentEmailOrNull()
+        );
 
         log.info("Updated fuel log id={} vehicle={} amount={}->{}",
             saved.getId(), vehicle.getCode(), oldAmount, saved.getAmount());
@@ -184,22 +149,19 @@ public class FuelLogService {
 
         BigDecimal oldAmount = fuelLog.getAmount();
         LocalDate oldDate = FleetTimeUtils.toBusinessDate(fuelLog.getFilledAt());
-        int oldKmSinceLast = fuelLog.getKmSinceLast() == null ? 0 : fuelLog.getKmSinceLast();
 
         fuelLogRepository.delete(fuelLog);
 
-        fleetCostService.recordCostDelta(
+        fleetCostService.recordCost(
             vehicle,
             FleetCostService.CATEGORY_FUEL,
             fuelId,
-            oldDate,
-            oldAmount.negate(),
-            BigDecimal.ZERO,
-            true,
-            -oldKmSinceLast,
+            new FleetCostService.CostLine(oldDate, oldAmount),
+            null,
             String.format("Deleted fuel bill for %s", vehicle.getCode()),
             currentUserProvider.currentEmailOrNull()
         );
+
         log.info("Deleted fuel log id={} vehicle={} amount={}", fuelId, vehicle.getCode(), oldAmount);
     }
 

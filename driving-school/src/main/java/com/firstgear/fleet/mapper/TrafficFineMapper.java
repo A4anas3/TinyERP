@@ -10,7 +10,11 @@ import java.util.List;
 @Component
 public class TrafficFineMapper {
 
-    public FineResponse toResponse(TrafficFine fine, List<NearbyTripResponse> nearbyTrips) {
+    public FineResponse toResponse(
+        TrafficFine fine,
+        String suggestedPerson,
+        List<NearbyTripResponse> nearbyTrips
+    ) {
         List<NearbyTripResponse> trips = nearbyTrips == null ? List.of() : List.copyOf(nearbyTrips);
         return new FineResponse(
             fine.getId(),
@@ -30,6 +34,7 @@ public class TrafficFineMapper {
             fine.getInstructorName(),
             fine.getLearnerId(),
             fine.getLearnerName(),
+            suggestedPerson,
             fine.getDriverName(),
             fine.getConfirmedByEmail(),
             fine.getConfirmNote(),

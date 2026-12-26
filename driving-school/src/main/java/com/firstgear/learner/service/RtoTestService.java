@@ -27,6 +27,7 @@ import com.firstgear.shared.entity.NotificationPriority;
 import com.firstgear.shared.event.LearnerLicenceChanged;
 import com.firstgear.shared.event.RtoTestResultRecorded;
 import com.firstgear.shared.exception.BadRequestException;
+import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUserProvider;
 import com.firstgear.shared.service.NotificationService;
@@ -40,11 +41,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class RtoTestService {
+
+    private static final Set<RtoTestStatus> NOT_AN_ATTEMPT =
+            EnumSet.of(RtoTestStatus.CANCELLED, RtoTestStatus.RESCHEDULED);
 
     private static final Logger log = LoggerFactory.getLogger(RtoTestService.class);
 
@@ -111,7 +117,15 @@ public class RtoTestService {
             }
         }
 
-        int attemptNo = rtoTestRepository.countByLicenceCaseIdAndTestType(lc.getId(), req.testType()) + 1;
+        if (rtoTestRepository.existsByLicenceCaseIdAndTestTypeAndStatus(
+                lc.getId(), req.testType(), RtoTestStatus.BOOKED)) {
+            throw new ConflictException("TEST_ALREADY_BOOKED",
+                    "A test is already booked. Record its result, or mark it RESCHEDULED or CANCELLED, before booking another.");
+        }
+
+        // A booking that was moved or cancelled was never taken, so it does not use up an attempt.
+        int attemptNo = rtoTestRepository.countByLicenceCaseIdAndTestTypeAndStatusNotIn(
+                lc.getId(), req.testType(), NOT_AN_ATTEMPT) + 1;
         RtoTest test = RtoTest.builder()
                 .licenceCaseId(lc.getId())
                 .learnerId(lc.getLearnerId())
@@ -139,12 +153,35 @@ public class RtoTestService {
                                 req.slotAt(),
                                 saved.getRtoOffice()
                         ));
-                saved.setVehicleId(reserved.vehicleId());
-                saved.setVehicleCode(reserved.vehicleCode());
-                saved.setTestLessonId(reserved.testLessonId());
-                lc.setTestVehicleId(reserved.vehicleId());
-                lc.setTestVehicleCode(reserved.vehicleCode());
-                saved = rtoTestRepository.save(saved);
+                if (reserved != null && reserved.held()) {
+                    saved.setVehicleId(reserved.vehicleId());
+                    saved.setVehicleCode(reserved.vehicleCode());
+                    saved.setTestLessonId(reserved.testLessonId());
+                    lc.setTestVehicleId(reserved.vehicleId());
+                    lc.setTestVehicleCode(reserved.vehicleCode());
+                    saved = rtoTestRepository.save(saved);
+                } else {
+                    String reason = (reserved != null && reserved.reason() != null && !reserved.reason().isBlank())
+                            ? reserved.reason()
+                            : "No test-day car is available.";
+                    warning = "Test saved, but test-day car could not be held: " + reason;
+                    log.warn("Could not reserve test car for rtoTest {}: {}", saved.getId(), reason);
+                    notificationService.enqueue(new NotificationService.EnqueueCommand(
+                            NotificationChannel.IN_APP,
+                            "STAFF",
+                            "Staff",
+                            null,
+                            null,
+                            "TEST_CAR_UNAVAILABLE",
+                            "Urgent: Test-day car could not be reserved",
+                            "RTO driving test for " + lc.getLearnerName() + " on " + testDate + " was saved, but no test car could be reserved.",
+                            NotificationPriority.URGENT,
+                            "RTO_TEST",
+                            saved.getId(),
+                            "TEST_CAR_URGENT:" + saved.getId(),
+                            Instant.now()
+                    ));
+                }
             } catch (Exception ex) {
                 warning = "Test saved, but test-day car could not be held: " + ex.getMessage();
                 log.warn("Could not reserve test car for rtoTest {}: {}", saved.getId(), ex.getMessage());
@@ -189,6 +226,12 @@ public class RtoTestService {
         LicenceCase lc = licenceCaseRepository.findById(test.getLicenceCaseId())
                 .orElseThrow(() -> new ResourceNotFoundException("LICENCE_CASE_NOT_FOUND", "Licence case not found."));
 
+        // Recording a result twice would count the first attempt twice and send a second review request.
+        if (test.getStatus() != RtoTestStatus.BOOKED) {
+            throw new ConflictException("RESULT_ALREADY_RECORDED",
+                    "This test already has the result " + test.getStatus() + ".");
+        }
+
         Instant now = Instant.now();
         String actorEmail = currentUserProvider.require().email();
         test.setStatus(req.status());
@@ -209,7 +252,7 @@ public class RtoTestService {
                 createReviewAndOfferNextCourse(lc);
             } else if (saved.getStatus() == RtoTestStatus.FAILED || saved.getStatus() == RtoTestStatus.ABSENT) {
                 lc.setDlAttempts(Math.max(lc.getDlAttempts(), saved.getAttemptNo()));
-                releaseTestCarSafely(saved);
+                releaseTestCarSafely(saved, lc);
                 transitionStage(lc, LicenceStage.RETEST_NEEDED,
                         "Driving test " + saved.getStatus() + " on attempt " + saved.getAttemptNo());
 
@@ -240,13 +283,19 @@ public class RtoTestService {
                         "RETEST_OFFER:" + saved.getId(),
                         now
                 ));
-            } else if (saved.getStatus() == RtoTestStatus.CANCELLED || saved.getStatus() == RtoTestStatus.RESCHEDULED) {
-                releaseTestCarSafely(saved);
+            } else if (NOT_AN_ATTEMPT.contains(saved.getStatus())) {
+                releaseTestCarSafely(saved, lc);
+                lc.setDlTestAt(null);
+                transitionStage(lc, lc.getDlAttempts() > 0 ? LicenceStage.RETEST_NEEDED : LicenceStage.LL_ISSUED,
+                        "Driving test booking " + saved.getStatus());
             }
         } else if (saved.getTestType() == RtoTestType.LEARNER_LICENCE) {
             if (saved.getStatus() == RtoTestStatus.FAILED || saved.getStatus() == RtoTestStatus.ABSENT) {
                 transitionStage(lc, LicenceStage.RETEST_NEEDED,
                         "Learner licence test " + saved.getStatus() + " on attempt " + saved.getAttemptNo());
+            } else if (NOT_AN_ATTEMPT.contains(saved.getStatus())) {
+                lc.setLlTestAt(null);
+                transitionStage(lc, LicenceStage.LL_APPLIED, "Learner licence test booking " + saved.getStatus());
             }
         }
 
@@ -267,7 +316,9 @@ public class RtoTestService {
         return rtoTestMapper.toResponse(saved, null, suggestedRetestDate);
     }
 
-    private void releaseTestCarSafely(RtoTest test) {
+    private void releaseTestCarSafely(RtoTest test, LicenceCase lc) {
+        lc.setTestVehicleId(null);
+        lc.setTestVehicleCode(null);
         if (test.getTestLessonId() == null) {
             return;
         }

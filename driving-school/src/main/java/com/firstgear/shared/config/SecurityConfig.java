@@ -1,9 +1,12 @@
 package com.firstgear.shared.config;
 
+import com.firstgear.shared.entity.AppRole;
 import com.firstgear.shared.security.AppJwtAuthenticationConverter;
 import com.firstgear.shared.security.JwtAudienceAndRoleValidator;
 import com.firstgear.shared.security.RestAccessDeniedHandler;
 import com.firstgear.shared.security.RestAuthenticationEntryPoint;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -25,10 +28,13 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     private final JwtProperties jwtProperties;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
@@ -40,6 +46,18 @@ public class SecurityConfig {
         this.jwtProperties = jwtProperties;
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
+        warnAboutPrivilegedMappings(jwtProperties.roleAliases());
+    }
+
+    /**
+     * auth-service signup is public and grants USER, so mapping USER to a staff role gives every sign-up staff access.
+     */
+    private static void warnAboutPrivilegedMappings(Map<String, AppRole> roleAliases) {
+        AppRole userRole = roleAliases.get("USER");
+        if (userRole == AppRole.OWNER || userRole == AppRole.STAFF) {
+            log.warn("Role mapping USER -> {} is active: anyone who can sign up at the identity provider gets {} access. "
+                    + "Set AUTH_ROLE_MAP_USER=LEARNER before opening sign-up to the public.", userRole, userRole);
+        }
     }
 
     @Bean
@@ -70,7 +88,8 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                         .jwt(jwt -> jwt
                                 .decoder(jwtDecoder)
-                                .jwtAuthenticationConverter(AppJwtAuthenticationConverter.create(jwtProperties.roleClaimPath()))));
+                                .jwtAuthenticationConverter(AppJwtAuthenticationConverter.create(
+                                        jwtProperties.roleClaimPath(), jwtProperties.roleAliases()))));
         return http.build();
     }
 
@@ -93,7 +112,8 @@ public class SecurityConfig {
                         : JwtValidators.createDefault();
         OAuth2TokenValidator<Jwt> combined = new DelegatingOAuth2TokenValidator<>(
                 baseValidator,
-                new JwtAudienceAndRoleValidator(jwtProperties.audience(), jwtProperties.roleClaimPath())
+                new JwtAudienceAndRoleValidator(
+                        jwtProperties.audience(), jwtProperties.roleClaimPath(), jwtProperties.roleAliases())
         );
         decoder.setJwtValidator(combined);
         return decoder;

@@ -32,69 +32,113 @@ public class FleetCostService {
     private final ApplicationEventPublisher eventPublisher;
 
     /**
-     * Adds {@code amountDelta} to the vehicle's monthly cost and publishes VehicleCostRecorded.
-     *
-     * @param newAmount absolute amount of the bill after this change; finance stores this value on the expense
-     * @param deleted   true when the source bill itself was deleted
+     * What a bill counted for, and on which business date. Null means the bill did not exist.
+     */
+    public record CostLine(LocalDate costOn, BigDecimal amount) {
+    }
+
+    /**
+     * Replaces what a bill contributed before with what it contributes now, and publishes VehicleCostRecorded so that
+     * finance keeps exactly one expense per bill. Handles a new bill (before = null), a deleted one (after = null), a
+     * corrected amount and a corrected date, including a move to another month.
      */
     @Transactional
-    public void recordCostDelta(
+    public void recordCost(
         Vehicle vehicle,
         String category,
         UUID sourceId,
-        LocalDate occurredOn,
-        BigDecimal amountDelta,
-        BigDecimal newAmount,
-        boolean deleted,
-        int kmDelta,
+        CostLine before,
+        CostLine after,
         String description,
         String actorEmail
     ) {
-        BigDecimal delta = amountDelta == null ? BigDecimal.ZERO : amountDelta;
-        if (delta.compareTo(BigDecimal.ZERO) == 0 && kmDelta == 0) {
+        BigDecimal oldAmount = amountOf(before);
+        BigDecimal newAmount = amountOf(after);
+        boolean dateMoved = before != null && after != null && !before.costOn().equals(after.costOn());
+        if (oldAmount.compareTo(newAmount) == 0 && (!dateMoved || newAmount.signum() == 0)) {
             return;
         }
 
-        LocalDate month = FleetTimeUtils.monthStart(occurredOn);
-        BigDecimal fuelDelta = CATEGORY_FUEL.equals(category) ? delta : BigDecimal.ZERO;
-        BigDecimal serviceDelta = CATEGORY_SERVICE.equals(category) ? delta : BigDecimal.ZERO;
-        BigDecimal paperDelta = CATEGORY_PAPER.equals(category) ? delta : BigDecimal.ZERO;
-        BigDecimal fineDelta = CATEGORY_FINE.equals(category) ? delta : BigDecimal.ZERO;
+        if (before != null && after != null
+            && FleetTimeUtils.monthStart(before.costOn()).equals(FleetTimeUtils.monthStart(after.costOn()))) {
+            addMonthlyCost(vehicle, category, after.costOn(), newAmount.subtract(oldAmount), actorEmail);
+        } else {
+            if (before != null) {
+                addMonthlyCost(vehicle, category, before.costOn(), oldAmount.negate(), actorEmail);
+            }
+            if (after != null) {
+                addMonthlyCost(vehicle, category, after.costOn(), newAmount, actorEmail);
+            }
+        }
 
+        eventPublisher.publishEvent(new VehicleCostRecorded(
+            sourceId,
+            vehicle.getId(),
+            vehicle.getCode(),
+            category,
+            category + ":" + sourceId,
+            after != null ? after.costOn() : before.costOn(),
+            newAmount.subtract(oldAmount),
+            newAmount,
+            description,
+            after == null,
+            Instant.now()
+        ));
+        log.debug("Recorded fleet cost vehicle={} category={} {} -> {}",
+            vehicle.getCode(), category, oldAmount, newAmount);
+    }
+
+    private static BigDecimal amountOf(CostLine line) {
+        return line == null || line.amount() == null ? BigDecimal.ZERO : line.amount();
+    }
+
+    private void addMonthlyCost(Vehicle vehicle, String category, LocalDate costOn, BigDecimal delta, String actorEmail) {
+        if (delta.signum() == 0) {
+            return;
+        }
         costRepository.addAtomicDelta(
             vehicle.getId(),
             vehicle.getCode(),
             vehicle.getVehicleType().name(),
-            month,
-            fuelDelta,
-            serviceDelta,
-            paperDelta,
-            fineDelta,
+            FleetTimeUtils.monthStart(costOn),
+            CATEGORY_FUEL.equals(category) ? delta : BigDecimal.ZERO,
+            CATEGORY_SERVICE.equals(category) ? delta : BigDecimal.ZERO,
+            CATEGORY_PAPER.equals(category) ? delta : BigDecimal.ZERO,
+            CATEGORY_FINE.equals(category) ? delta : BigDecimal.ZERO,
             delta,
+            0,
+            0,
+            0,
+            0,
+            actorEmail
+        );
+    }
+
+    /**
+     * Kilometres come from the odometer moving, whoever reported the reading. Adding up fuel receipts and lessons
+     * separately would count the same road twice.
+     */
+    @Transactional
+    public void recordKmRun(Vehicle vehicle, LocalDate onDate, int kmDelta, String actorEmail) {
+        if (kmDelta == 0) {
+            return;
+        }
+        costRepository.addAtomicDelta(
+            vehicle.getId(),
+            vehicle.getCode(),
+            vehicle.getVehicleType().name(),
+            FleetTimeUtils.monthStart(onDate),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
             kmDelta,
             0,
             0,
             0,
             actorEmail
         );
-
-        if (delta.compareTo(BigDecimal.ZERO) != 0) {
-            eventPublisher.publishEvent(new VehicleCostRecorded(
-                sourceId,
-                vehicle.getId(),
-                vehicle.getCode(),
-                category,
-                category + ":" + sourceId,
-                occurredOn,
-                delta,
-                newAmount,
-                description,
-                deleted,
-                Instant.now()
-            ));
-            log.debug("Recorded fleet cost delta vehicle={} category={} month={} delta={}",
-                vehicle.getCode(), category, month, delta);
-        }
     }
 
     @Transactional
@@ -103,7 +147,6 @@ public class FleetCostService {
         String vehicleCode,
         String vehicleType,
         LocalDate lessonDate,
-        int kmDelta,
         String actorEmail
     ) {
         LocalDate month = FleetTimeUtils.monthStart(lessonDate);
@@ -117,7 +160,7 @@ public class FleetCostService {
             BigDecimal.ZERO,
             BigDecimal.ZERO,
             BigDecimal.ZERO,
-            Math.max(0, kmDelta),
+            0,
             1,
             0,
             0,

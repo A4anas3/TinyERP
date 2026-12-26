@@ -40,7 +40,8 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
             )
             FROM Notification n
             WHERE (:email IS NOT NULL AND lower(n.recipientEmail) = lower(:email))
-               OR (:role IS NOT NULL AND n.recipientRole = :role AND n.recipientEmail IS NULL)
+               OR (:role IS NOT NULL AND n.recipientRole = :role AND n.recipientEmail IS NULL
+                   AND n.channel = com.firstgear.shared.entity.NotificationChannel.IN_APP)
             ORDER BY n.createdAt DESC
             """)
     Page<NotificationResponse> findForRecipient(@Param("email") String email,
@@ -54,7 +55,8 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
             )
             FROM Notification n
             WHERE ((:email IS NOT NULL AND lower(n.recipientEmail) = lower(:email))
-               OR (:role IS NOT NULL AND n.recipientRole = :role AND n.recipientEmail IS NULL))
+               OR (:role IS NOT NULL AND n.recipientRole = :role AND n.recipientEmail IS NULL
+                   AND n.channel = com.firstgear.shared.entity.NotificationChannel.IN_APP))
               AND n.readAt IS NULL
             ORDER BY n.createdAt DESC
             """)

@@ -7,13 +7,12 @@ import java.util.List;
 /**
  * Standard error response format for every module.
  */
-@JsonInclude(JsonInclude.Include.NON_EMPTY)
 public record ErrorResponse(
         String code,
         String message,
         List<FieldErrorItem> fieldErrors,
         String traceId,
-        List<String> alternativeSlots
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> alternativeSlots
 ) {
     public ErrorResponse(String code, String message, List<FieldErrorItem> fieldErrors, String traceId) {
         this(code, message, fieldErrors, traceId, List.of());

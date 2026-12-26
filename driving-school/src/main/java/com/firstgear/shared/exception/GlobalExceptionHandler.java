@@ -8,17 +8,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -102,6 +110,21 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
 
+    /**
+     * Lock timeouts and deadlocks: nothing was saved, so the caller can simply retry.
+     */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleLockFailure(PessimisticLockingFailureException ex) {
+        log.warn("Lock failure [traceId={}]: {}", TraceIdFilter.currentTraceId(), ex.getMostSpecificCause().getMessage());
+        ErrorResponse body = new ErrorResponse(
+                "CONCURRENT_UPDATE",
+                "This record is being changed by someone else. Please try again.",
+                List.of(),
+                TraceIdFilter.currentTraceId()
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
         ErrorResponse body = new ErrorResponse(
@@ -116,7 +139,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
             HttpMessageNotReadableException.class,
             MethodArgumentTypeMismatchException.class,
-            MissingServletRequestParameterException.class
+            MissingServletRequestParameterException.class,
+            PropertyReferenceException.class,
+            DateTimeException.class
     })
     public ResponseEntity<ErrorResponse> handleBadInput(Exception ex) {
         ErrorResponse body = new ErrorResponse(
@@ -126,6 +151,26 @@ public class GlobalExceptionHandler {
                 TraceIdFilter.currentTraceId()
         );
         return ResponseEntity.badRequest().body(body);
+    }
+
+    /**
+     * Unknown path, wrong method or wrong content type: keep Spring's own status instead of reporting a 500.
+     */
+    @ExceptionHandler({
+            NoResourceFoundException.class,
+            HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeNotSupportedException.class,
+            HttpMediaTypeNotAcceptableException.class
+    })
+    public ResponseEntity<ErrorResponse> handleRequestMismatch(Exception ex) {
+        HttpStatus status = HttpStatus.valueOf(((org.springframework.web.ErrorResponse) ex).getStatusCode().value());
+        ErrorResponse body = new ErrorResponse(
+                status.name(),
+                status == HttpStatus.NOT_FOUND ? "No such endpoint." : ex.getMessage(),
+                List.of(),
+                TraceIdFilter.currentTraceId()
+        );
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

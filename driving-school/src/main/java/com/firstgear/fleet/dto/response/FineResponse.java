@@ -27,6 +27,7 @@ public record FineResponse(
     String instructorName,
     UUID learnerId,
     String learnerName,
+    String suggestedPerson,
     String driverName,
     String confirmedByEmail,
     String confirmNote,

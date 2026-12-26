@@ -31,6 +31,16 @@ public interface FuelLogRepository extends JpaRepository<FuelLog, UUID> {
 
     Optional<FuelLog> findByIdAndVehicleId(UUID id, UUID vehicleId);
 
+    /**
+     * True when this fill happened no later than another one with an equal or higher reading: a late receipt, not an
+     * odometer going backwards.
+     */
+    boolean existsByVehicleIdAndFilledAtGreaterThanEqualAndOdometerKmGreaterThanEqual(
+        UUID vehicleId,
+        Instant filledAt,
+        Integer odometerKm
+    );
+
     Optional<FuelLog> findFirstByVehicleIdAndFilledAtLessThanEqualOrderByFilledAtDescCreatedAtDesc(
         UUID vehicleId,
         Instant filledAt

@@ -10,6 +10,7 @@ import com.firstgear.learner.dto.response.LicenceCaseResponse;
 import com.firstgear.learner.dto.response.LicenceStageLogResponse;
 import com.firstgear.learner.dto.response.MyLearnerResponse;
 import com.firstgear.learner.dto.response.ReviewResponse;
+import com.firstgear.learner.dto.response.MyRtoTestResponse;
 import com.firstgear.learner.dto.response.RtoTestResponse;
 import com.firstgear.learner.entity.Enrolment;
 import com.firstgear.learner.entity.Learner;
@@ -229,8 +230,8 @@ public class LearnerService {
         List<LicenceCaseResponse> cases = licenceCaseRepository.findByLearnerId(learner.getId()).stream()
                 .map(licenceCaseMapper::toResponse)
                 .toList();
-        List<RtoTestResponse> tests = rtoTestRepository.findByLearnerIdOrderBySlotAtDesc(learner.getId()).stream()
-                .map(rtoTestMapper::toResponse)
+        List<MyRtoTestResponse> tests = rtoTestRepository.findByLearnerIdOrderBySlotAtDesc(learner.getId()).stream()
+                .map(rtoTestMapper::toMyResponse)
                 .toList();
         List<ReviewResponse> reviews = reviewRepository.findByLearnerIdOrderByRequestedAtDesc(learner.getId()).stream()
                 .map(reviewMapper::toResponse)

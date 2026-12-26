@@ -27,10 +27,10 @@ public final class AppJwtAuthenticationConverter {
     private AppJwtAuthenticationConverter() {
     }
 
-    public static JwtAuthenticationConverter create(String roleClaimPath) {
+    public static JwtAuthenticationConverter create(String roleClaimPath, Map<String, AppRole> roleAliases) {
         String safePath = validateClaimPath(roleClaimPath);
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(extractAuthorities(safePath));
+        converter.setJwtGrantedAuthoritiesConverter(extractAuthorities(safePath, roleAliases));
         return converter;
     }
 
@@ -43,9 +43,10 @@ public final class AppJwtAuthenticationConverter {
         return path;
     }
 
-    static Converter<Jwt, Collection<GrantedAuthority>> extractAuthorities(String roleClaimPath) {
+    static Converter<Jwt, Collection<GrantedAuthority>> extractAuthorities(String roleClaimPath,
+                                                                              Map<String, AppRole> roleAliases) {
         return jwt -> {
-            Set<AppRole> roles = extractAppRoles(jwt, roleClaimPath);
+            Set<AppRole> roles = extractAppRoles(jwt, roleClaimPath, roleAliases);
             List<GrantedAuthority> authorities = new ArrayList<>(roles.size());
             for (AppRole role : roles) {
                 authorities.add(new SimpleGrantedAuthority(ROLE_PREFIX + role.name()));
@@ -54,23 +55,29 @@ public final class AppJwtAuthenticationConverter {
         };
     }
 
-    public static Set<AppRole> extractAppRoles(Jwt jwt, String roleClaimPath) {
+    /**
+     * Application roles in the token. When the token carries none, names such as USER or ADMIN are translated
+     * through {@code roleAliases}. Real application roles always win over aliases: auth-service gives every account
+     * USER, so a learner whose token says [LEARNER, USER] must stay a LEARNER and never gain the role mapped to USER.
+     */
+    public static Set<AppRole> extractAppRoles(Jwt jwt, String roleClaimPath, Map<String, AppRole> roleAliases) {
         String safePath = validateClaimPath(roleClaimPath);
         Object raw = resolveClaim(jwt.getClaims(), safePath);
         if (raw == null) {
             return Set.of();
         }
         Set<AppRole> roles = EnumSet.noneOf(AppRole.class);
+        Set<AppRole> aliased = EnumSet.noneOf(AppRole.class);
         if (raw instanceof String single) {
-            parseRole(single, roles);
+            parseRole(single, roles, aliased, roleAliases);
         } else if (raw instanceof Collection<?> list) {
             for (Object item : list) {
                 if (item instanceof String s) {
-                    parseRole(s, roles);
+                    parseRole(s, roles, aliased, roleAliases);
                 }
             }
         }
-        return roles;
+        return roles.isEmpty() ? aliased : roles;
     }
 
     private static Object resolveClaim(Map<String, Object> claims, String dotPath) {
@@ -88,7 +95,10 @@ public final class AppJwtAuthenticationConverter {
         return current;
     }
 
-    private static void parseRole(String value, Set<AppRole> target) {
+    private static void parseRole(String value,
+                                  Set<AppRole> target,
+                                  Set<AppRole> aliased,
+                                  Map<String, AppRole> roleAliases) {
         if (value == null) {
             return;
         }
@@ -102,7 +112,11 @@ public final class AppJwtAuthenticationConverter {
         try {
             target.add(AppRole.valueOf(normalized));
         } catch (IllegalArgumentException ignored) {
-            // Ignore non-application roles such as "authenticated".
+            // Not an application role: translate it if configured, otherwise ignore it (e.g. "authenticated").
+            AppRole mapped = roleAliases.get(normalized);
+            if (mapped != null) {
+                aliased.add(mapped);
+            }
         }
     }
 }

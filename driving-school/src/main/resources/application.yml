@@ -32,6 +32,11 @@ spring:
     # Without this, Flyway validation fails on every database that is already at V5.
     out-of-order: true
 
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+
   servlet:
     multipart:
       max-file-size: 10MB
@@ -70,6 +75,11 @@ app:
     # Dot-delimited claim path holding role(s). Supports auth-service "roles" array
     # or Supabase-style "app_metadata.role". user_metadata.* is explicitly rejected.
     role-claim-path: ${AUTH_ROLE_CLAIM_PATH:roles}
+    # External role mapping is disabled by default so public sign-ups (USER) never receive app access.
+    # Real roles (OWNER, STAFF, INSTRUCTOR, LEARNER, PARENT) will be assigned in the roles table.
+    role-mapping:
+      ADMIN: ${AUTH_ROLE_MAP_ADMIN:}
+      USER: ${AUTH_ROLE_MAP_USER:}
     # Optional HS256 fallback secret for local/test environments when jwks-uri is blank.
     hmac-secret: ${AUTH_HMAC_SECRET:}
     allowed-origins:

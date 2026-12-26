@@ -1,5 +1,6 @@
 package com.firstgear.learner.service;
 
+import com.firstgear.learner.entity.Learner;
 import com.firstgear.learner.entity.LicenceCase;
 import com.firstgear.learner.entity.LicenceStage;
 import com.firstgear.learner.entity.LicenceStageLog;
@@ -20,17 +21,22 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Daily job for learner's licence reminders (60, 30, 15, 7, 1 days before expiry),
- * driving-test eligibility notifications (on dl_eligible_on), and marking expired licences.
+ * driving-test eligibility notifications (from dl_eligible_on), fee reminders before a test, and marking expired licences.
  * Uses deterministic dedupe_key values so running twice on the same day never duplicates reminders.
  */
 @Component
 public class LicenceReminderJob {
 
     private static final Set<Integer> EXPIRY_REMINDER_DAYS = Set.of(60, 30, 15, 7, 1);
+    private static final int FEE_REMINDER_DAYS_BEFORE_TEST = 7;
     private static final List<LicenceStage> TERMINAL_STAGES = List.of(
             LicenceStage.PASSED,
             LicenceStage.DL_ISSUED,
@@ -134,9 +140,10 @@ public class LicenceReminderJob {
             }
         }
 
-        // 2. Driving test eligible reminders (on dl_eligible_on)
-        List<LicenceCase> eligibleToday = licenceCaseRepository.findNewlyEligibleForDlTest(today);
-        for (LicenceCase lc : eligibleToday) {
+        // 2. Driving test eligible reminders. The dedupe key holds the eligibility date, not today, so staff are told once
+        // even when the job missed that day or the licence was typed in later than 30 days after issue.
+        List<LicenceCase> eligible = licenceCaseRepository.findEligibleForDlTest(today);
+        for (LicenceCase lc : eligible) {
             notificationService.enqueue(new NotificationService.EnqueueCommand(
                     NotificationChannel.IN_APP,
                     "STAFF",
@@ -145,11 +152,52 @@ public class LicenceReminderJob {
                     null,
                     "DL_ELIGIBLE_TODAY",
                     "Ready for driving test: " + lc.getLearnerName(),
-                    lc.getLearnerName() + " (" + lc.getVehicleType() + ") is eligible to book the RTO driving test from " + today + ".",
+                    lc.getLearnerName() + " (" + lc.getVehicleType() + ") is eligible to book the RTO driving test from " + lc.getDlEligibleOn() + ".",
                     NotificationPriority.NORMAL,
                     "LICENCE_CASE",
                     lc.getId(),
-                    "DL_ELIGIBLE:" + lc.getId() + ":" + today,
+                    "DL_ELIGIBLE:" + lc.getId() + ":" + lc.getDlEligibleOn(),
+                    now
+            ));
+        }
+
+        remindAboutFeesBeforeTest(today, now);
+    }
+
+    /**
+     * Finance rule 9: when a driving test is booked and money is still due, remind the learner 7 days before the test.
+     * It runs here because this module owns the test date and holds the live fee_due copy, so a payment made or a test
+     * moved after booking is already taken into account. Tests booked at shorter notice are picked up on the next run.
+     * It only reminds; it never blocks the test.
+     */
+    private void remindAboutFeesBeforeTest(LocalDate today, Instant now) {
+        List<LicenceCase> upcoming = licenceCaseRepository.findDrivingTestsBetween(
+                BusinessTime.atStartOfDay(today).toInstant(),
+                BusinessTime.atStartOfDay(today.plusDays(FEE_REMINDER_DAYS_BEFORE_TEST + 1)).toInstant());
+        Map<UUID, Learner> learners = learnerRepository
+                .findAllById(upcoming.stream().map(LicenceCase::getLearnerId).distinct().toList()).stream()
+                .collect(Collectors.toMap(Learner::getId, Function.identity()));
+
+        for (LicenceCase lc : upcoming) {
+            Learner learner = learners.get(lc.getLearnerId());
+            if (learner == null || learner.getFeeDue() == null || learner.getFeeDue().signum() <= 0) {
+                continue;
+            }
+            LocalDate testDate = BusinessTime.toBusinessDate(lc.getDlTestAt());
+            notificationService.enqueue(new NotificationService.EnqueueCommand(
+                    NotificationChannel.WHATSAPP,
+                    "LEARNER",
+                    learner.getFullName(),
+                    learner.getPhone(),
+                    learner.getEmail(),
+                    "TEST_FEE_DUE_REMINDER",
+                    "Fee due before your driving test",
+                    "Hi " + learner.getFullName() + ", your driving test is on " + testDate + " and Rs. "
+                            + learner.getFeeDue().toPlainString() + " is still due. Please pay before the test.",
+                    NotificationPriority.NORMAL,
+                    "LICENCE_CASE",
+                    lc.getId(),
+                    "TEST_FEE_DUE:" + lc.getId() + ":" + testDate,
                     now
             ));
         }

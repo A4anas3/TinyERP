@@ -6,7 +6,7 @@ import com.firstgear.learner.dto.response.LearnerDetailResponse;
 import com.firstgear.learner.dto.response.LicenceCaseResponse;
 import com.firstgear.learner.dto.response.MyLearnerResponse;
 import com.firstgear.learner.dto.response.ReviewResponse;
-import com.firstgear.learner.dto.response.RtoTestResponse;
+import com.firstgear.learner.dto.response.MyRtoTestResponse;
 import com.firstgear.learner.entity.Learner;
 import org.springframework.stereotype.Component;
 
@@ -57,7 +57,7 @@ public class LearnerMapper {
     public MyLearnerResponse toMyLearnerResponse(Learner l,
                                                  List<EnrolmentResponse> enrolments,
                                                  List<LicenceCaseResponse> licenceCases,
-                                                 List<RtoTestResponse> rtoTests,
+                                                 List<MyRtoTestResponse> rtoTests,
                                                  List<ReviewResponse> reviews) {
         return new MyLearnerResponse(
                 l.getId(),

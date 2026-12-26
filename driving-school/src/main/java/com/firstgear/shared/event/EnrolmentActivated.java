@@ -3,6 +3,8 @@ package com.firstgear.shared.event;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
 import java.util.UUID;
 
 public record EnrolmentActivated(
@@ -38,6 +40,10 @@ public record EnrolmentActivated(
         BigDecimal pickupLat,
         BigDecimal pickupLng,
         boolean wantsWomanInstructor,
+        boolean hasLearnerLicence,
+        List<String> preferredDays,
+        LocalTime preferredTimeFrom,
+        LocalTime preferredTimeTo,
         String llNumber,
         LocalDate llIssuedOn,
         LocalDate llExpiresOn,

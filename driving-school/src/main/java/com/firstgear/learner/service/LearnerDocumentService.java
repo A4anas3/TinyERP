@@ -26,13 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LearnerDocumentService {
 
-    public static final Set<DocumentType> REQUIRED_BASE_DOCS = Set.of(
+    public static final List<DocumentType> REQUIRED_BASE_DOCS = List.of(
             DocumentType.ID_PROOF,
             DocumentType.ADDRESS_PROOF,
             DocumentType.AGE_PROOF,
@@ -107,6 +106,9 @@ public class LearnerDocumentService {
         LearnerDocument saved = documentRepository.save(doc);
 
         recalculateDocumentCompleteness(saved.getLearnerId(), actorEmail);
+        if (saved.getDocType() == DocumentType.PHOTO) {
+            updateLearnerPhoto(saved);
+        }
 
         return documentMapper.toResponse(saved, fileStorageService.createDownloadUrl(saved.getFilePath()));
     }
@@ -122,6 +124,9 @@ public class LearnerDocumentService {
         LearnerDocument saved = documentRepository.save(doc);
 
         recalculateDocumentCompleteness(saved.getLearnerId(), actorEmail);
+        if (saved.getDocType() == DocumentType.PHOTO) {
+            updateLearnerPhoto(saved);
+        }
 
         return documentMapper.toResponse(saved, fileStorageService.createDownloadUrl(saved.getFilePath()));
     }
@@ -130,14 +135,7 @@ public class LearnerDocumentService {
     public void recalculateDocumentCompleteness(UUID learnerId, String actorEmail) {
         Learner learner = learnerRepository.findById(learnerId)
                 .orElseThrow(() -> new ResourceNotFoundException("LEARNER_NOT_FOUND", "Learner not found."));
-        List<String> missing = new ArrayList<>();
-        for (DocumentType reqType : REQUIRED_BASE_DOCS) {
-            boolean verified = documentRepository.existsByLearnerIdAndDocTypeAndStatus(
-                    learnerId, reqType, DocumentStatus.VERIFIED);
-            if (!verified) {
-                missing.add(reqType.name());
-            }
-        }
+        List<String> missing = missingRequiredDocuments(learnerId);
         boolean complete = missing.isEmpty();
         learner.setDocumentsComplete(complete);
 
@@ -160,6 +158,34 @@ public class LearnerDocumentService {
         }
         licenceCaseRepository.saveAll(cases);
         learnerRepository.save(learner);
+    }
+
+    /**
+     * Required document types that have no verified document yet, in checklist order.
+     */
+    @Transactional(readOnly = true)
+    public List<String> missingRequiredDocuments(UUID learnerId) {
+        List<String> missing = new ArrayList<>();
+        for (DocumentType reqType : REQUIRED_BASE_DOCS) {
+            if (!documentRepository.existsByLearnerIdAndDocTypeAndStatus(learnerId, reqType, DocumentStatus.VERIFIED)) {
+                missing.add(reqType.name());
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * learner.photo_path follows the verified photo; a photo rejected later is removed again.
+     */
+    private void updateLearnerPhoto(LearnerDocument photo) {
+        learnerRepository.findById(photo.getLearnerId()).ifPresent(learner -> {
+            if (photo.getStatus() == DocumentStatus.VERIFIED) {
+                learner.setPhotoPath(photo.getFilePath());
+            } else if (photo.getFilePath().equals(learner.getPhotoPath())) {
+                learner.setPhotoPath(null);
+            }
+            learnerRepository.save(learner);
+        });
     }
 
     private LearnerDocument findById(UUID id) {

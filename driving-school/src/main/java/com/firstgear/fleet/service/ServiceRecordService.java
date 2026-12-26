@@ -52,13 +52,20 @@ public class ServiceRecordService {
 
     @Transactional
     public ServiceResponse planService(UUID vehicleId, PlanServiceRequest request) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
         if (vehicle.getStatus() == VehicleStatus.RETIRED) {
             throw new BadRequestException("VEHICLE_RETIRED", "Cannot schedule service for a retired vehicle");
         }
         if (!request.plannedTo().isAfter(request.plannedFrom())) {
             throw new BadRequestException("INVALID_TIME_RANGE", "Planned end time must be after start time");
         }
+        if (request.breakdownId() != null) {
+            breakdownRepository.findById(request.breakdownId())
+                .filter(breakdown -> breakdown.getVehicleId().equals(vehicleId))
+                .orElseThrow(() -> new BadRequestException("BREAKDOWN_MISMATCH",
+                    "The breakdown does not exist or belongs to another vehicle"));
+        }
+
         if (request.odometerKm() != null) {
             vehicleService.advanceOdometer(vehicle, request.odometerKm());
         }
@@ -105,13 +112,14 @@ public class ServiceRecordService {
                 "Service record was modified by another user. Please refresh and retry.");
         }
 
-        Vehicle vehicle = vehicleService.findEntity(record.getVehicleId());
+        Vehicle vehicle = vehicleService.lockEntity(record.getVehicleId());
         ServiceStatus previousStatus = record.getStatus();
         ServiceStatus targetStatus = request.status() == null ? ServiceStatus.DONE : request.status();
 
-        BigDecimal oldCost = record.getCost() == null ? BigDecimal.ZERO : record.getCost();
-        BigDecimal newCost = request.cost() == null ? oldCost : request.cost();
-        BigDecimal costDelta = newCost.subtract(oldCost);
+        FleetCostService.CostLine costBefore = costLine(record);
+        if (request.cost() != null) {
+            assertRepairNotBilledTwice(record);
+        }
 
         if (request.actualInAt() != null) {
             record.setActualInAt(request.actualInAt());
@@ -193,23 +201,16 @@ public class ServiceRecordService {
             }
         }
 
-        if (costDelta.compareTo(BigDecimal.ZERO) != 0) {
-            LocalDate costDate = saved.getActualOutAt() != null
-                ? FleetTimeUtils.toBusinessDate(saved.getActualOutAt())
-                : FleetTimeUtils.toBusinessDate(saved.getPlannedFrom());
-            fleetCostService.recordCostDelta(
-                vehicle,
-                FleetCostService.CATEGORY_SERVICE,
-                saved.getId(),
-                costDate,
-                costDelta,
-                newCost,
-                false,
-                0,
-                String.format("%s service cost for %s", saved.getServiceType(), vehicle.getCode()),
-                currentUserProvider.currentEmailOrNull()
-            );
-        }
+        fleetCostService.recordCost(
+            vehicle,
+            FleetCostService.CATEGORY_SERVICE,
+            saved.getId(),
+            costBefore,
+            costLine(saved),
+            String.format("%s service cost for %s", saved.getServiceType(), vehicle.getCode()),
+            currentUserProvider.currentEmailOrNull()
+        );
+        copyRepairCostToBreakdown(saved);
 
         log.info("Updated service id={} vehicle={} {} -> {}",
             saved.getId(), vehicle.getCode(), previousStatus, targetStatus);
@@ -230,5 +231,39 @@ public class ServiceRecordService {
             .findFiltered(vehicleId, status, serviceType, pageable)
             .map(serviceRecordMapper::toResponse);
         return PageResponse.from(page);
+    }
+
+    private static FleetCostService.CostLine costLine(ServiceRecord record) {
+        Instant costAt = record.getActualOutAt() != null ? record.getActualOutAt() : record.getPlannedFrom();
+        return new FleetCostService.CostLine(FleetTimeUtils.toBusinessDate(costAt), record.getCost());
+    }
+
+    /**
+     * A repair can be billed on the service record or typed in when the breakdown is resolved, but not both.
+     */
+    private void assertRepairNotBilledTwice(ServiceRecord record) {
+        if (record.getBreakdownId() == null) {
+            return;
+        }
+        breakdownRepository.findById(record.getBreakdownId()).ifPresent(breakdown -> {
+            boolean billedOnBreakdown = breakdown.getRepairCost() != null
+                && breakdown.getRepairCost().signum() > 0
+                && serviceRecordRepository.sumCostByBreakdownId(breakdown.getId()).signum() == 0;
+            if (billedOnBreakdown) {
+                throw new ConflictException("REPAIR_COST_ALREADY_RECORDED",
+                    "The repair cost was already recorded when breakdown " + breakdown.getBreakdownNo()
+                        + " was resolved");
+            }
+        });
+    }
+
+    private void copyRepairCostToBreakdown(ServiceRecord record) {
+        if (record.getBreakdownId() == null || record.getCost() == null) {
+            return;
+        }
+        breakdownRepository.findById(record.getBreakdownId()).ifPresent(breakdown -> {
+            breakdown.setRepairCost(serviceRecordRepository.sumCostByBreakdownId(breakdown.getId()));
+            breakdownRepository.save(breakdown);
+        });
     }
 }

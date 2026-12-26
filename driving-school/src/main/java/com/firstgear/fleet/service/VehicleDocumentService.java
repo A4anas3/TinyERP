@@ -11,6 +11,7 @@ import com.firstgear.fleet.repository.VehicleDocumentRepository;
 import com.firstgear.fleet.repository.VehicleRepository;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.event.VehicleAvailableAgain;
+import com.firstgear.shared.event.VehicleUnavailable;
 import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUserProvider;
@@ -25,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -45,11 +47,9 @@ public class VehicleDocumentService {
 
     @Transactional
     public VehicleDocumentResponse addDocument(UUID vehicleId, AddVehicleDocumentRequest request) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
         LocalDate today = FleetTimeUtils.today();
-        boolean wasInsuranceExpired = request.docType() == VehicleDocType.INSURANCE
-            && vehicle.getInsuranceExpiresOn() != null
-            && vehicle.getInsuranceExpiresOn().isBefore(today);
+        boolean wasInsuranceExpired = isInsuranceExpired(vehicle, today);
 
         // Preserve old paper as history before inserting the new current paper
         if (request.docType() != VehicleDocType.OTHER) {
@@ -74,34 +74,15 @@ public class VehicleDocumentService {
         VehicleDocument saved = documentRepository.save(doc);
         Vehicle updatedVehicle = vehicleService.syncPaperExpiries(vehicleId);
 
-        // If renewed insurance is valid, release the INSURANCE:{vehicleId} block
-        if (wasInsuranceExpired
-            && (request.expiresOn() == null || !request.expiresOn().isBefore(today))) {
-            eventPublisher.publishEvent(new VehicleAvailableAgain(
-                updatedVehicle.getId(),
-                updatedVehicle.getCode(),
-                INSURANCE_SOURCE_PREFIX + updatedVehicle.getId(),
-                Instant.now()
-            ));
-            if (updatedVehicle.getStatusNote() != null
-                && updatedVehicle.getStatusNote().toLowerCase().contains("insurance expired")) {
-                updatedVehicle.setStatusNote(null);
-                vehicleRepository.save(updatedVehicle);
-            }
-            log.info("Released expired-insurance block for vehicle={}", updatedVehicle.getCode());
-        }
+        publishInsuranceChange(updatedVehicle, wasInsuranceExpired, today);
 
         if (request.cost() != null && request.cost().compareTo(BigDecimal.ZERO) > 0) {
-            LocalDate costDate = request.issuedOn() != null ? request.issuedOn() : today;
-            fleetCostService.recordCostDelta(
+            fleetCostService.recordCost(
                 updatedVehicle,
                 FleetCostService.CATEGORY_PAPER,
                 saved.getId(),
-                costDate,
-                request.cost(),
-                request.cost(),
-                false,
-                0,
+                null,
+                costLine(saved),
                 String.format("%s paper (%s) for %s",
                     request.docType(), Objects.toString(request.documentNo(), "renewed"), updatedVehicle.getCode()),
                 currentUserProvider.currentEmailOrNull()
@@ -118,7 +99,9 @@ public class VehicleDocumentService {
         UUID docId,
         UpdateVehicleDocumentRequest request
     ) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
+        LocalDate today = FleetTimeUtils.today();
+        boolean wasInsuranceExpired = isInsuranceExpired(vehicle, today);
         VehicleDocument doc = documentRepository.findByIdAndVehicleId(docId, vehicleId)
             .orElseThrow(() -> new ResourceNotFoundException(
                 "VEHICLE_DOCUMENT_NOT_FOUND", "Vehicle document not found: " + docId));
@@ -128,9 +111,7 @@ public class VehicleDocumentService {
                 "Vehicle document was modified by another user. Please refresh and retry.");
         }
 
-        BigDecimal oldCost = doc.getCost() == null ? BigDecimal.ZERO : doc.getCost();
-        BigDecimal newCost = request.cost() == null ? BigDecimal.ZERO : request.cost();
-        BigDecimal costDelta = newCost.subtract(oldCost);
+        FleetCostService.CostLine costBefore = costLine(doc);
 
         doc.setDocumentNo(FleetTimeUtils.blankToNull(request.documentNo()));
         doc.setIssuer(FleetTimeUtils.blankToNull(request.issuer()));
@@ -141,26 +122,19 @@ public class VehicleDocumentService {
 
         VehicleDocument saved = documentRepository.save(doc);
         if (Boolean.TRUE.equals(saved.getIsCurrent())) {
-            vehicleService.syncPaperExpiries(vehicleId);
+            Vehicle updatedVehicle = vehicleService.syncPaperExpiries(vehicleId);
+            publishInsuranceChange(updatedVehicle, wasInsuranceExpired, today);
         }
 
-        if (costDelta.compareTo(BigDecimal.ZERO) != 0) {
-            LocalDate costDate = saved.getIssuedOn() != null
-                ? saved.getIssuedOn()
-                : FleetTimeUtils.toBusinessDate(saved.getCreatedAt());
-            fleetCostService.recordCostDelta(
-                vehicle,
-                FleetCostService.CATEGORY_PAPER,
-                saved.getId(),
-                costDate,
-                costDelta,
-                newCost,
-                false,
-                0,
-                String.format("Adjusted %s paper cost for %s", saved.getDocType(), vehicle.getCode()),
-                currentUserProvider.currentEmailOrNull()
-            );
-        }
+        fleetCostService.recordCost(
+            vehicle,
+            FleetCostService.CATEGORY_PAPER,
+            saved.getId(),
+            costBefore,
+            costLine(saved),
+            String.format("Adjusted %s paper cost for %s", saved.getDocType(), vehicle.getCode()),
+            currentUserProvider.currentEmailOrNull()
+        );
 
         return documentMapper.toResponse(saved);
     }
@@ -179,5 +153,57 @@ public class VehicleDocumentService {
             .findFiltered(vehicleId, docType, currentOnly, pageable)
             .map(documentMapper::toResponse);
         return PageResponse.from(page);
+    }
+
+    /**
+     * Blocks the vehicle with no end time. Safe to repeat: the block is identified by its sourceRef.
+     */
+    public void publishInsuranceExpired(Vehicle vehicle, LocalDate today) {
+        eventPublisher.publishEvent(new VehicleUnavailable(
+            vehicle.getId(),
+            vehicle.getCode(),
+            INSURANCE_SOURCE_PREFIX + vehicle.getId(),
+            "Insurance expired on " + vehicle.getInsuranceExpiresOn(),
+            today.atStartOfDay(FleetTimeUtils.BUSINESS_ZONE).toInstant(),
+            null
+        ));
+    }
+
+    /**
+     * Any change of the insurance date can end or start the block, whether the paper was renewed or only corrected.
+     */
+    private void publishInsuranceChange(Vehicle vehicle, boolean wasExpired, LocalDate today) {
+        boolean expired = isInsuranceExpired(vehicle, today);
+        if (wasExpired == expired) {
+            return;
+        }
+        if (expired) {
+            publishInsuranceExpired(vehicle, today);
+            log.warn("Insurance date of vehicle={} is in the past; vehicle blocked", vehicle.getCode());
+            return;
+        }
+        eventPublisher.publishEvent(new VehicleAvailableAgain(
+            vehicle.getId(),
+            vehicle.getCode(),
+            INSURANCE_SOURCE_PREFIX + vehicle.getId(),
+            Instant.now()
+        ));
+        if (vehicle.getStatusNote() != null
+            && vehicle.getStatusNote().toLowerCase(Locale.ROOT).contains("insurance expired")) {
+            vehicle.setStatusNote(null);
+            vehicleRepository.save(vehicle);
+        }
+        log.info("Released expired-insurance block for vehicle={}", vehicle.getCode());
+    }
+
+    private static boolean isInsuranceExpired(Vehicle vehicle, LocalDate today) {
+        return vehicle.getInsuranceExpiresOn() != null && vehicle.getInsuranceExpiresOn().isBefore(today);
+    }
+
+    private static FleetCostService.CostLine costLine(VehicleDocument doc) {
+        LocalDate costOn = doc.getIssuedOn() != null
+            ? doc.getIssuedOn()
+            : FleetTimeUtils.toBusinessDate(doc.getCreatedAt());
+        return new FleetCostService.CostLine(costOn, doc.getCost());
     }
 }

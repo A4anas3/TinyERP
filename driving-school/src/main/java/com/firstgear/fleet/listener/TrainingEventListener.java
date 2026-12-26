@@ -8,6 +8,7 @@ import com.firstgear.fleet.repository.VehicleUsageLogRepository;
 import com.firstgear.fleet.service.BreakdownService;
 import com.firstgear.fleet.service.FleetCostService;
 import com.firstgear.fleet.service.FleetTimeUtils;
+import com.firstgear.fleet.service.VehicleService;
 import com.firstgear.shared.event.LessonClosed;
 import com.firstgear.shared.event.LessonStarted;
 import com.firstgear.shared.event.LessonsReassigned;
@@ -16,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 
@@ -28,7 +30,7 @@ public class TrainingEventListener {
     private final VehicleRepository vehicleRepository;
     private final FleetCostService fleetCostService;
     private final BreakdownService breakdownService;
-
+    private final VehicleService vehicleService;
     @EventListener
     public void onLessonStarted(LessonStarted event) {
         if (event.lessonId() == null || event.vehicleId() == null) {
@@ -87,36 +89,38 @@ public class TrainingEventListener {
         }
 
         VehicleUsageLog usageLog = usageOpt.get();
-        usageLog.setToAt(event.closedAt());
+        if (usageLog.getToAt() != null) {
+            log.debug("Usage log for lessonId={} is already closed, skipping duplicate LessonClosed", event.lessonId());
+            return;
+        }
+
+        // toAt is when the lesson ended. closedAt is when the instructor filled in the form, possibly hours later, and
+        // using it would make later fines point at this lesson.
+        Instant endedAt = event.toAt() != null ? event.toAt() : event.closedAt();
+        if (endedAt == null || endedAt.isBefore(usageLog.getFromAt())) {
+            endedAt = event.closedAt() != null && !event.closedAt().isBefore(usageLog.getFromAt())
+                ? event.closedAt()
+                : usageLog.getFromAt();
+        }
+        usageLog.setToAt(endedAt);
         if (event.endKm() != null) {
             usageLog.setEndKm(event.endKm());
         }
         usageLogRepository.save(usageLog);
 
-        int kmDelta = 0;
-        if (usageLog.getStartKm() != null && usageLog.getEndKm() != null && usageLog.getEndKm() > usageLog.getStartKm()) {
-            kmDelta = usageLog.getEndKm() - usageLog.getStartKm();
-        }
-
-        Vehicle vehicle = vehicleRepository.findById(usageLog.getVehicleId()).orElse(null);
-        if (vehicle != null) {
-            if (event.endKm() != null && event.endKm() > vehicle.getOdometerKm()) {
-                vehicle.setOdometerKm(event.endKm());
-                vehicleRepository.save(vehicle);
-            }
-            LocalDate lessonDate = FleetTimeUtils.toBusinessDate(event.closedAt());
+        LocalDate lessonDate = FleetTimeUtils.toBusinessDate(endedAt);
+        vehicleRepository.findByIdForUpdate(usageLog.getVehicleId()).ifPresent(vehicle -> {
+            vehicleService.raiseOdometer(vehicle, event.endKm(), lessonDate);
             fleetCostService.recordLessonClosedMetrics(
                 vehicle.getId(),
                 vehicle.getCode(),
                 vehicle.getVehicleType().name(),
                 lessonDate,
-                kmDelta,
                 "system@firstgear.local"
             );
-        }
+        });
 
-        log.info("Closed vehicle usage log for lessonNo={} vehicle={} kmDelta={}",
-            usageLog.getLessonNo(), usageLog.getVehicleCode(), kmDelta);
+        log.info("Closed vehicle usage log for lessonNo={} vehicle={}", usageLog.getLessonNo(), usageLog.getVehicleCode());
     }
 
     @EventListener

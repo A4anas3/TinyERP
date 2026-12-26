@@ -104,22 +104,19 @@ public class TrafficFineService {
         TrafficFine saved = trafficFineRepository.save(fine);
 
         LocalDate offenceDate = FleetTimeUtils.toBusinessDate(saved.getOffenceAt());
-        fleetCostService.recordCostDelta(
+        fleetCostService.recordCost(
             vehicle,
             FleetCostService.CATEGORY_FINE,
             saved.getId(),
-            offenceDate,
-            saved.getAmount(),
-            saved.getAmount(),
-            false,
-            0,
+            null,
+            new FleetCostService.CostLine(offenceDate, saved.getAmount()),
             String.format("Traffic fine challan %s for %s", saved.getChallanNo(), vehicle.getCode()),
             currentUserProvider.currentEmailOrNull()
         );
 
         log.info("Recorded traffic fine challan={} vehicle={} traceStatus={}",
             saved.getChallanNo(), vehicle.getCode(), saved.getTraceStatus());
-        return trafficFineMapper.toResponse(saved, nearbyTrips);
+        return trafficFineMapper.toResponse(saved, suggestedPerson(saved), nearbyTrips);
     }
 
     @Transactional(readOnly = true)
@@ -131,12 +128,8 @@ public class TrafficFineService {
     ) {
         Page<FineResponse> page = trafficFineRepository
             .findFiltered(vehicleId, traceStatus, paymentStatus, pageable)
-            .map(fine -> {
-                List<NearbyTripResponse> nearby = fine.getTraceStatus() == FineTraceStatus.NOT_FOUND
-                    ? usageLogService.findNearbyTrips(fine.getVehicleId(), fine.getOffenceAt())
-                    : List.of();
-                return trafficFineMapper.toResponse(fine, nearby);
-            });
+            // Lists read one table only; the nearby trips of an untraced fine are in its detail view.
+            .map(fine -> trafficFineMapper.toResponse(fine, lessonDriver(fine), List.of()));
         return PageResponse.from(page);
     }
 
@@ -146,7 +139,7 @@ public class TrafficFineService {
         List<NearbyTripResponse> nearby = fine.getTraceStatus() == FineTraceStatus.NOT_FOUND
             ? usageLogService.findNearbyTrips(fine.getVehicleId(), fine.getOffenceAt())
             : List.of();
-        return trafficFineMapper.toResponse(fine, nearby);
+        return trafficFineMapper.toResponse(fine, suggestedPerson(fine), nearby);
     }
 
     @Transactional
@@ -164,7 +157,7 @@ public class TrafficFineService {
 
         TrafficFine saved = trafficFineRepository.save(fine);
         log.info("Confirmed driver for challan={} by={}", saved.getChallanNo(), currentUserProvider.currentEmailOrNull());
-        return trafficFineMapper.toResponse(saved, List.of());
+        return trafficFineMapper.toResponse(saved, suggestedPerson(saved), List.of());
     }
 
     @Transactional
@@ -184,12 +177,34 @@ public class TrafficFineService {
             fine.setPaidOn(request.paidOn() != null ? request.paidOn() : FleetTimeUtils.today());
         }
         if (request.note() != null && !request.note().isBlank()) {
-            fine.setConfirmNote(request.note().trim());
+            // Keep the note written when the driver was confirmed: it explains who was driving and why.
+            String paymentNote = "Payment: " + request.note().trim();
+            fine.setConfirmNote(fine.getConfirmNote() == null
+                ? paymentNote
+                : fine.getConfirmNote() + " | " + paymentNote);
         }
 
         TrafficFine saved = trafficFineRepository.save(fine);
         log.info("Updated fine payment challan={} status={}", saved.getChallanNo(), saved.getPaymentStatus());
-        return trafficFineMapper.toResponse(saved, List.of());
+        return trafficFineMapper.toResponse(saved, suggestedPerson(saved), List.of());
+    }
+
+    /**
+     * Who had the vehicle according to the usage log. Only a suggestion: staff confirm the driver.
+     */
+    private String suggestedPerson(TrafficFine fine) {
+        String driver = lessonDriver(fine);
+        if (driver != null || fine.getUsageLogId() == null) {
+            return driver;
+        }
+        return usageLogService.findOtherDriverName(fine.getUsageLogId());
+    }
+
+    private static String lessonDriver(TrafficFine fine) {
+        if (fine.getLearnerName() != null && fine.getInstructorName() != null) {
+            return fine.getLearnerName() + " (learner) with " + fine.getInstructorName() + " (instructor)";
+        }
+        return fine.getLearnerName() != null ? fine.getLearnerName() : fine.getInstructorName();
     }
 
     private TrafficFine findEntity(UUID fineId) {

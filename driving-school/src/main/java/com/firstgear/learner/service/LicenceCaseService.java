@@ -28,10 +28,21 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LicenceCaseService {
+
+    private static final Set<LicenceStage> STAGES_BEFORE_LL_ISSUED = EnumSet.of(
+            LicenceStage.DOCS_PENDING,
+            LicenceStage.DOCS_COLLECTED,
+            LicenceStage.LL_APPLIED,
+            LicenceStage.LL_TEST_BOOKED,
+            LicenceStage.LL_EXPIRED,
+            LicenceStage.RETEST_NEEDED
+    );
 
     private final LicenceCaseRepository licenceCaseRepository;
     private final LicenceStageLogRepository stageLogRepository;
@@ -82,7 +93,9 @@ public class LicenceCaseService {
         if (req.llNumber() != null) {
             lc.setLlNumber(trimOrNull(req.llNumber()));
         }
-        if (req.llIssuedOn() != null) {
+        // Recalculate only for a new issue date, so that resending it does not undo an expiry corrected by staff.
+        boolean newIssueDate = req.llIssuedOn() != null && !req.llIssuedOn().equals(lc.getLlIssuedOn());
+        if (newIssueDate) {
             lc.setLlIssuedOn(req.llIssuedOn());
             int waitDays = settingService.getInt("ll_wait_days", 30);
             int validMonths = settingService.getInt("ll_valid_months", 6);
@@ -91,10 +104,10 @@ public class LicenceCaseService {
             lc.setLlExpiresOn(req.llExpiresOn() != null
                     ? req.llExpiresOn()
                     : req.llIssuedOn().plusMonths(validMonths));
-            if (req.stage() == null && (lc.getStage() == LicenceStage.DOCS_PENDING
-                    || lc.getStage() == LicenceStage.DOCS_COLLECTED
-                    || lc.getStage() == LicenceStage.LL_APPLIED
-                    || lc.getStage() == LicenceStage.LL_TEST_BOOKED)) {
+            // LL_EXPIRED and RETEST_NEEDED are included: a newly issued licence reopens the case, and the reminder job
+            // skips expired cases, so leaving the stage unchanged would let the new licence run out unnoticed.
+            if (req.stage() == null && STAGES_BEFORE_LL_ISSUED.contains(lc.getStage())
+                    && !lc.getLlExpiresOn().isBefore(BusinessTime.today())) {
                 lc.setStage(LicenceStage.LL_ISSUED);
             }
         } else if (req.llExpiresOn() != null) {

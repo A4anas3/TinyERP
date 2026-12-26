@@ -14,6 +14,8 @@ public interface FileStorageService {
 
     StoredFileContent loadByToken(String token);
 
+    void claimUpload(String filePath, String category, String usedBy);
+
     void validateFileMetadata(String mimeType, long sizeBytes);
 
     record StoredFileContent(String filePath, String mimeType, String fileName, byte[] bytes) {

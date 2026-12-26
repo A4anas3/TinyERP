@@ -9,7 +9,7 @@ import java.util.HexFormat;
 
 /**
  * Generates high-entropy URL-safe tokens and hashes them with SHA-256.
- * Raw one-time tokens are never persisted or logged.
+ * Raw one-time tokens are never logged, and persisted only inside the outgoing message that delivers the link.
  */
 public final class TokenHashUtil {
 
