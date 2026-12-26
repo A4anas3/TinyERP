@@ -27,4 +27,8 @@ RUN mkdir -p /app/store/telegram
 
 EXPOSE 8080
 
+# Healthy = the bridge and its database work. It stays healthy while waiting for the QR scan.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/health" >/dev/null || exit 1
+
 CMD ["/app/whatsapp-bridge"]

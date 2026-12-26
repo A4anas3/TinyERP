@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from tinyerp.core.persistence.chat_history import persist_conversation_history_job
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,8 @@ class ChatHistoryQueue:
         except Exception as exc:
             logger.debug("[ChatHistoryQueue] Direct memory extraction fallback (%s).", type(exc).__name__)
 
-    async def enqueue(self, job_type: str, payload: Dict[str, Any]) -> None:
+    async def enqueue(self, job_type: str, payload: Dict[str, Any], *, job_id: Optional[str] = None) -> None:
+        """`job_id` identifies the job in logs; chat history itself is written idempotently per run."""
         if job_type == "chat_history":
             await self.enqueue_chat_history(payload)
         else:

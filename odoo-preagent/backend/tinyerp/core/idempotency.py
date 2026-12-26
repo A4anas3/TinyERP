@@ -1,4 +1,4 @@
-"""Owner-scoped submission IDs for both engines. Local fallback assumes one worker."""
+"""Owner-scoped submission IDs. Local fallback assumes one worker."""
 
 import asyncio
 import hashlib
@@ -7,7 +7,7 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
-from typing import Annotated, Literal
+from typing import Annotated
 from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
@@ -50,34 +50,27 @@ async def reserve_submission(
     validate,
     redis_factory,
     *,
-    engine: Literal["low", "high"] = "low",
     execution_mode: str | None = None,
 ):
     """Return (run_id, should_launch). Only the winner of SET NX dispatches the run."""
-    prefix = "strands_" if engine == "high" else "run_"
-    if not req.request_id:
-        await validate(user_id)
+    prefix = "strands_"
+    if not req.submission_id:
+        validate()
         return prefix + uuid.uuid4().hex[:12], True
 
-    key = f"{engine}:request:" + _digest(
-        [tenant_id, user_id, req.conversation_id or "default", req.request_id]
+    key = "strands:request:" + _digest(
+        [tenant_id, user_id, req.conversation_id or "default", req.submission_id]
     )
     inputs = {
         "prompt": req.prompt,
         "agent": req.target_agent,
         "mode": req.task_mode,
-        "images": req.images if req.images is not None else req.photos,
+        "images": req.images,
+        "execution_mode": execution_mode,
     }
-    if engine == "high":
-        inputs["execution_mode"] = execution_mode
-    else:
-        inputs["direct"] = req.force_direct  # Preserve fingerprints for existing Low reservations.
     fingerprint = _digest(inputs)
     cfg = agent_settings.runtime
-    timeout = cfg.run_timeout_seconds
-    if engine != "high":
-        timeout = max(timeout, cfg.document_timeout_seconds)
-    ttl = max(cfg.request_dedup_ttl_seconds, int(timeout) + 30)
+    ttl = max(cfg.request_dedup_ttl_seconds, int(cfg.run_timeout_seconds) + 30)
     async with _locks.setdefault((asyncio.get_running_loop(), key), asyncio.Lock()):
         existing = _cached(key)
         if existing:
@@ -88,18 +81,19 @@ async def reserve_submission(
             if redis is not None:
                 existing = await redis.get(key)
         except Exception as exc:
-            logger.warning("%s request lookup unavailable (%s)", engine, type(exc).__name__)
+            logger.debug("Request lookup unavailable (%s)", type(exc).__name__)
+            redis = None
         if existing:
             return _match(existing, fingerprint, prefix), False
 
-        await validate(user_id)
+        validate()
         run_id = prefix + uuid.uuid4().hex[:12]
         value = fingerprint + ":" + run_id
         if redis is not None:
             try:
                 claimed = await redis.set(key, value, nx=True, ex=ttl)
             except Exception as exc:
-                logger.warning("%s request reservation using process cache (%s)", engine, type(exc).__name__)
+                logger.warning("Request reservation using process cache (%s)", type(exc).__name__)
             else:
                 if not claimed:
                     # Redis confirmed a different writer won. A failed lookup must never launch another run.

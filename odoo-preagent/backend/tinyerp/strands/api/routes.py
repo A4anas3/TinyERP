@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from security.jwt_auth import get_current_user, get_current_user_payload
+from security.jwt_auth import get_current_user, get_current_user_payload, require_school_role
 from tinyerp.core.auth_context import normalize_jwt
 from tinyerp.core.database.redis import get_redis_client
 from tinyerp.core.idempotency import SubmissionId, reserve_submission
@@ -25,7 +25,11 @@ from tinyerp.strands.agents.orchestrator import StrandsRunRecord, strands_engine
 from tinyerp.strands.memory import resolve_tenant_id
 
 logger = logging.getLogger(__name__)
-api_routes = APIRouter(prefix="/tinyerp", tags=["TinyERP Copilot"])
+api_routes = APIRouter(
+    prefix="/tinyerp",
+    tags=["TinyAI"],
+    dependencies=[Depends(require_school_role)],
+)
 
 
 class CreateRunRequest(BaseModel):
@@ -57,11 +61,6 @@ def _get_authorized_run(run_id: str, user_id: str, tenant_id: str) -> StrandsRun
     return rec
 
 
-@api_routes.get("/health")
-async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "tinyerp-copilot"}
-
-
 @api_routes.get("/runs/agents")
 async def list_agents(_: str = Depends(get_current_user)) -> List[Dict[str, Any]]:
     return [
@@ -91,7 +90,7 @@ async def create_run(
             raise HTTPException(status_code=400, detail=f"Unknown specialist '{req.target_agent}'.")
 
     run_id, launch = await reserve_submission(
-        req, tenant_id, user_id, _validate, get_redis_client, engine="high", execution_mode=effective_mode,
+        req, tenant_id, user_id, _validate, get_redis_client, execution_mode=effective_mode,
     )
     if not launch:
         original = _get_authorized_run(run_id, user_id, tenant_id)
@@ -146,7 +145,7 @@ async def get_run_status(
         "status": rec.status,
         "mode": rec.mode,
         "conversation_id": rec.conversation_id,
-        "final_text": rec.final_text,
+        "final_text": rec.final_response,
         "error_message": rec.error_message,
         "total_tokens": rec.total_tokens,
         "pdf_meta": rec.pdf_meta,
@@ -192,8 +191,8 @@ async def cancel_run(
     claims: dict = Depends(get_current_user_payload),
 ):
     rec = _get_authorized_run(run_id, user_id, resolve_tenant_id(claims))
-    cancelled = strands_engine.cancel_run(rec.run_id)
-    return {"run_id": rec.run_id, "cancelled": cancelled, "status": rec.status}
+    await strands_engine.cancel(rec)
+    return {"run_id": rec.run_id, "cancelled": rec.cancel_signal.is_set(), "status": rec.status}
 
 
 @api_routes.get("/runs/{run_id}/pdf")

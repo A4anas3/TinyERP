@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+import httpx
+from openai import APIConnectionError, AuthenticationError, NotFoundError
 from strands.models.openai import OpenAIModel
 
 from tinyerp.strands.config.settings import StrandsEngineSettings, get_strands_settings
@@ -18,6 +20,28 @@ def resolve_litellm_proxy_key() -> str:
         or os.getenv("LITELLM_MASTER_KEY")
         or "sk-litellm-master-key"
     ).strip()
+
+
+async def model_proxy_reachable() -> bool:
+    """True if the LiteLLM proxy answers HTTP at all. Does not prove the provider key works."""
+    base = (os.getenv("LITELLM_PROXY_URL") or get_strands_settings().model.base_url).strip().rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            await client.get(f"{base}/models")
+        return True
+    except httpx.HTTPError:
+        return False
+
+
+def is_model_unavailable(exc: Optional[BaseException]) -> bool:
+    """True when the LiteLLM proxy or its model/key is the cause, i.e. an operator must fix setup."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (APIConnectionError, AuthenticationError, NotFoundError)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def build_strands_litellm_model(

@@ -21,6 +21,7 @@ import {
   Receipt,
   Search,
   Settings,
+  Sparkles,
   UserCheck,
   Users,
   Wallet,
@@ -82,6 +83,8 @@ function NavIcon({ name, className }) {
       return <BarChart3 {...props} />;
     case 'settings':
       return <Settings {...props} />;
+    case 'sparkles':
+      return <Sparkles {...props} />;
     case 'baby':
       return <Baby {...props} />;
     case 'clock':
@@ -262,7 +265,9 @@ function buildBreadcrumbs(pathname) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(seg);
     const label = isUuid
       ? 'Record'
-      : seg.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      : seg === 'tinyai'
+        ? 'TinyAI'
+        : seg.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     crumbs.push(i < segments.length - 1 ? { label, to: acc } : { label });
   }
   return crumbs;

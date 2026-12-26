@@ -16,12 +16,19 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from security.jwt_auth import extract_roles, get_auth_config, get_current_user_payload, is_admin_payload
+from security.jwt_auth import (
+    extract_roles,
+    get_auth_config,
+    get_current_user_payload,
+    is_admin_payload,
+    require_school_role,
+)
 from security.tenant import resolve_tenant_id
+from tinyerp.core.auth_context import caller_auth_context, normalize_jwt
 from tinyerp.erp.store import erp_store, load_erp_tools_config
+from tinyerp.strands.tools import ERP_TOOLS, resolve_strands_tools
 
 logger = logging.getLogger(__name__)
 a2a_router = APIRouter(tags=["A2A Protocol"])
@@ -49,7 +56,7 @@ def build_agent_card() -> Dict[str, Any]:
             "id": tool_id,
             "name": tool_id.replace("_", " ").title(),
             "description": meta.get("description", ""),
-            "tags": [meta.get("category", "erp"), "read-only" if meta.get("read_only", True) else "two-phase-write"],
+            "tags": [meta.get("category", "erp"), "read-only" if meta.get("read_only", True) else "write"],
             "requiredRoles": [str(r).upper() for r in (meta.get("roles") or ["USER"])],
             "inputModes": ["text", "json"],
             "outputModes": ["text", "json"],
@@ -72,16 +79,16 @@ def build_agent_card() -> Dict[str, Any]:
         logger.debug("[A2A] Strands specialists not loaded into card: %s", exc)
 
     return {
-        "name": a2a_meta.get("agent_name", "TinyERP Copilot"),
+        "name": a2a_meta.get("agent_name", "TinyAI"),
         "description": a2a_meta.get(
             "description",
-            "Multi-agent ERP assistant for customer orders, purchase orders, invoices, inventory alerts, and KPI reporting.",
+            "Read-only TinyERP assistant for learners, schedule, fleet and finance.",
         ),
         "url": f"{public_url}/a2a",
         "version": str(tool_cfg.get("version", "1.0.0")),
         "protocolVersion": str(a2a_meta.get("protocol_version", "0.2.1")),
         "provider": {
-            "organization": "TinyERP Copilot (Odoo x FLUX)",
+            "organization": "TinyERP",
             "url": public_url,
         },
         "capabilities": {
@@ -118,60 +125,63 @@ def _extract_prompt_text(body: Dict[str, Any]) -> str:
     return ""
 
 
+# First match wins. Anything else must name a skill explicitly.
+_PROMPT_SKILLS = (
+    (("dues", "owe", "overdue", "outstanding"), "erp_list_dues"),
+    (("invoice", "bill"), "erp_list_invoices"),
+    (("payment",), "erp_list_payments"),
+    (("breakdown",), "erp_list_breakdowns"),
+    (("fine", "challan"), "erp_list_fines"),
+    (("fleet", "vehicle", "car status"), "erp_get_fleet_overview"),
+    (("timetable", "schedule", "lesson"), "erp_get_timetable"),
+    (("licence", "license"), "erp_list_licence_cases"),
+    (("enquir",), "erp_list_enquiries"),
+    (("learner", "student"), "erp_list_learners"),
+    (("kpi", "income", "revenue", "dashboard"), "erp_get_business_dashboard"),
+)
+
+
+def _resolve_skill(skill: Optional[str], prompt: str) -> str:
+    if skill:
+        if skill not in ERP_TOOLS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown skill '{skill}'.")
+        return skill
+    low = prompt.lower()
+    for words, name in _PROMPT_SKILLS:
+        if any(word in low for word in words):
+            return name
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Could not match this prompt to a skill. Send 'skill' with an id from /.well-known/agent.json.",
+    )
+
+
 async def _execute_delegated_skill(
     *,
     skill: Optional[str],
     prompt: str,
+    arguments: Dict[str, Any],
     claims: Dict[str, Any],
+    token: Optional[str],
 ) -> Dict[str, Any]:
-    """Execute deterministic ERP skills immediately for fast, reliable A2A responses."""
-    user_id = str(claims.get("sub") or "")
-    email = str(claims.get("email") or "").lower()
-    tenant_id = resolve_tenant_id(claims)
-    is_admin = is_admin_payload(claims)
-    roles = extract_roles(claims)
-    low_prompt = (prompt or "").lower()
-    target_skill = (skill or "").strip().lower()
-
-    if target_skill in {"erp_get_kpi_snapshot", "kpi", "kpi_snapshot"} or "kpi" in low_prompt:
-        if not (is_admin or (roles & {"finance", "manager"})):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Forbidden: ADMIN, finance, or manager role required for KPI snapshot.",
-            )
-        data = await erp_store.compute_kpi_snapshot(tenant_id=tenant_id)
-        summary = f"KPI Snapshot ({data['period']}): {data['total_orders']} orders, {len(data['kpis'])} metrics computed."
-        return {"skill": "erp_get_kpi_snapshot", "summary": summary, "data": data}
-
-    if target_skill in {"erp_get_po_summary", "po", "purchase_orders"} or "purchase order" in low_prompt or " po" in low_prompt:
-        items = await erp_store.list_purchase_orders(tenant_id=tenant_id, status="all", limit=20)
-        pending = [p for p in items if p.get("status") == "pending_approval"]
-        total = round(sum(float(p.get("amount", 0.0)) for p in pending), 2)
-        summary = f"Found {len(items)} purchase orders ({len(pending)} pending approval, total INR {total:,.2f})."
-        return {"skill": "erp_get_po_summary", "summary": summary, "data": {"items": items, "pending_count": len(pending), "pending_total": total}}
-
-    if target_skill in {"erp_get_invoice_status", "invoices", "invoice"} or "invoice" in low_prompt:
-        items = await erp_store.list_invoices(tenant_id=tenant_id, limit=25)
-        overdue = [i for i in items if i.get("status") == "overdue"]
-        summary = f"Found {len(items)} invoices ({len(overdue)} overdue)."
-        return {"skill": "erp_get_invoice_status", "summary": summary, "data": {"items": items, "overdue_count": len(overdue)}}
-
-    if target_skill in {"erp_get_inventory_alerts", "inventory", "stock"} or "stock" in low_prompt or "inventory" in low_prompt:
-        alerts = await erp_store.list_inventory_alerts(tenant_id=tenant_id)
-        critical = [a for a in alerts if a.get("severity") == "critical"]
-        summary = f"Found {len(alerts)} inventory alerts ({len(critical)} critical)."
-        return {"skill": "erp_get_inventory_alerts", "summary": summary, "data": {"alerts": alerts, "critical_count": len(critical)}}
-
-    # Default: customer-scoped orders lookup
-    orders = await erp_store.list_orders(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        user_email=email,
-        is_admin=is_admin,
-        limit=25,
-    )
-    summary = f"Found {len(orders)} orders accessible to {email or user_id}."
-    return {"skill": "erp_get_customer_orders", "summary": summary, "data": {"orders": orders, "total": len(orders)}}
+    """Run one read-only ERP tool as the caller. No language model is involved."""
+    name = _resolve_skill(skill, prompt)
+    fn = resolve_strands_tools([name])
+    if not fn:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Skill '{name}' is disabled.")
+    try:
+        with caller_auth_context(claims=claims, token=token):
+            raw = await fn[0](**arguments)
+    except TypeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid arguments for '{name}'.") from exc
+    result = raw if isinstance(raw, dict) else json.loads(raw)
+    if "error" in result:
+        raise HTTPException(status_code=int(result.get("status_code") or 502), detail=result["error"])
+    data = result["data"]
+    count = data.get("totalItems") if isinstance(data, dict) else len(data) if isinstance(data, list) else None
+    label = name.removeprefix("erp_").replace("_", " ").capitalize()
+    summary = f"{label}: {count} record(s)." if count is not None else f"{label}: done."
+    return {"skill": name, "summary": summary, "data": data}
 
 
 @a2a_router.get("/.well-known/agent.json")
@@ -183,7 +193,8 @@ async def get_agent_card() -> Dict[str, Any]:
 @a2a_router.post("/a2a")
 async def handle_a2a_request(
     body: Dict[str, Any],
-    claims: dict = Depends(get_current_user_payload),
+    request: Request,
+    claims: dict = Depends(require_school_role),
 ) -> Dict[str, Any]:
     """
     Handle A2A task delegation with odoo-Auth RS256 Bearer JWT verification.
@@ -224,7 +235,16 @@ async def handle_a2a_request(
             detail="Provide 'prompt', 'task', 'skill', or JSON-RPC params.message.parts.",
         )
 
-    outcome = await _execute_delegated_skill(skill=skill, prompt=prompt, claims=claims)
+    arguments = body.get("arguments") or params.get("arguments") or {}
+    if not isinstance(arguments, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="'arguments' must be an object.")
+    outcome = await _execute_delegated_skill(
+        skill=skill,
+        prompt=prompt,
+        arguments=arguments,
+        claims=claims,
+        token=normalize_jwt(request.headers.get("authorization")),
+    )
     task_id = str(params.get("id") or body.get("task_id") or f"a2a_{uuid.uuid4().hex[:12]}")
     now = _now_iso()
 

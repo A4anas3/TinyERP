@@ -1,0 +1,289 @@
+"""TinyAI against a mocked TinyERP: tools, roles, privacy, full runs and A2A."""
+
+from __future__ import annotations
+
+import functools
+import json
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from openai import APIConnectionError
+from strands.models import Model
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+import main
+from security.jwt_auth import get_current_user_payload
+from tinyerp.core.auth_context import caller_auth_context
+from tinyerp.erp import client as erp_client
+from tinyerp.erp.store import load_erp_tools_config
+from tinyerp.strands.agents import orchestrator
+from tinyerp.strands.config.settings import get_strands_settings
+from tinyerp.strands.memory import session_memory
+from tinyerp.strands.tools import resolve_strands_tools
+from tinyerp.strands.tools.erp_tools import ERP_TOOLS
+
+OWNER = {"sub": "u-owner", "email": "owner@example.test", "roles": ["OWNER"]}
+STAFF = {"sub": "u-staff", "email": "staff@example.test", "roles": ["STAFF"]}
+LEARNER = {"sub": "u-learner", "email": "learner@example.test", "roles": ["LEARNER"]}
+LEARNER_ID = "4f9022cd-751f-41c4-a967-67a3ebc4dec8"
+OWNER_ONLY = {"erp_get_business_dashboard", "erp_get_report"}
+
+
+@pytest.fixture
+def erp(monkeypatch):
+    """Record ERP requests and answer them with a configurable response."""
+    state = {"requests": [], "status": 200, "body": {"items": [{"learnerName": "Asha"}], "totalItems": 31}}
+
+    def handler(request):
+        state["requests"].append(request)
+        if state["status"] == "offline":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(state["status"], json=state["body"])
+
+    monkeypatch.setattr(
+        erp_client.httpx, "AsyncClient",
+        functools.partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+    )
+    return state
+
+
+async def call(name, claims=STAFF, token="user-jwt", **kwargs):
+    with caller_auth_context(claims=claims, token=token):
+        raw = await ERP_TOOLS[name](**kwargs)
+    return raw if isinstance(raw, dict) else json.loads(raw)
+
+
+# ── Tools ────────────────────────────────────────────────────────────────────
+
+def test_registry_agents_and_code_agree_and_are_read_only():
+    config = load_erp_tools_config()["tools"]
+    assert set(config) == set(ERP_TOOLS)
+    assert all(meta["read_only"] for meta in config.values())
+    assert {name for name, meta in config.items() if meta["roles"] == ["owner"]} == OWNER_ONLY
+    settings = get_strands_settings()
+    used = set(settings.orchestrator.tools)
+    for spec in settings.specialists.values():
+        used |= set(spec.tools)
+    assert used == set(ERP_TOOLS)  # no web search, PDF or write tool can see school data
+
+
+def test_disabled_tool_is_not_given_to_agents(monkeypatch):
+    monkeypatch.setattr(
+        "tinyerp.strands.tools.load_erp_tools_config", lambda: {"tools": {"erp_list_dues": {"enabled": False}}}
+    )
+    names = [t.tool_name for t in resolve_strands_tools(["erp_list_dues", "erp_list_courses"])]
+    assert names == ["erp_list_courses"]
+
+
+@pytest.mark.asyncio
+async def test_tool_forwards_the_callers_token_and_filters(erp):
+    result = await call("erp_list_lessons", from_date="2026-12-26", learner_id=LEARNER_ID, size=500)
+    assert result["data"]["totalItems"] == 31
+    request = erp["requests"][0]
+    assert request.method == "GET"
+    assert request.headers["authorization"] == "Bearer user-jwt"
+    assert dict(request.url.params) == {
+        "fromDate": "2026-12-26", "learnerId": LEARNER_ID, "page": "0", "size": "50",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claims, name, allowed", [
+    (OWNER, "erp_get_business_dashboard", True),
+    (STAFF, "erp_get_business_dashboard", False),
+    (STAFF, "erp_list_dues", True),
+    (LEARNER, "erp_list_dues", False),
+    ({"sub": "u-admin", "roles": ["ADMIN"]}, "erp_list_dues", False),
+])
+async def test_role_matrix(erp, claims, name, allowed):
+    result = await call(name, claims=claims)
+    assert ("data" in result) is allowed
+    assert len(erp["requests"]) == int(allowed)
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_call_never_reaches_erp(erp):
+    raw = await ERP_TOOLS["erp_list_dues"]()
+    assert raw["status_code"] == 401
+    assert erp["requests"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, kwargs", [
+    ("erp_get_learner", {"learner_id": "../../payroll"}),
+    ("erp_get_timetable", {"day": "tomorrow"}),
+    ("erp_find_free_slots", {"from_date": "2026-12-26", "to_date": "2026-12-27"}),
+    ("erp_search_people", {"query": " a "}),
+])
+async def test_bad_arguments_are_rejected_before_the_call(erp, name, kwargs):
+    assert (await call(name, **kwargs))["status_code"] == 400
+    assert erp["requests"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, expected", [(401, 401), (403, 403), (404, 404), (500, 500), ("offline", 503)])
+async def test_erp_failures_become_clear_errors_without_internals(erp, status, expected):
+    erp["status"], erp["body"] = status, {"message": "SQL state 42P01 at line 3"}
+    result = await call("erp_list_dues")
+    assert result["status_code"] == expected
+    assert "SQL" not in result["error"]
+
+
+def test_compact_hides_private_fields_converts_time_and_flags_truncation():
+    out = erp_client.compact({
+        "fullName": "Asha", "phone": "98", "dateOfBirth": "2001-01-01", "address": "Pune", "llNumber": "X",
+        "photoDownloadUrl": "http://x", "version": 3, "feeDue": 0, "email": None,
+        "fromAt": "2026-12-26T20:30:00Z", "rows": list(range(60)),
+    })
+    assert set(out) == {"fullName", "phone", "feeDue", "fromAt", "rows"}
+    assert out["fromAt"] == "2026-12-27 02:00 IST"
+    assert len(out["rows"]) == 51 and out["rows"][-1] == {"truncated": True, "shown": 50, "total": 60}
+
+
+# ── Full agent runs ──────────────────────────────────────────────────────────
+
+class ScriptedModel(Model):
+    """Calls one tool, then answers with what the tool returned."""
+
+    def __init__(self, tool_name="erp_list_dues", tool_input=None, error=None):
+        self.tool_name, self.tool_input, self.error = tool_name, tool_input or {}, error
+
+    def update_config(self, **_):
+        pass
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, *_args, **_kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **_):
+        if self.error:
+            raise self.error
+        results = [b["toolResult"] for b in messages[-1]["content"] if "toolResult" in b]
+        offered = {spec["name"] for spec in tool_specs or []}
+        yield {"messageStart": {"role": "assistant"}}
+        if not results and self.tool_name in offered:
+            yield {"contentBlockStart": {"start": {"toolUse": {"name": self.tool_name, "toolUseId": "t1"}}}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(self.tool_input)}}}}
+            reason = "tool_use"
+        else:
+            text = results[0]["content"][0]["text"] if results else "no tool"
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": f"ANSWER {text}"}}}
+            reason = "end_turn"
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": reason}}
+
+
+@pytest.fixture
+def api(erp, monkeypatch, tmp_path):
+    """HTTP client with a scripted model and a chosen caller."""
+    state = {"claims": STAFF, "model": ScriptedModel()}
+    for module in (orchestrator, session_memory):
+        monkeypatch.setattr(module, "build_strands_litellm_model", lambda **_: state["model"])
+    monkeypatch.setattr(orchestrator.strands_engine.settings.memory, "session_storage_dir", str(tmp_path))
+    main.app.dependency_overrides[get_current_user_payload] = lambda: state["claims"]
+    with TestClient(main.app, headers={"Authorization": "Bearer user-jwt"}) as client:
+        state["client"] = client
+        yield state
+    main.app.dependency_overrides.clear()
+
+
+def finish(client, run_id):
+    for _ in range(200):
+        run = client.get(f"/tinyerp/runs/{run_id}").json()
+        if run["status"] in ("completed", "failed", "cancelled"):
+            return run
+        time.sleep(0.05)
+    raise AssertionError("run did not finish")
+
+
+@pytest.mark.parametrize("mode", [None, "single", "agents_as_tools"])
+def test_run_reads_live_erp_data_as_the_caller(api, erp, mode):
+    client = api["client"]
+    started = client.post("/tinyerp/runs", json={"prompt": "Who owes money?", "mode": mode, "conversation_id": "c"})
+    assert started.status_code == 202, started.text
+    run = finish(client, started.json()["run_id"])
+    assert run["status"] == "completed", run
+    assert "Asha" in run["final_text"]
+    assert erp["requests"][0].url.path == "/api/v1/dues"
+    assert erp["requests"][0].headers["authorization"] == "Bearer user-jwt"
+
+    events = client.get(f"/tinyerp/runs/{run['run_id']}/events").text
+    assert "event: task.progress" in events and "event: assistant.message" in events
+    assert events.rstrip().split("event: ")[-1].startswith("run.completed")
+
+
+def test_specialist_mode_delegates(api, erp):
+    api["model"] = ScriptedModel("ask_finance_analyst", {"task": "dues"})
+    client = api["client"]
+    started = client.post("/tinyerp/runs", json={"prompt": "dues", "mode": "agents_as_tools"})
+    assert finish(client, started.json()["run_id"])["status"] == "completed"
+
+
+def test_repeated_submission_reuses_the_run_and_rejects_changed_input(api):
+    client = api["client"]
+    body = {"prompt": "Who owes money?", "submission_id": f"s-{time.time_ns()}"}
+    first = client.post("/tinyerp/runs", json=body).json()["run_id"]
+    assert client.post("/tinyerp/runs", json=body).json()["run_id"] == first
+    assert client.post("/tinyerp/runs", json={**body, "prompt": "Other"}).status_code == 409
+
+
+def test_only_owner_and_staff_and_only_own_runs(api):
+    client = api["client"]
+    run_id = client.post("/tinyerp/runs", json={"prompt": "dues"}).json()["run_id"]
+    finish(client, run_id)
+    api["claims"] = OWNER
+    assert client.get(f"/tinyerp/runs/{run_id}").status_code == 404
+    api["claims"] = LEARNER
+    assert client.post("/tinyerp/runs", json={"prompt": "dues"}).status_code == 403
+
+
+def test_cancel_endpoint_responds(api):
+    client = api["client"]
+    run_id = client.post("/tinyerp/runs", json={"prompt": "dues"}).json()["run_id"]
+    assert client.post(f"/tinyerp/runs/{run_id}/cancel").status_code == 200
+    assert finish(client, run_id)["status"] in ("cancelled", "completed")
+
+
+def test_missing_model_gives_a_setup_message(api):
+    api["model"] = ScriptedModel(error=APIConnectionError(request=httpx.Request("POST", "http://llm")))
+    client = api["client"]
+    run = finish(client, client.post("/tinyerp/runs", json={"prompt": "dues"}).json()["run_id"])
+    assert run["status"] == "failed"
+    assert "language model is not available" in run["error_message"]
+
+
+# ── A2A and health ───────────────────────────────────────────────────────────
+
+def test_a2a_uses_live_erp_and_role_rules(api, erp):
+    client = api["client"]
+    rpc = client.post("/a2a", json={
+        "jsonrpc": "2.0", "id": "1", "method": "message/send",
+        "params": {"message": {"role": "user", "parts": [{"text": "Which learners have dues?"}]}},
+    }).json()["result"]
+    assert rpc["metadata"]["skill"] == "erp_list_dues"
+    assert rpc["artifacts"][0]["parts"][1]["data"]["totalItems"] == 31
+    assert client.get(f"/a2a/tasks/{rpc['id']}").status_code == 200
+
+    assert client.post("/a2a", json={"skill": "erp_get_report", "arguments": {"report": "GST"}}).status_code == 403
+    assert client.post("/a2a", json={"skill": "erp_list_dues", "arguments": {"nope": 1}}).status_code == 400
+    assert client.post("/a2a", json={"skill": "erp_delete_everything"}).status_code == 400
+    assert client.post("/a2a", json={"prompt": "xyzzy"}).status_code == 400
+
+
+def test_health_reports_dependencies_without_failing(api, erp):
+    assert api["client"].get("/health").json()["dependencies"] == {"erp": "up", "llm": "up"}
+    erp["status"] = "offline"
+    response = api["client"].get("/health")
+    assert response.status_code == 200
+    assert response.json()["dependencies"] == {"erp": "down", "llm": "down"}

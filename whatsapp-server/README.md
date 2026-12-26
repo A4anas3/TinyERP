@@ -61,10 +61,12 @@ One server, two networks, zero copy-paste. Your agents talk to real chats; every
 ```bash
 git clone https://github.com/A4anas3/whatsapp-server.git
 cd whatsapp-server
+cp .env.example .env            # set BRIDGE_API_KEY (openssl rand -hex 32)
 docker compose up -d --build
+curl http://localhost:8080/health
 ```
 
-Then open **http://localhost:8080** and scan the QR code with WhatsApp (Linked Devices). The bridge stays logged in across restarts; the session lives in `./store` (gitignored, never committed).
+Then open **http://localhost:8080**. When the browser asks for a login, leave the user name blank (or type anything) and use `BRIDGE_API_KEY` as the password. Scan the QR code with WhatsApp (Linked Devices). The bridge stays logged in across restarts; the session lives in `./store` (gitignored, never committed).
 
 For Telegram, copy the example env and fill in your own API credentials from https://my.telegram.org/apps:
 
@@ -72,6 +74,22 @@ For Telegram, copy the example env and fill in your own API credentials from htt
 cp telegram-mcp-server/.env.example telegram-mcp-server/.env
 # edit .env: TELEGRAM_API_ID, TELEGRAM_API_HASH
 ```
+
+---
+
+## Use with TinyERP
+
+The TinyERP root `docker-compose.yml` runs this bridge as the `whatsapp` service, so ERP notifications go out on WhatsApp.
+
+1. In the root `.env` set `WHATSAPP_BRIDGE_URL=http://whatsapp:8080` and `WHATSAPP_BRIDGE_API_KEY=$(openssl rand -hex 32)` (paste the generated value).
+2. Run `docker compose --profile whatsapp up -d --build`.
+3. Open `http://localhost:8080`, use the key as the password, and scan the QR code with the school's phone.
+
+If the QR code expires before you scan it, press **Generate Fresh QR** on the page or call `POST /api/auth/relogin`.
+
+On a remote server, reach the page through a tunnel: `ssh -L 8080:127.0.0.1:8080 <server>`.
+
+This uses WhatsApp's linked-device protocol, not the official Business API. WhatsApp may block numbers that send bulk or unwanted messages. Use a separate number and message only people who agreed to it.
 
 ---
 
@@ -196,20 +214,23 @@ Add this repo as a custom MCP server in Muse: stdio transport, command `python`,
 Don't want MCP at all? Talk to the Go bridge directly — plain HTTP on `:8080`:
 
 ```bash
+# Every /api call needs the key when BRIDGE_API_KEY is set
 # Send a message
 curl -X POST http://localhost:8080/api/send \
+  -H "X-API-Key: $BRIDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"recipient": "919876543210", "message": "Hello from the bridge"}'
 
 # Forward a stored message (manual — you choose source and target)
 curl -X POST http://localhost:8080/api/message/forward \
+  -H "X-API-Key: $BRIDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"source_chat_jid": "120363000000000000@newsletter",
        "message_id": "A5DA5FE03C13F22643E73C7D55479B3F",
        "target_jid": "120363000000000000@g.us"}'
 
 # Connection status
-curl http://localhost:8080/api/auth/status
+curl -H "X-API-Key: $BRIDGE_API_KEY" http://localhost:8080/api/auth/status
 ```
 
 See [Bridge REST API](#bridge-rest-api) for the full endpoint list.
@@ -279,6 +300,7 @@ Base URL: `http://localhost:8080` (or `$PORT`).
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
+| `/health` | GET | Health check, no key needed. 503 when the message store fails |
 | `/` | GET | Login UI (QR + status) |
 | `/qr` | GET | QR pairing view |
 | `/api/auth/status` | GET | Connection status |
@@ -315,6 +337,7 @@ Base URL: `http://localhost:8080` (or `$PORT`).
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | Bridge HTTP port |
+| `BRIDGE_API_KEY` | — | Key for the QR page and every API call (`X-API-Key` header). **Without it the bridge is open to anyone who can reach the port.** Give the Python tools the same value |
 | `QR_MODE` | `http` | QR delivery mode for the bridge |
 | `WHATSAPP_BRIDGE_URL` / `WHATSAPP_API_BASE_URL` | `http://localhost:8080` | Bridge URL for the Python tools |
 | `TELEGRAM_API_ID` | — | Telegram API id from https://my.telegram.org/apps |
@@ -348,7 +371,7 @@ docker compose down             # stop (store/ is kept)
 - **Your sessions stay yours.** WhatsApp and Telegram sessions live only in `./store` on your machine. Nothing in this repo phones home, and no credentials are in git — `.env`, `store/`, `*.db`, and `*.session` are all gitignored.
 - **Secrets go in environment variables**, never in code or commits.
 - **Forwarding is manual.** No message is ever forwarded automatically — every forward is an explicit tool call with a source and a target you choose.
-- **The bridge listens on localhost by default.** If you expose `:8080` or the MCP HTTP bridge to the internet (for ChatGPT or remote agents), put authentication in front of it first.
+- **Protect the bridge.** Compose publishes it on localhost only and requires `BRIDGE_API_KEY`. A bridge started by hand listens on all interfaces, so set the key there too. If you expose `:8080` or the MCP HTTP bridge to the internet (for ChatGPT or remote agents), put authentication in front of it first.
 
 ---
 

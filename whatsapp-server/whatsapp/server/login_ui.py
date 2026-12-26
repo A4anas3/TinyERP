@@ -41,17 +41,24 @@ except ImportError:
     _requests = None
 
 
+def _bridge_headers():
+    """The shared key the bridge expects when BRIDGE_API_KEY is set."""
+    key = os.getenv("BRIDGE_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
+
+
 def _test_bridge(url: str):
     """Test bridge connection and return status dict."""
     url = url.rstrip("/")
     target = f"{url}/api/auth/status"
     try:
         if _requests is not None:
-            resp = _requests.get(target, timeout=5)
+            resp = _requests.get(target, headers=_bridge_headers(), timeout=5)
             if resp.status_code == 200:
                 return {"ok": True, "data": resp.json()}
             return {"ok": False, "error": f"HTTP {resp.status_code}"}
-        with urllib.request.urlopen(target, timeout=5) as resp:
+        req = urllib.request.Request(target, headers=_bridge_headers())
+        with urllib.request.urlopen(req, timeout=5) as resp:
             if resp.status == 200:
                 return {"ok": True, "data": json.loads(resp.read().decode("utf-8"))}
             return {"ok": False, "error": f"HTTP {resp.status}"}
@@ -65,9 +72,9 @@ def _post_bridge(url: str, path: str):
     """POST to a bridge endpoint and return (status_code, json_data)."""
     target = f"{url.rstrip('/')}{path}"
     if _requests is not None:
-        resp = _requests.post(target, timeout=5)
+        resp = _requests.post(target, headers=_bridge_headers(), timeout=5)
         return resp.status_code, resp.json()
-    req = urllib.request.Request(target, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(target, data=b"{}", headers={"Content-Type": "application/json", **_bridge_headers()}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))

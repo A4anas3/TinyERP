@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
+from tinyerp.erp.store import load_erp_tools_config
 from tinyerp.strands.diagrams.generator import generate_svg
 from tinyerp.strands.tools.erp_tools import ERP_TOOLS
 from tinyerp.strands.tools.skill_tools import list_skills, load_skill_catalog_prompt, view_skill
@@ -27,8 +28,13 @@ def resolve_strands_tools(tool_names: Iterable[str], *, allow_all: bool = False)
     """Resolves YAML tool names to Strands @tool callables."""
     names = [str(n or "").strip() for n in tool_names]
     if allow_all or "*" in names or "all" in [n.lower() for n in names]:
-        return list(STRANDS_TOOL_MAP.values())
-    return [STRANDS_TOOL_MAP[n] for n in names if n in STRANDS_TOOL_MAP]
+        names = list(STRANDS_TOOL_MAP)
+    configured = load_erp_tools_config().get("tools") or {}
+    return [
+        STRANDS_TOOL_MAP[n]
+        for n in names
+        if n in STRANDS_TOOL_MAP and (configured.get(n) or {}).get("enabled", True)
+    ]
 
 
 __all__ = [

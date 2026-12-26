@@ -14,6 +14,7 @@ import { LicencePage } from './pages/LicencePage';
 import { LicenceCaseDetailPage } from './pages/LicenceCaseDetailPage';
 import { BillingPage } from './pages/BillingPage';
 import { UsersRolesPage } from './pages/UsersRolesPage';
+import { TinyAIPage } from '@/features/tinyai/TinyAIPage';
 
 /**
  * WP8 (staff) route table — reused for both STAFF and OWNER roles.
@@ -22,6 +23,7 @@ import { UsersRolesPage } from './pages/UsersRolesPage';
 export const staffRoutes = [
   { index: true, element: <TodayPage /> },
   { path: 'today', element: <TodayPage /> },
+  { path: 'tinyai', element: <TinyAIPage /> },
   { path: 'enquiries', element: <EnquiriesPage /> },
   { path: 'enquiries/:id', element: <EnquiryDetailPage /> },
   { path: 'learners', element: <LearnersPage /> },

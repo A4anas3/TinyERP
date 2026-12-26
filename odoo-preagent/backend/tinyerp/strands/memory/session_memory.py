@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import os
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
@@ -52,7 +53,7 @@ def build_scoped_session_id(
 def resolve_session_storage_dir(settings: Optional[StrandsEngineSettings] = None) -> Path:
     """Resolves and ensures the directory where Strands FileSessionManager stores sessions."""
     cfg = settings or get_strands_settings()
-    raw_dir = (cfg.memory.session_storage_dir or "").strip()
+    raw_dir = (os.getenv("TINYAI_SESSION_DIR") or cfg.memory.session_storage_dir or "").strip()
     if raw_dir:
         target = Path(raw_dir).expanduser().resolve()
     else:

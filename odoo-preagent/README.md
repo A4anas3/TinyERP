@@ -1,6 +1,47 @@
-# TinyERP Copilot (Odoo x FLUX)
+# TinyAI: the TinyERP assistant
 
-Multi-agent ERP AI Copilot with **standalone `odoo-Auth` RS256 JWT/JWKS authentication**, **A2A Agent Card & task delegation**, **role-based customer & admin ERP surfaces**, and **seeded demo data** (MongoDB with automatic in-memory fallback).
+`backend/` is the service behind the **TinyAI** page in the main TinyERP frontend. It answers questions about learners, schedule, fleet and finance from live TinyERP data.
+
+- **Read-only.** It has 24 lookup tools and each one is a `GET` on the TinyERP API. It cannot change records.
+- **Same access as the user.** It calls TinyERP with the signed-in user's own token, so TinyERP applies its normal role rules. Only `OWNER` and `STAFF` can use it. Income dashboard and reports are `OWNER` only.
+- **Personal data.** Birth dates, addresses, parent contacts, licence numbers and file links are removed before the model sees a record. Learner names and phone numbers are sent to the configured AI provider.
+
+## Run TinyAI
+
+With Docker, from the repository root (set `LITELLM_MASTER_KEY` and `SARVAM_API_KEY` in `.env` first):
+
+```bash
+docker compose --profile ai up -d --build
+curl http://localhost:8000/health
+```
+
+Without Docker, with `auth-service` on 8081 and `driving-school` on 8082:
+
+```bash
+cd odoo-preagent
+cp backend/.env.example backend/.env
+cp litellm/.env.example litellm/.env       # same LITELLM_MASTER_KEY in both files, plus a provider key
+(cd backend && pip install -r requirements.txt && uvicorn main:app --port 8000)
+```
+
+Start the model proxy as described in `litellm/README.md`. `/health` shows whether TinyERP (`erp`) and the proxy (`llm`) can be reached.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `ERP_API_BASE_URL` | `http://localhost:8082` | TinyERP API |
+| `AUTH_JWKS_URL`, `AUTH_ISSUER` | `http://localhost:8081...` | Checks the user's token. The issuer must equal `JWT_ISSUER` |
+| `CORS_ORIGINS` | local dev ports | Web addresses allowed to call TinyAI |
+| `LITELLM_PROXY_URL`, `LITELLM_MASTER_KEY` | `http://127.0.0.1:4001/v1` | Model proxy |
+
+Tools are listed in `backend/tinyerp/core/config/erp_tools.yaml` (set `enabled: false` to turn one off). The assistant's instructions are in `backend/tinyerp/strands/config/strands_config.yaml`. Run one worker only: active runs are kept in memory.
+
+Tests: `cd backend && pytest tests`
+
+---
+
+# Older standalone demo
+
+The rest of this file describes the original standalone copilot in `frontend/`. Its orders, purchase orders and stock screens use sample data (`ERP_DEMO_SEED=true`) and are not connected to TinyERP.
 
 ## Architecture
 - **Auth (External Microservice)**: `odoo-Auth` (Java 21 + Spring Boot, port `8081`)
@@ -30,7 +71,7 @@ odoo-preagent/
 │   ├── main.py               # FastAPI entrypoint (A2A + ERP + Admin + Strands + Skills)
 │   ├── security/             # RS256 JWKS verifier (AUTH_JWKS_URL / AUTH_ISSUER) & tenant helper
 │   ├── gateway/              # LiteLLM proxy client + token budget tracker
-│   ├── skills_md/            # Starter ERP SOPs (po-approval, invoice-reconciliation, erp-reporting, generate-svg)
+│   ├── skills_md/            # Starter ERP SOPs (erp-reporting, generate-svg)
 │   ├── tests/                # Pytest smoke & RS256/RBAC/A2A integration tests
 │   └── tinyerp/
 │       ├── a2a/              # /.well-known/agent.json & POST /a2a
@@ -38,7 +79,7 @@ odoo-preagent/
 │       ├── core/             # Config (erp_tools.yaml, settings.py), auth_context, DB/Redis, PDF
 │       ├── memory/           # Long-term + session memory
 │       ├── skills/           # Versioned skill registry & admin API
-│       └── strands/          # Orchestrator, 6 ERP specialists, tools, SSE routes
+│       └── strands/          # Orchestrator, 4 ERP specialists, tools, SSE routes
 └── frontend/
     ├── Dockerfile
     ├── src/lib/authApi.js    # odoo-Auth client with single-flight refresh rotation
@@ -65,7 +106,7 @@ Key auth env vars:
   - `AUTH_SERVICE_URL=http://localhost:8081`
   - `AUTH_JWKS_URL=http://localhost:8081/.well-known/jwks.json`
   - `AUTH_ISSUER=http://localhost:8081`
-  - `ERP_DEMO_SEED=true` (seeds demo orders, POs, invoices, stock alerts automatically; works without MongoDB)
+  - `ERP_DEMO_SEED=true` (only for the demo screens; seeds demo orders, POs, invoices, stock alerts automatically; works without MongoDB)
 - **Frontend (`frontend/.env`)**:
   - `VITE_AUTH_URL=http://localhost:8081`
   - `VITE_AI_BASE_URL=http://localhost:8000`
@@ -95,5 +136,4 @@ cd frontend && NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 ## Extending Tomorrow (Hackathon Tips)
 - **Add or toggle an ERP tool**: edit `backend/tinyerp/core/config/erp_tools.yaml` (updates `/api/erp/tools` and `/.well-known/agent.json` automatically).
-- **Wire real Odoo API**: replace the methods in `backend/tinyerp/erp/store.py` with calls to Odoo XML-RPC/JSON-RPC or REST endpoints.
 - **Promote a user to `ADMIN`**: insert into `user_roles` in `odoo-Auth`'s PostgreSQL database per the auth README, then log in or refresh token.

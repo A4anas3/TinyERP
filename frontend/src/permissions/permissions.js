@@ -57,6 +57,7 @@ export function getRoleLabel(role) {
 
 export const MENU_ACCESS = {
   dashboard: ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'],
+  tinyai: ['OWNER', 'STAFF'],
   enquiries: ['OWNER', 'STAFF'],
   learners: ['OWNER', 'STAFF', 'LEARNER', 'PARENT'],
   courses: ['OWNER', 'STAFF', 'LEARNER', 'PARENT'],
@@ -158,6 +159,16 @@ export const MENU_ITEMS = [
     order: 15,
     icon: 'clock',
     allowedRoles: ['OWNER'],
+  },
+  {
+    id: 'tinyai',
+    menuKey: 'tinyai',
+    label: 'TinyAI',
+    path: '/staff/tinyai',
+    group: 'overview',
+    order: 18,
+    icon: 'sparkles',
+    allowedRoles: ['OWNER', 'STAFF'],
   },
 
   // Operations (OWNER + STAFF)

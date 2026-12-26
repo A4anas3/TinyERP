@@ -291,6 +291,30 @@ docker compose up -d                       # starts postgres, auth-service, driv
 - Dockerfiles live under `docker/` (`auth-service.Dockerfile`, `driving-school.Dockerfile`, `frontend.Dockerfile`). `auth-service/` is not modified.
 - Note: on this shared host, leftover container `fgtest-pg` (port `55432`) was reported running (D10) — ask its owner before removing it.
 
+### Optional: TinyAI and WhatsApp
+
+Both are off by default. The ERP works without them.
+
+**TinyAI** is the "TinyAI" item in the sidebar for `OWNER` and `STAFF`. It answers questions from live ERP data and never changes records.
+
+```bash
+# .env: set LITELLM_MASTER_KEY and SARVAM_API_KEY
+docker compose --profile ai up -d --build
+curl http://localhost:8000/health          # erp and llm should both be "up"
+```
+
+**WhatsApp** sends ERP notifications through a linked WhatsApp account.
+
+```bash
+# .env: set WHATSAPP_BRIDGE_URL=http://whatsapp:8080 and WHATSAPP_BRIDGE_API_KEY
+docker compose --profile whatsapp up -d --build
+curl http://localhost:8080/health
+```
+
+Open `http://localhost:8080`, use the key as the password (any user name), and scan the QR code. Until a phone is linked, WhatsApp notifications fail and are retried like any other failed notification. More in [whatsapp-server/README.md](whatsapp-server/README.md) and [odoo-preagent/README.md](odoo-preagent/README.md).
+
+`VITE_TINYAI_BASE_URL` is built into the frontend. After changing it, run `docker compose up -d --build frontend`.
+
 ### Running both backends directly on the host
 
 ```bash
@@ -339,6 +363,8 @@ mvn -f driving-school/pom.xml spring-boot:run
 | `STORAGE_UPLOAD_TTL_SECONDS`, `STORAGE_DOWNLOAD_TTL_SECONDS` | 900, 300 | |
 | `NOTIFICATION_POLL_INTERVAL_MS` | 60000 | |
 | `LICENCE_REMINDER_CRON` | `0 0 8 * * *` | |
+| `WHATSAPP_BRIDGE_URL`, `WHATSAPP_BRIDGE_API_KEY` | empty | Empty URL = WhatsApp messages are only logged |
+| `MAIL_HEALTH_ENABLED` | `false` | `true` makes `/actuator/health` fail when the mail server is down |
 
 **After the first start,** the OWNER should fill these settings (`PATCH /api/v1/settings/{key}`): `school_name`, `school_address`, `school_gstin`, `breakdown_alert_phone`, `breakdown_alert_email`. They are empty in a new database. Without the GSTIN, a bill is not a proper GST bill.
 

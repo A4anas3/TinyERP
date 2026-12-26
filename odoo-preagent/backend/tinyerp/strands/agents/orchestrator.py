@@ -23,7 +23,7 @@ from strands.tools.executors import ConcurrentToolExecutor
 from strands.vended_plugins.todos import Todos
 
 from tinyerp.core.steering import RunSteering
-from tinyerp.core.user_messages import CAPACITY_NOTICE, TIMEOUT_NOTICE
+from tinyerp.core.user_messages import CAPACITY_NOTICE, MODEL_UNAVAILABLE_NOTICE, TIMEOUT_NOTICE
 from tinyerp.core.media import (
     extract_pdf_title,
     scrub_secrets,
@@ -64,7 +64,7 @@ from tinyerp.strands.memory import (
     load_soul_and_user_memory,
     resolve_tenant_id,
 )
-from tinyerp.strands.models.factory import build_strands_litellm_model
+from tinyerp.strands.models.factory import build_strands_litellm_model, is_model_unavailable
 from tinyerp.strands.tools import STRANDS_TOOL_MAP, load_skill_catalog_prompt, resolve_strands_tools
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,30 @@ class StrandsRunRecord:
 
 
 _STRANDS_TOOL_LABELS: Dict[str, tuple[str, str]] = {
+    "erp_search_people": ("Searching people...", "Searched people"),
+    "erp_list_learners": ("Reading learners...", "Read learners"),
+    "erp_get_learner": ("Opening learner record...", "Opened learner record"),
+    "erp_get_learner_progress": ("Reading training progress...", "Read training progress"),
+    "erp_list_packages": ("Reading lesson packages...", "Read lesson packages"),
+    "erp_list_enquiries": ("Reading enquiries...", "Read enquiries"),
+    "erp_list_licence_cases": ("Reading licence cases...", "Read licence cases"),
+    "erp_list_rto_tests": ("Reading RTO tests...", "Read RTO tests"),
+    "erp_get_today_queue": ("Reading today's queue...", "Read today's queue"),
+    "erp_list_courses": ("Reading courses...", "Read courses"),
+    "erp_get_timetable": ("Reading timetable...", "Read timetable"),
+    "erp_list_lessons": ("Reading lessons...", "Read lessons"),
+    "erp_find_free_slots": ("Finding free slots...", "Checked free slots"),
+    "erp_list_instructors": ("Reading instructors...", "Read instructors"),
+    "erp_get_fleet_overview": ("Checking fleet...", "Checked fleet"),
+    "erp_list_vehicles": ("Reading vehicles...", "Read vehicles"),
+    "erp_list_fleet_reminders": ("Checking papers and services...", "Checked papers and services"),
+    "erp_list_breakdowns": ("Reading breakdowns...", "Read breakdowns"),
+    "erp_list_fines": ("Reading fines...", "Read fines"),
+    "erp_list_dues": ("Reading dues...", "Read dues"),
+    "erp_list_invoices": ("Reading invoices...", "Read invoices"),
+    "erp_list_payments": ("Reading payments...", "Read payments"),
+    "erp_get_business_dashboard": ("Reading business totals...", "Read business totals"),
+    "erp_get_report": ("Reading report...", "Read report"),
     "generate_svg": ("Drawing vector diagram...", "Drew vector diagram"),
     "tavily_web_search": ("Searching the web...", "Searched the web"),
     "view_skill": ("Loading ERP SOP...", "Loaded ERP SOP"),
@@ -115,7 +139,7 @@ def _format_strands_tool_label(tool_name: str, status: str) -> str:
     """Returns concise human-readable running/completed step titles for Strands tool calls."""
     clean = str(tool_name or "tool").strip()
     if status in ("failed", "error"):
-        return f"Failed {clean}"
+        return f"Could not finish: {_STRANDS_TOOL_LABELS.get(clean, (clean, clean))[0].rstrip('.')}"
     if clean in _STRANDS_TOOL_LABELS:
         run_lbl, done_lbl = _STRANDS_TOOL_LABELS[clean]
         return run_lbl if status == "running" else done_lbl
@@ -304,14 +328,13 @@ class StrandsExecutionEngine:
             settings=cfg,
         )
         direct_tools = resolve_strands_tools(
-            STRANDS_TOOL_MAP.keys(),
+            cfg.orchestrator.tools or STRANDS_TOOL_MAP.keys(),
             allow_all=bool(cfg.runtime.allow_all_tools),
         )
         if mode == "agents_as_tools":
             specialist_tools = build_specialist_agent_tools(
                 settings=cfg,
                 model_override=model_override,
-                step_progress_cb=step_cb,
                 skill_catalog_prompt=skill_catalog_prompt,
             )
             tools = specialist_tools + direct_tools
@@ -431,7 +454,9 @@ class StrandsExecutionEngine:
         )
         builder.add_node(synthesizer, "synthesizer")
 
-        entry_nodes = [sid for sid in ("finance_analyst", "procurement_agent", "inventory_planner") if sid in cfg.specialists]
+        entry_nodes = [
+            sid for sid in ("finance_analyst", "schedule_planner", "fleet_manager") if sid in cfg.specialists
+        ]
         if not entry_nodes:
             builder.set_entry_point("synthesizer")
             if session_manager is not None:
@@ -509,7 +534,8 @@ class StrandsExecutionEngine:
         try:
             async with self._limits.slot(record):
                 record.status = "running"
-                with search_image_scope():
+                # Tools read the caller only from this context, never from model arguments.
+                with search_image_scope(), caller_auth_context(claims=caller_claims, token=caller_jwt):
                     await self._execute_registered(
                         record, user_email, target_agent, task_mode, images, caller_claims, caller_jwt,
                         model_override, usage, practice_attempt_id, notebook_pages,
@@ -522,7 +548,9 @@ class StrandsExecutionEngine:
         except Exception as exc:
             logger.error("[StrandsEngine] Run %s failed (%s)", active_run_id, type(exc).__name__)
             status = "failed"
-            if isinstance(exc, TimeoutError):
+            if is_model_unavailable(exc):
+                record.error_message = MODEL_UNAVAILABLE_NOTICE
+            elif isinstance(exc, TimeoutError):
                 record.error_message = TIMEOUT_NOTICE
             elif isinstance(exc, InterruptedRun):
                 record.error_message = "This request was interrupted. Please try again."

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 @dataclass
 class _Runtime:
     request_dedup_ttl_seconds: int = 900
+    run_timeout_seconds: int = 1800
     recent_conversation_ttl_seconds: int = 86400
     recent_conversation_max_messages: int = 40
     recent_conversation_max_turns: int = 40

@@ -253,6 +253,19 @@ async def require_staff_role(
     return payload
 
 
+async def require_school_role(
+    payload: dict = Depends(get_current_user_payload),
+) -> dict:
+    """Require OWNER or STAFF: the only roles that may use TinyAI."""
+    if not (extract_roles(payload) & {"owner", "staff"}):
+        logger.warning("[JWTAuth] TinyAI access denied for user=%s.", payload.get("sub"))
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="TinyAI is available to OWNER and STAFF only.",
+        )
+    return payload
+
+
 async def get_current_user_with_email(
     payload: dict = Depends(get_current_user_payload),
 ) -> dict:

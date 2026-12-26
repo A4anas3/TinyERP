@@ -146,4 +146,4 @@ class ModelCursor:
 
 
 def commits_artifact(name: str) -> bool:
-    return name in {"create_pdf", "render_a2ui_surface", "erp_propose_po_action"}
+    return name in {"create_pdf", "render_a2ui_surface"}

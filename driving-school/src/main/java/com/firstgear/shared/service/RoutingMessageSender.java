@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Dispatches notifications to the appropriate channel sender.
- * When a phone channel (SMS/WhatsApp) has no real provider and an email address exists,
- * falls back to email delivery (S2).
+ * SMS uses WhatsApp when there is no SMS provider but the WhatsApp bridge is configured.
+ * When no phone provider can be used and an email address exists, falls back to email delivery (S2).
  */
 @Component
 @Primary
@@ -31,6 +31,9 @@ public class RoutingMessageSender implements MessageSender {
         NotificationChannel channel = notification.getChannel();
         boolean hasEmail = notification.getRecipientEmail() != null
                 && !notification.getRecipientEmail().isBlank();
+        boolean canWhatsApp = whatsAppSender.isProviderAvailable()
+                && notification.getRecipientPhone() != null
+                && !notification.getRecipientPhone().isBlank();
         switch (channel) {
             case IN_APP -> {
                 // Persisted in common.notification; urgent IN_APP alerts are pushed via SSE.
@@ -39,6 +42,8 @@ public class RoutingMessageSender implements MessageSender {
             case SMS -> {
                 if (smsSender.isProviderAvailable()) {
                     smsSender.send(notification);
+                } else if (canWhatsApp) {
+                    whatsAppSender.send(notification);
                 } else if (hasEmail) {
                     emailSender.send(notification);
                 } else {
@@ -46,7 +51,7 @@ public class RoutingMessageSender implements MessageSender {
                 }
             }
             case WHATSAPP -> {
-                if (whatsAppSender.isProviderAvailable()) {
+                if (canWhatsApp) {
                     whatsAppSender.send(notification);
                 } else if (hasEmail) {
                     emailSender.send(notification);

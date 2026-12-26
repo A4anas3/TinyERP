@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from gateway.token_budget import current_budget
+from tinyerp.core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,9 @@ async def persist_conversation_and_artifacts(
         content=display_text or final_text,
         metadata={"run_id": run_id},
     )
+
+    if not settings.mongo_uri:
+        return True  # History storage is optional; the live conversation is kept by the session backend.
 
     metadata = dict(extra_metadata or {})
     if hasattr(streaming_gateway_ref, "get_run_step_tool_calls"):

@@ -45,11 +45,17 @@ describe('permissions & role matrix', () => {
 
     expect(ownerMenus).toContain('reports');
     expect(ownerMenus).toContain('settings');
+    expect(ownerMenus).toContain('tinyai');
 
     expect(staffMenus).not.toContain('reports');
     expect(staffMenus).not.toContain('settings');
     expect(staffMenus).toContain('enquiries');
+    expect(staffMenus).toContain('tinyai');
     expect(staffMenus).toContain('users');
+
+    for (const menus of [instructorMenus, learnerMenus, parentMenus]) {
+      expect(menus).not.toContain('tinyai');
+    }
 
     expect(instructorMenus).not.toContain('enquiries');
     expect(instructorMenus).not.toContain('learners');

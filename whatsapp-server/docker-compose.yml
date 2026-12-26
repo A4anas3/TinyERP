@@ -9,7 +9,8 @@ services:
       - PORT=8080
       - QR_MODE=http
       - TELEGRAM_SESSION_DIR=/app/store/telegram
+      - BRIDGE_API_KEY=${BRIDGE_API_KEY:?Set BRIDGE_API_KEY in .env (openssl rand -hex 32)}
     ports:
-      - "8080:8080"
+      - "${BRIDGE_BIND_HOST:-127.0.0.1}:${BRIDGE_PORT:-8080}:8080"
     volumes:
       - ./store:/app/store

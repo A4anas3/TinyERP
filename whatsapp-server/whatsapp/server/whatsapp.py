@@ -34,6 +34,11 @@ except Exception:
 WHATSAPP_BRIDGE_URL = (_BRIDGE_URL_DB or os.getenv("WHATSAPP_BRIDGE_URL") or "http://localhost:8080").rstrip("/")
 WHATSAPP_API_BASE_URL = (os.getenv("WHATSAPP_API_BASE_URL") or f"{WHATSAPP_BRIDGE_URL}/api").rstrip("/")
 
+# Used only for bridge calls, so the key is never sent anywhere else.
+_bridge = requests.Session()
+if os.getenv("BRIDGE_API_KEY"):
+    _bridge.headers["X-API-Key"] = os.environ["BRIDGE_API_KEY"].strip()
+
 @dataclass
 class Message:
     timestamp: datetime
@@ -171,7 +176,7 @@ def list_messages(
                 params["before"] = before
             if after:
                 params["after"] = after
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/messages", params=params, timeout=12)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/messages", params=params, timeout=12)
             if resp.status_code == 200:
                 raw_msgs = resp.json().get("messages", [])
                 result = []
@@ -396,7 +401,7 @@ def list_chats(
             params = {"limit": limit}
             if query:
                 params["query"] = query
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/chats", params=params, timeout=12)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/chats", params=params, timeout=12)
             result = []
             if resp.status_code == 200:
                 data = resp.json()
@@ -417,7 +422,7 @@ def list_chats(
                     ))
             # Also query channels (newsletters) to include them when searching
             try:
-                ch_resp = requests.get(f"{WHATSAPP_API_BASE_URL}/channels", timeout=6)
+                ch_resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/channels", timeout=6)
                 if ch_resp.status_code == 200:
                     ch_data = ch_resp.json()
                     ch_list = ch_data if isinstance(ch_data, list) else ch_data.get("channels", [])
@@ -512,7 +517,7 @@ def search_contacts(query: str) -> List[Contact]:
     if not os.path.isfile(MESSAGES_DB_PATH):
         try:
             params = {"type": "direct", "query": query, "limit": 50}
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/chats", params=params, timeout=10)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/chats", params=params, timeout=10)
             if resp.status_code == 200:
                 data = resp.json()
                 return [
@@ -626,7 +631,7 @@ def get_last_interaction(jid: str) -> Optional[str]:
     """Get most recent message involving the contact."""
     if not os.path.isfile(MESSAGES_DB_PATH):
         try:
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/messages", params={"chat_jid": jid, "limit": 1}, timeout=10)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/messages", params={"chat_jid": jid, "limit": 1}, timeout=10)
             if resp.status_code == 200:
                 msgs = resp.json().get("messages", [])
                 if msgs:
@@ -705,7 +710,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Optional[Chat]
     if not os.path.isfile(MESSAGES_DB_PATH):
         try:
             if chat_jid.endswith("@newsletter"):
-                ch_resp = requests.get(f"{WHATSAPP_API_BASE_URL}/channels", timeout=6)
+                ch_resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/channels", timeout=6)
                 if ch_resp.status_code == 200:
                     for ch in ch_resp.json().get("channels", []):
                         if ch.get("id") == chat_jid or ch.get("jid") == chat_jid:
@@ -715,7 +720,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Optional[Chat]
                                 last_message_time=None,
                                 last_message=f"Subscribers: {ch.get('subscribers', 0)}",
                             )
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/chats", params={"query": chat_jid, "limit": 10}, timeout=10)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/chats", params={"query": chat_jid, "limit": 10}, timeout=10)
             if resp.status_code == 200:
                 for c in resp.json().get("chats", []):
                     if c["jid"] == chat_jid:
@@ -785,7 +790,7 @@ def get_direct_chat_by_contact(sender_phone_number: str) -> Optional[Chat]:
     """Get chat metadata by sender phone number."""
     if not os.path.isfile(MESSAGES_DB_PATH):
         try:
-            resp = requests.get(f"{WHATSAPP_API_BASE_URL}/chats", params={"type": "direct", "query": sender_phone_number, "limit": 5}, timeout=10)
+            resp = _bridge.get(f"{WHATSAPP_API_BASE_URL}/chats", params={"type": "direct", "query": sender_phone_number, "limit": 5}, timeout=10)
             if resp.status_code == 200:
                 chats = resp.json().get("chats", [])
                 if chats:
@@ -853,7 +858,7 @@ def send_message(recipient: str, message: str, typing_delay: Optional[float] = N
             
         if delay > 0:
             try:
-                requests.post(f"{WHATSAPP_API_BASE_URL}/presence", json={"chat_jid": recipient, "state": "typing"}, timeout=2)
+                _bridge.post(f"{WHATSAPP_API_BASE_URL}/presence", json={"chat_jid": recipient, "state": "typing"}, timeout=2)
             except Exception:
                 pass
             time.sleep(delay)
@@ -864,7 +869,7 @@ def send_message(recipient: str, message: str, typing_delay: Optional[float] = N
             "message": message,
         }
         
-        response = requests.post(url, json=payload)
+        response = _bridge.post(url, json=payload)
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -904,7 +909,7 @@ def send_file(recipient: str, media_path: str, caption: str = "") -> Tuple[bool,
             "message": caption
         }
         
-        response = requests.post(url, json=payload)
+        response = _bridge.post(url, json=payload)
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -944,7 +949,7 @@ def send_audio_message(recipient: str, media_path: str) -> Tuple[bool, str]:
             "media_path": media_path
         }
         
-        response = requests.post(url, json=payload)
+        response = _bridge.post(url, json=payload)
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -977,7 +982,7 @@ def download_media(message_id: str, chat_jid: str) -> Optional[str]:
             "chat_jid": chat_jid
         }
         
-        response = requests.post(url, json=payload)
+        response = _bridge.post(url, json=payload)
         
         if response.status_code == 200:
             result = response.json()
@@ -1025,7 +1030,7 @@ def mark_as_read(chat_jid: str, message_id: str, sender: Optional[str] = None) -
         if sender:
             payload["sender"] = sender
             
-        response = requests.post(url, json=payload, timeout=5)
+        response = _bridge.post(url, json=payload, timeout=5)
         if response.status_code == 200:
             result = response.json()
             return result.get("success", True), "Message marked as read (double blue ticks sent)"
@@ -1042,7 +1047,7 @@ def get_group_info(group_jid: str) -> Dict[str, Any]:
     """Get metadata and list of all participants, admins, and phone numbers for a WhatsApp group."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/group/info"
-        resp = requests.get(url, params={"group_jid": group_jid.strip()}, timeout=15)
+        resp = _bridge.get(url, params={"group_jid": group_jid.strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1059,7 +1064,7 @@ def create_group(name: str, participants: Optional[List[str]] = None, is_communi
             "participants": participants or [],
             "is_community": is_community
         }
-        resp = requests.post(url, json=payload, timeout=20)
+        resp = _bridge.post(url, json=payload, timeout=20)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1071,7 +1076,7 @@ def get_group_invite_link(group_jid: str, reset: bool = False) -> Dict[str, Any]
     """Retrieve or reset the official WhatsApp invite link (https://chat.whatsapp.com/...) for a group."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/group/invite-link"
-        resp = requests.get(url, params={"group_jid": group_jid.strip(), "reset": str(reset).lower()}, timeout=15)
+        resp = _bridge.get(url, params={"group_jid": group_jid.strip(), "reset": str(reset).lower()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1083,7 +1088,7 @@ def set_group_name(group_jid: str, name: str) -> Dict[str, Any]:
     """Rename or update the title/subject of a WhatsApp group."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/group/name"
-        resp = requests.post(url, json={"group_jid": group_jid.strip(), "name": name.strip()}, timeout=15)
+        resp = _bridge.post(url, json={"group_jid": group_jid.strip(), "name": name.strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1095,7 +1100,7 @@ def set_group_topic(group_jid: str, topic: str) -> Dict[str, Any]:
     """Update the description/topic of a WhatsApp group."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/group/topic"
-        resp = requests.post(url, json={"group_jid": group_jid.strip(), "topic": topic}, timeout=15)
+        resp = _bridge.post(url, json={"group_jid": group_jid.strip(), "topic": topic}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1112,7 +1117,7 @@ def set_group_photo(group_jid: str, photo_path: Optional[str] = None, photo_base
             b64 = base64.b64encode(f.read()).decode("utf-8")
     try:
         url = f"{WHATSAPP_API_BASE_URL}/group/photo"
-        resp = requests.post(url, json={"group_jid": group_jid.strip(), "photo_base64": b64}, timeout=25)
+        resp = _bridge.post(url, json={"group_jid": group_jid.strip(), "photo_base64": b64}, timeout=25)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1131,7 +1136,7 @@ def update_group_participants(group_jid: str, participants: List[str], action: s
             "participants": participants,
             "action": action.strip().lower()
         }
-        resp = requests.post(url, json=payload, timeout=20)
+        resp = _bridge.post(url, json=payload, timeout=20)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1143,7 +1148,7 @@ def link_group_to_community(community_jid: str, group_jid: str) -> Dict[str, Any
     """Link an existing group into a WhatsApp Community parent."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/community/link"
-        resp = requests.post(url, json={"community_jid": community_jid.strip(), "group_jid": group_jid.strip()}, timeout=15)
+        resp = _bridge.post(url, json={"community_jid": community_jid.strip(), "group_jid": group_jid.strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1155,7 +1160,7 @@ def unlink_group_from_community(community_jid: str, group_jid: str) -> Dict[str,
     """Unlink / remove an existing group from a WhatsApp Community parent."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/community/unlink"
-        resp = requests.post(url, json={"community_jid": community_jid.strip(), "group_jid": group_jid.strip()}, timeout=15)
+        resp = _bridge.post(url, json={"community_jid": community_jid.strip(), "group_jid": group_jid.strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1167,7 +1172,7 @@ def list_community_subgroups(community_jid: str) -> Dict[str, Any]:
     """List all subgroups linked under a WhatsApp Community parent."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/community/subgroups"
-        resp = requests.get(url, params={"community_jid": community_jid.strip()}, timeout=15)
+        resp = _bridge.get(url, params={"community_jid": community_jid.strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1220,7 +1225,7 @@ def delete_message(chat_jid: str, message_id: str, sender_jid: Optional[str] = N
         payload = {"chat_jid": chat_jid.strip(), "message_id": message_id.strip()}
         if sender_jid:
             payload["sender_jid"] = sender_jid.strip()
-        resp = requests.post(url, json=payload, timeout=15)
+        resp = _bridge.post(url, json=payload, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1242,7 +1247,7 @@ def forward_message(source_chat_jid: str, message_id: str, target_jid: str) -> D
             "message_id": message_id.strip(),
             "target_jid": target_jid.strip(),
         }
-        resp = requests.post(url, json=payload, timeout=60)
+        resp = _bridge.post(url, json=payload, timeout=60)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1254,7 +1259,7 @@ def block_contact(jid: str, action: str = "block") -> Dict[str, Any]:
     """Block or unblock a WhatsApp contact."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/user/block"
-        resp = requests.post(url, json={"jid": jid.strip(), "action": action.lower().strip()}, timeout=15)
+        resp = _bridge.post(url, json={"jid": jid.strip(), "action": action.lower().strip()}, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1301,7 +1306,7 @@ def react_to_message(chat_jid: str, message_id: str, emoji: str = "👍") -> Dic
     try:
         url = f"{WHATSAPP_API_BASE_URL}/react"
         payload = {"chat_jid": chat_jid.strip(), "message_id": message_id.strip(), "emoji": emoji.strip()}
-        resp = requests.post(url, json=payload, timeout=10)
+        resp = _bridge.post(url, json=payload, timeout=10)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1318,7 +1323,7 @@ def set_presence(chat_jid: str, is_typing: bool = True, is_recording: bool = Fal
         state = "typing"
     try:
         url = f"{WHATSAPP_API_BASE_URL}/presence"
-        resp = requests.post(url, json={"chat_jid": chat_jid.strip(), "state": state}, timeout=5)
+        resp = _bridge.post(url, json={"chat_jid": chat_jid.strip(), "state": state}, timeout=5)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1330,7 +1335,7 @@ def list_channels() -> Dict[str, Any]:
     """List WhatsApp Channels / Newsletters the account owns or follows."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/channels"
-        resp = requests.get(url, timeout=15)
+        resp = _bridge.get(url, timeout=15)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}
@@ -1381,7 +1386,7 @@ def get_auth_status() -> Dict[str, Any]:
     """Check WhatsApp bridge connection and login authentication status."""
     try:
         url = f"{WHATSAPP_API_BASE_URL}/auth/status"
-        resp = requests.get(url, timeout=5)
+        resp = _bridge.get(url, timeout=5)
         if resp.status_code == 200:
             return resp.json()
         return {"connected": False, "logged_in": False, "error": f"HTTP {resp.status_code}"}
@@ -1394,9 +1399,9 @@ def set_webhook_url(webhook_url: Optional[str] = None) -> Dict[str, Any]:
     try:
         url = f"{WHATSAPP_API_BASE_URL}/webhook/config"
         if webhook_url is not None:
-            resp = requests.post(url, json={"webhook_url": webhook_url}, timeout=5)
+            resp = _bridge.post(url, json={"webhook_url": webhook_url}, timeout=5)
         else:
-            resp = requests.get(url, timeout=5)
+            resp = _bridge.get(url, timeout=5)
         if resp.status_code == 200:
             return resp.json()
         return {"success": False, "error": f"HTTP {resp.status_code} - {resp.text}"}

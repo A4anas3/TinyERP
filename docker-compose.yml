@@ -112,6 +112,9 @@ services:
       SPRING_MAIL_USERNAME: ${APP_MAIL_USERNAME:-}
       SPRING_MAIL_PASSWORD: ${APP_MAIL_PASSWORD:-}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      # Blank = WhatsApp messages are only logged. Set to http://whatsapp:8080 with the "whatsapp" profile.
+      WHATSAPP_BRIDGE_URL: ${WHATSAPP_BRIDGE_URL:-}
+      WHATSAPP_BRIDGE_API_KEY: ${WHATSAPP_BRIDGE_API_KEY:-}
     ports:
       - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT:-8082}:8082"
     volumes:
@@ -134,6 +137,7 @@ services:
         VITE_AUTH_API_BASE_URL: ${VITE_AUTH_API_BASE_URL:-http://localhost:${AUTH_PORT:-8081}}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:${APP_PORT:-8082}}
         VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+        VITE_TINYAI_BASE_URL: ${VITE_TINYAI_BASE_URL:-http://localhost:${TINYAI_PORT:-8000}}
     restart: unless-stopped
     depends_on:
       auth-service:
@@ -149,6 +153,81 @@ services:
       retries: 3
       start_period: 10s
 
+  # TinyAI: read-only assistant over the ERP API. Start with: docker compose --profile ai up -d
+  tinyai:
+    profiles: ["ai"]
+    build:
+      context: odoo-preagent/backend
+    restart: unless-stopped
+    depends_on:
+      driving-school:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Kolkata
+      ERP_API_BASE_URL: http://driving-school:8082
+      AUTH_JWKS_URL: ${AUTH_JWK_SET_URI_DOCKER:-http://auth-service:8081/.well-known/jwks.json}
+      # Must match auth-service JWT_ISSUER exactly.
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:${AUTH_PORT:-8081}}
+      CORS_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000},http://localhost:5173}
+      A2A_PUBLIC_URL: ${VITE_TINYAI_BASE_URL:-http://localhost:${TINYAI_PORT:-8000}}
+      LITELLM_PROXY_URL: http://litellm:4000/v1
+      # Not ":?" because Compose would then demand it even when this profile is off.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+      ERP_DEMO_SEED: "false"
+      TINYAI_SESSION_DIR: /app/sessions
+    ports:
+      - "${TINYAI_BIND_HOST:-0.0.0.0}:${TINYAI_PORT:-8000}:8000"
+    volumes:
+      - tinyai_sessions:/app/sessions
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Holds the AI provider keys and routes TinyAI's model calls. Not published to the host.
+  litellm:
+    profiles: ["ai"]
+    build:
+      context: odoo-preagent
+      dockerfile: litellm/Dockerfile
+    restart: unless-stopped
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      GOOGLE_AI_STUDIO_KEY_1: ${GOOGLE_AI_STUDIO_KEY_1:-}
+      NVIDIA_API_KEY_1: ${NVIDIA_API_KEY_1:-}
+      STORE_MODEL_IN_DB: "False"
+      LITELLM_TELEMETRY: "False"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 45s
+
+  # WhatsApp sender for ERP notifications. Start with: docker compose --profile whatsapp up -d
+  whatsapp:
+    profiles: ["whatsapp"]
+    build:
+      context: whatsapp-server
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Kolkata
+      PORT: 8080
+      QR_MODE: http
+      BRIDGE_API_KEY: ${WHATSAPP_BRIDGE_API_KEY:-}
+    ports:
+      # Localhost only: whoever reaches this port and has the key controls the WhatsApp account.
+      - "${WHATSAPP_BIND_HOST:-127.0.0.1}:${WHATSAPP_PORT:-8080}:8080"
+    volumes:
+      - whatsapp_store:/app/store
+
 volumes:
   postgres_data:
   driving_school_files:
+  tinyai_sessions:
+  whatsapp_store:

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
@@ -1074,6 +1075,26 @@ func buildAuthStatusPayload(client *whatsmeow.Client) map[string]interface{} {
 	return payload
 }
 
+// requireAPIKey protects every route except /health when a key is configured.
+// Programs send it as X-API-Key. Browsers opening the QR page use it as the Basic auth password.
+func requireAPIKey(key string, next http.Handler) http.Handler {
+	if key == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		given := r.Header.Get("X-API-Key")
+		if given == "" {
+			_, given, _ = r.BasicAuth()
+		}
+		if r.URL.Path != "/health" && subtle.ConstantTimeCompare([]byte(given), []byte(key)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="whatsapp-bridge"`)
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Start a REST API server to expose the WhatsApp client functionality
 func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port int) {
 	ensureQRIfLoggedOut := func() {
@@ -1268,6 +1289,24 @@ refreshState();
 setInterval(refreshState, 2500);
 </script></body></html>`
 		w.Write([]byte(htmlMain))
+	})
+
+	// Liveness for Docker and monitoring. Always open and free of account details.
+	// An unpaired phone is still healthy: it only needs a QR scan, not a restart.
+	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		health := map[string]interface{}{
+			"status":   "ok",
+			"whatsapp": buildAuthStatusPayload(client)["state"],
+			"database": "ok",
+		}
+		if err := messageStore.db.PingContext(r.Context()); err != nil {
+			health["status"] = "error"
+			health["database"] = "error"
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		json.NewEncoder(w).Encode(health)
 	})
 
 	http.HandleFunc("/api/auth/status", func(w http.ResponseWriter, r *http.Request) {
@@ -2438,9 +2477,14 @@ setInterval(refreshState, 2500);
 	serverAddr := fmt.Sprintf(":%d", port)
 	fmt.Printf("Starting REST API server on %s...\n", serverAddr)
 
+	apiKey := strings.TrimSpace(os.Getenv("BRIDGE_API_KEY"))
+	if apiKey == "" {
+		fmt.Println("WARNING: BRIDGE_API_KEY is not set. Anyone who can reach this port can read and send messages.")
+	}
+
 	// Run server in a goroutine so it doesn't block
 	go func() {
-		if err := http.ListenAndServe(serverAddr, nil); err != nil {
+		if err := http.ListenAndServe(serverAddr, requireAPIKey(apiKey, http.DefaultServeMux)); err != nil {
 			fmt.Printf("REST API server error: %v\n", err)
 		}
 	}()

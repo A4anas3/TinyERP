@@ -204,6 +204,19 @@ async function normalizeError(
         });
       }
 
+      if (source === 'tinyai') {
+        return new AppError({
+          status: response.status,
+          code: `HTTP_${response.status}`,
+          message:
+            typeof parsed.detail === 'string' && parsed.detail.trim()
+              ? parsed.detail
+              : defaultStatusMessage(response.status),
+          retryAfterSeconds,
+          source: 'tinyai',
+        });
+      }
+
       const authBody = parsed;
       const fieldErrors = [];
       if (authBody.fieldErrors && typeof authBody.fieldErrors === 'object') {
@@ -315,7 +328,7 @@ function shouldRefreshProactively() {
 export async function request(path, options = {}) {
   const mode = options.mode ?? 'school';
   const method = options.method ?? 'GET';
-  const origin = mode === 'auth' ? 'auth' : 'school';
+  const origin = mode === 'auth' || mode === 'tinyai' ? mode : 'school';
   const requireAuth = options.requireAuth ?? mode !== 'public';
   const retryOn401 = options.retryOn401 ?? requireAuth;
   const epochAtStart = sessionEpoch;
@@ -392,7 +405,10 @@ export async function request(path, options = {}) {
         if (refreshed) {
           return execute(true);
         }
-        onForceLogout?.('Your session has expired. Please sign in again.');
+        // TinyAI is optional: a problem there must not end the ERP session.
+        if (origin !== 'tinyai') {
+          onForceLogout?.('Your session has expired. Please sign in again.');
+        }
         throw await normalizeError(response, origin);
       }
 

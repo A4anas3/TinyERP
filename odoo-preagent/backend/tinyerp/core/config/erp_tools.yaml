@@ -1,57 +1,180 @@
-# Declarative TinyERP Tool Registry Configuration
-# Add, toggle, or adjust role access for ERP agent tools here without changing routing code.
-# Tomorrow at the hackathon, wire each tool's implementation in `tinyerp/erp/store.py`
-# (or `tinyerp/strands/tools/erp_tools.py`) to live Odoo / ERP REST APIs.
+# TinyAI tool registry: published at /api/erp/tools and in the A2A agent card.
+# Implementations: tinyerp/strands/tools/erp_tools.py. `enabled: false` removes a tool from every agent.
+# Roles here are descriptive; they are enforced in code and again by the ERP itself.
 
-version: "1.0"
-default_currency: "INR"
+version: "2.0"
 
 tools:
-  erp_get_customer_orders:
+  erp_search_people:
     enabled: true
-    category: "orders"
+    category: "learners"
     read_only: true
-    roles: ["user", "sales", "manager", "admin"]
-    description: "Look up customer sales orders and shipment status scoped to the authenticated user (admins see all)."
+    roles: ["owner", "staff"]
+    description: "Search learners and enquiries by name, phone or number (2+ characters). Use first to find a person's id."
 
-  erp_get_po_summary:
+  erp_list_learners:
     enabled: true
-    category: "procurement"
+    category: "learners"
     read_only: true
-    roles: ["user", "procurement", "finance", "manager", "admin"]
-    description: "Fetch Purchase Order (PO) summary counts and totals filtered by status."
+    roles: ["owner", "staff"]
+    description: "List learners with course, lessons used/remaining, fee due and licence stage. totalItems is the full count."
 
-  erp_get_invoice_status:
+  erp_get_learner:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Full record of one learner: details, enrolments, licence cases, stage history and RTO tests. Needs learner UUID."
+
+  erp_get_learner_progress:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Training progress of one learner: skill ratings, weak skills, recent lesson notes, classes and mock readiness."
+
+  erp_list_packages:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List lesson packages with lessons total/used/booked/left to book. without_booking=true finds learners with nothing booked."
+
+  erp_list_enquiries:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List enquiries (leads) with status, course interest and next follow-up. follow_up_due=true shows overdue follow-ups."
+
+  erp_list_licence_cases:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List licence cases: stage, missing documents, learner's licence expiry and driving test. Filter by days until expiry."
+
+  erp_list_rto_tests:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List RTO licence tests by date range and status, including test car and result."
+
+  erp_get_today_queue:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Office to-do list for today: follow-ups due, RTO tests in 7 days, tests without a car, licences expiring, documents to verify."
+
+  erp_list_courses:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List courses with price, number of lessons and what is included."
+
+  erp_get_timetable:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Timetable for one day (default today): every lesson, instructor leave, holds and blocked vehicles. Date is YYYY-MM-DD."
+
+  erp_list_lessons:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List lessons in a date range (YYYY-MM-DD), filtered by status, learner, instructor or vehicle UUID."
+
+  erp_find_free_slots:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Find free lesson slots between two dates (YYYY-MM-DD). Give learner_id, or vehicle_type when there is no learner."
+
+  erp_list_instructors:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List instructors with what they can teach and whether they are active."
+
+  erp_get_fleet_overview:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Fleet totals: available, in service, broken down, expired papers, services due, unpaid fines and urgent reminders."
+
+  erp_list_vehicles:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List vehicles with status, odometer, next paper expiry and next service."
+
+  erp_list_fleet_reminders:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List vehicle papers and services that are due or overdue."
+
+  erp_list_breakdowns:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List vehicle breakdowns with status, repair cost and lessons affected."
+
+  erp_list_fines:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List traffic fines with amount, vehicle, driver and payment status."
+
+  erp_list_dues:
     enabled: true
     category: "finance"
     read_only: true
-    roles: ["user", "finance", "manager", "admin"]
-    description: "Look up invoice payment and reconciliation status by invoice number or aging bucket."
+    roles: ["owner", "staff"]
+    description: "List learners who owe money, most overdue first: billed, paid, due, overdue. totalItems is how many owe."
 
-  erp_get_inventory_alerts:
+  erp_list_invoices:
     enabled: true
-    category: "inventory"
+    category: "finance"
     read_only: true
-    roles: ["user", "inventory", "procurement", "manager", "admin"]
-    description: "List low-stock or reorder-threshold SKU alerts for the caller's warehouse/branch."
+    roles: ["owner", "staff"]
+    description: "List invoices by status, learner or issue date range (YYYY-MM-DD)."
 
-  erp_get_kpi_snapshot:
+  erp_list_payments:
     enabled: true
-    category: "executive"
+    category: "finance"
     read_only: true
-    roles: ["finance", "manager", "admin"]
-    description: "Compute verified executive ERP KPI snapshot directly from backend records."
+    roles: ["owner", "staff"]
+    description: "List payments and refunds received, newest first, by learner or date range (YYYY-MM-DD)."
 
-  erp_propose_po_action:
+  erp_get_business_dashboard:
     enabled: true
-    category: "procurement"
-    read_only: false
-    two_phase_approval: true
-    roles: ["procurement", "finance", "manager", "admin"]
-    description: "Create a two-phase approval proposal to approve, reject, or hold a Purchase Order."
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Business totals for today, this week, this month and a chosen range: billed, received, expenses, GST, dues, conversion rate, income by course, cost by vehicle. Use these totals instead of adding up lists."
+
+  erp_get_report:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. One detailed report for a date range (YYYY-MM-DD).owner"
 
 a2a:
-  agent_name: "TinyERP Copilot"
-  description: "Multi-agent ERP assistant for customer orders, purchase orders, invoices, inventory alerts, and KPI reporting."
+  agent_name: "TinyAI"
+  description: "Read-only TinyERP assistant for a driving school: learners, schedule, fleet and finance."
   protocol_version: "0.2.1"
   supported_modes: ["text", "json"]

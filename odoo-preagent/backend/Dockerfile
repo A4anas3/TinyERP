@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc pkg-config 
     && apt-get purge -y --auto-remove gcc pkg-config libcairo2-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd -m -u 1000 user && mkdir -p /app/generated_pdfs/drafts && chown -R user:user /app
+RUN useradd -m -u 1000 user && mkdir -p /app/generated_pdfs/drafts /app/sessions && chown -R user:user /app
 USER user
 COPY --chown=user . .
 EXPOSE 8000

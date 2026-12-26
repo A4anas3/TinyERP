@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
+from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import BaseModel, Field
@@ -71,6 +73,7 @@ class StrandsOrchestratorConfig(BaseModel):
     name: str = "TinyERP Multi-Agent Orchestrator"
     description: str = ""
     model_id: str = "main-agent"
+    tools: List[str] = Field(default_factory=list)
     system_prompt: str = ""
 
 
@@ -92,9 +95,10 @@ class StrandsEngineSettings(BaseModel):
     specialists: Dict[str, StrandsSpecialistConfig] = Field(default_factory=dict)
 
     def render_prompt(self, template: str) -> str:
-        """Substitutes `{react_prompt_block}` into an agent system prompt template."""
+        """Substitutes `{react_prompt_block}` and `{now_ist}` into an agent system prompt template."""
         block = (self.react_prompt_block or "").strip()
-        return (template or "").replace("{react_prompt_block}", block).strip()
+        now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y, %H:%M IST")
+        return (template or "").replace("{react_prompt_block}", block).replace("{now_ist}", now).strip()
 
 
 @lru_cache(maxsize=4)

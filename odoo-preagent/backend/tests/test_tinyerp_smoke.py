@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 from pathlib import Path
@@ -43,14 +42,12 @@ def test_strands_config_and_erp_specialists():
 
     cfg = get_strands_settings()
     assert set(cfg.specialists.keys()) == {
+        "learner_desk",
+        "schedule_planner",
+        "fleet_manager",
         "finance_analyst",
-        "procurement_agent",
-        "inventory_planner",
-        "hr_payroll_agent",
-        "sales_crm_agent",
-        "report_builder",
     }
-    assert "erp_get_customer_orders" in cfg.specialists["sales_crm_agent"].tools
+    assert "erp_list_dues" in cfg.specialists["finance_analyst"].tools
     assert cfg.runtime.run_timeout_seconds >= 1800
 
 
@@ -94,9 +91,9 @@ def test_rs256_auth_orders_admin_and_a2a_endpoints():
     card_res = client.get("/.well-known/agent.json")
     assert card_res.status_code == 200
     card = card_res.json()
-    assert card["name"] == "TinyERP Copilot"
+    assert card["name"] == "TinyAI"
     assert card["authentication"]["schemes"] == ["Bearer"]
-    assert any(s["id"] == "erp_get_customer_orders" for s in card["skills"])
+    assert any(s["id"] == "erp_list_learners" for s in card["skills"])
 
     with patch.object(jwt_auth, "_get_jwks_client", return_value=fake_client):
         # Missing / invalid JWT -> 401
@@ -122,11 +119,11 @@ def test_rs256_auth_orders_admin_and_a2a_endpoints():
 
         assert client.get("/api/admin/overview", headers={"Authorization": f"Bearer {user_token}"}).status_code == 403
         assert client.get("/api/admin/orders", headers={"Authorization": f"Bearer {user_token}"}).status_code == 403
-        assert client.post(
-            "/a2a",
-            headers={"Authorization": f"Bearer {user_token}"},
-            json={"skill": "erp_get_kpi_snapshot", "prompt": "kpi snapshot"},
-        ).status_code == 403
+        # A plain USER or ADMIN token has no school role, so A2A is refused
+        for token in (user_token, admin_token):
+            assert client.post(
+                "/a2a", headers={"Authorization": f"Bearer {token}"}, json={"skill": "erp_list_dues"},
+            ).status_code == 403
 
         # ADMIN can view overview & update order status
         ov = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {admin_token}"})
@@ -142,84 +139,26 @@ def test_rs256_auth_orders_admin_and_a2a_endpoints():
         assert patched.json()["status"] == "SHIPPED"
         assert patched.json()["tracking_number"] == "TRK-TEST-1"
 
-        # A2A JSON-RPC delegation works for USER (orders) and ADMIN (KPI)
-        a2a_user = client.post(
-            "/a2a",
-            headers={"Authorization": f"Bearer {user_token}"},
-            json={
-                "jsonrpc": "2.0",
-                "id": "rpc-1",
-                "method": "message/send",
-                "params": {"message": {"role": "user", "parts": [{"text": "List my orders"}]}},
-            },
-        )
-        assert a2a_user.status_code == 200
-        assert a2a_user.json()["result"]["status"]["state"] == "completed"
-        task_id = a2a_user.json()["result"]["id"]
-        assert client.get(f"/a2a/tasks/{task_id}", headers={"Authorization": f"Bearer {user_token}"}).status_code == 200
-
-        a2a_admin = client.post(
-            "/a2a",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={"skill": "erp_get_kpi_snapshot", "prompt": "Show KPI snapshot"},
-        )
-        assert a2a_admin.status_code == 200
-        assert a2a_admin.json()["status"]["state"] == "completed"
-
 
 @pytest.mark.asyncio
-async def test_erp_tools_rbac_and_two_phase_approval():
-    from tinyerp.core.auth_context import caller_auth_context
+async def test_demo_store_two_phase_approval():
     from tinyerp.erp.store import erp_store
-    from tinyerp.strands.tools.erp_tools import (
-        erp_get_customer_orders,
-        erp_get_kpi_snapshot,
-        erp_get_po_summary,
-        erp_propose_po_action,
-    )
 
     erp_store.reset_seed_data()
-
-    # Unauthenticated fails closed (401)
-    raw_unauth = await erp_get_po_summary()
-    unauth = raw_unauth if isinstance(raw_unauth, dict) else json.loads(raw_unauth)
-    assert unauth["status_code"] == 401
-
-    # USER role denied KPI snapshot (403)
-    user_claims = {"sub": "u-1", "email": "alice@example.com", "roles": ["USER"], "tenant_id": "default"}
-    with caller_auth_context(claims=user_claims):
-        raw_denied = await erp_get_kpi_snapshot()
-        denied = raw_denied if isinstance(raw_denied, dict) else json.loads(raw_denied)
-        assert denied["status_code"] == 403
-
-        orders = json.loads(await erp_get_customer_orders())
-        assert orders["total"] >= 5
-
-    # ADMIN role gets seeded POs and can propose + decide two-phase approval
-    admin_claims = {"sub": "u-admin", "email": "admin@example.com", "roles": ["ADMIN", "USER"], "tenant_id": "default"}
-    with caller_auth_context(claims=admin_claims):
-        po_res = json.loads(await erp_get_po_summary(status="pending_approval", limit=10))
-        assert po_res["totals"]["count"] >= 2
-
-        class _Ctx:
-            invocation_state = {}
-
-        proposal = json.loads(
-            await erp_propose_po_action(_Ctx(), po_number="PO-1001", action="approve", reason="Within budget")
-        )
-        assert proposal["approval_required"] is True
-        assert proposal["executed"] is False
-        assert proposal["idempotency_key"].startswith("po_PO-1001_approve_")
-
-        decided = await erp_store.decide_approval(
-            proposal_id=proposal["idempotency_key"],
-            decision="approve",
-            actor_user_id="u-admin",
-            note="Approved by admin",
-        )
-        assert decided["status"] == "approved"
-        approved_pos = await erp_store.list_purchase_orders(status="approved")
-        assert any(p["po_number"] == "PO-1001" for p in approved_pos)
+    await erp_store.record_approval_proposal({
+        "approval_required": True,
+        "executed": False,
+        "idempotency_key": "po_PO-1001_approve_test",
+        "target": {"entity": "purchase_order", "po_number": "PO-1001"},
+        "proposed_change": {"action": "approve", "reason": "Within budget"},
+        "scope": {"tenant_id": "default", "user_id": "u-admin"},
+    })
+    decided = await erp_store.decide_approval(
+        proposal_id="po_PO-1001_approve_test", decision="approve", actor_user_id="u-admin", note="ok",
+    )
+    assert decided["status"] == "approved"
+    approved = await erp_store.list_purchase_orders(status="approved")
+    assert any(p["po_number"] == "PO-1001" for p in approved)
 
 
 def test_svg_validator_accepts_static_and_blocks_script():
