@@ -48,11 +48,12 @@ public class ProgressController {
     @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
     public PageResponse<FeedbackResponse> listFeedback(
             @RequestParam(required = false) Integer maxRating,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        return feedbackService.list(maxRating, from, to, pageable);
+        return feedbackService.list(maxRating, from, to, q, pageable);
     }
 
     @PostMapping("/lesson-feedback/{id}/handled")

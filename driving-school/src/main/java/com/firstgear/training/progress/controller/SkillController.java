@@ -38,9 +38,10 @@ public class SkillController {
     public PageResponse<SkillResponse> list(
             @RequestParam(required = false) ProgressVehicleType vehicleType,
             @RequestParam(required = false) Boolean active,
+            @RequestParam(required = false) String q,
             @PageableDefault(size = 50) Pageable pageable
     ) {
-        return skillService.list(vehicleType, active, pageable);
+        return skillService.list(vehicleType, active, q, pageable);
     }
 
     @PostMapping

@@ -13,13 +13,11 @@ import {
   EmptyState,
   ErrorState,
   FilterBar,
-  Kanban,
   KpiCard,
   LoadingSkeleton,
   ModuleHeader,
   Money,
 } from '@/components/erp';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/field';
@@ -29,12 +27,18 @@ import { useDebounce, useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription } from '../utils';
 
-const BREAKDOWN_STAGES = [
-  { key: 'REPORTED', label: 'Reported', tone: 'danger' },
-  { key: 'ACKNOWLEDGED', label: 'Acknowledged', tone: 'warning' },
-  { key: 'IN_REPAIR', label: 'In Repair', tone: 'primary' },
-  { key: 'RESOLVED', label: 'Resolved', tone: 'success' },
-];
+const BREAKDOWN_STATUSES = ['REPORTED', 'ACKNOWLEDGED', 'IN_REPAIR', 'RESOLVED'];
+
+function BreakdownLessons({ item }) {
+  return (
+    <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums sm:block">
+      <p className="whitespace-nowrap">{item.lessonsAffected ?? 0} affected · {item.lessonsMoved ?? 0} moved</p>
+      <p className={item.lessonsPending ? 'font-semibold text-rose-700' : undefined}>
+        {item.lessonsPending ?? 0} pending
+      </p>
+    </div>
+  );
+}
 
 export function VehiclesPage() {
   const navigate = useNavigate();
@@ -310,6 +314,72 @@ export function VehiclesPage() {
     { key: 'status', header: 'Status', sortField: 'status', render: (r) => <StatusBadge status={r.status} /> },
   ];
 
+  const openBreakdown = (item) => {
+    if (item.status === 'RESOLVED') {
+      setCostBd(item);
+      setFixCost(item.repairCost ?? '');
+    } else {
+      setResolveCost('');
+      setResolveNote('');
+      setResolveBd(item);
+    }
+  };
+
+  const breakdownReference = (item) => (
+    <button
+      type="button"
+      className="cursor-pointer text-left font-semibold whitespace-nowrap text-primary hover:underline"
+      onClick={() => openBreakdown(item)}
+    >
+      {item.vehicleCode}
+      <span className="ml-2 font-mono text-xs font-normal text-muted-foreground sm:ml-0 sm:block">
+        {item.breakdownNo}
+      </span>
+    </button>
+  );
+
+  const breakdownActions = (item) => {
+    const resolved = item.status === 'RESOLVED';
+    const transition = item.status === 'REPORTED' ? ackBdMutation
+      : item.status === 'ACKNOWLEDGED' ? inRepairBdMutation : null;
+    const pending = transition?.isPending && transition.variables === item.id;
+    return (
+      <div className="flex justify-end gap-1.5">
+        {transition && (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={pending}
+            disabled={transition.isPending}
+            onClick={() => transition.mutate(item.id)}
+          >
+            {item.status === 'REPORTED' ? 'Acknowledge' : 'In Repair'}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className="text-primary" disabled={pending} onClick={() => openBreakdown(item)}>
+          {resolved ? 'Edit cost' : 'Resolve'}
+        </Button>
+      </div>
+    );
+  };
+
+  const breakdownColumns = [
+    { key: 'vehicleCode', header: 'Vehicle', render: breakdownReference },
+    {
+      key: 'problem', header: 'Problem',
+      render: (r) => (
+        <div className="max-w-[24cqw] @max-[58rem]/list:max-w-[16cqw]">
+          <p className="line-clamp-2 wrap-anywhere font-medium" title={r.problem}>{r.problem}</p>
+          {r.location && <p className="truncate text-xs text-muted-foreground" title={r.location}>{r.location}</p>}
+        </div>
+      ),
+    },
+    { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+    { key: 'blockedUntil', header: 'Blocked Until', render: (r) => <DateTime value={r.blockedUntil} className="@max-[58rem]/list:whitespace-normal" /> },
+    { key: 'lessons', header: 'Lessons', render: (r) => <BreakdownLessons item={r} /> },
+    { key: 'actions', header: 'Actions', align: 'right', render: breakdownActions },
+  ];
+
   const fineColumns = [
     { key: 'challanNo', header: 'Challan #', render: (r) => <span className="font-mono font-semibold">{r.challanNo}</span> },
     { key: 'vehicle', header: 'Vehicle', render: (r) => `${r.vehicleCode} (${r.registrationNo})` },
@@ -342,7 +412,11 @@ export function VehiclesPage() {
         }
       />
 
-      {dash && (
+      {dash && activeTab === 'breakdowns' ? (
+        <p className="text-sm text-muted-foreground">
+          <strong className="text-foreground">{dash.openBreakdowns}</strong> open breakdowns · {dash.availableCount} of {dash.totalVehicles} vehicles available
+        </p>
+      ) : dash && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <KpiCard label="Total Fleet" value={`${dash.totalVehicles}`} icon={<Car className="h-4 w-4" />} sublabel={`${dash.totalCars} cars · ${dash.totalScooters} scooters`} />
           <KpiCard label="Available" value={dash.availableCount} tone="success" />
@@ -364,7 +438,7 @@ export function VehiclesPage() {
           ]}
         />
 
-        <div className="p-3">
+        <div className={activeTab === 'breakdowns' ? undefined : 'p-3'}>
           {activeTab === 'vehicles' && (
             <>
               <FilterBar search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search code, registration, make">
@@ -401,45 +475,51 @@ export function VehiclesPage() {
           )}
 
           {activeTab === 'breakdowns' && (
-            breakdownsQuery.isLoading ? <LoadingSkeleton rows={4} /> :
-            breakdownsQuery.isError ? <ErrorState error={breakdownsQuery.error} onRetry={() => void breakdownsQuery.refetch()} /> : (
-              <Kanban
-                columns={BREAKDOWN_STAGES.map((st) => ({
-                  key: st.key,
-                  label: st.label,
-                  tone: st.tone,
-                  items: (breakdownsQuery.data?.items ?? []).filter((b) => b.status === st.key),
-                }))}
-                itemKey={(b) => b.id}
-                onOpenItem={(b) => {
-                  if (b.status === 'RESOLVED') {
-                    setCostBd(b);
-                    setFixCost(b.repairCost ?? '');
-                  } else {
-                    setResolveBd(b);
-                  }
-                }}
-                renderCard={(b) => ({
-                  title: `${b.vehicleCode} · ${b.breakdownNo}`,
-                  subtitle: b.problem,
-                  dateLabel: <>{b.location && b.location + " / "}Blocked until <DateTime value={b.blockedUntil} mode="datetime" /></>,
-                  badges: (
-                    <>
-                      <Badge tone="neutral">Affected: {b.lessonsAffected ?? 0}</Badge>
-                      <Badge tone="success">Moved: {b.lessonsMoved ?? 0}</Badge>
-                      <Badge tone={b.lessonsPending ? 'danger' : 'success'}>Pending: {b.lessonsPending ?? 0}</Badge>
-                    </>
-                  ),
-                })}
-                getMoveActions={(b) => {
-                  const acts = [];
-                  if (b.status === 'REPORTED') acts.push({ label: 'Acknowledge', targetStage: 'ACKNOWLEDGED', onMove: () => ackBdMutation.mutateAsync(b.id) });
-                  if (b.status === 'ACKNOWLEDGED') acts.push({ label: 'In Repair', targetStage: 'IN_REPAIR', onMove: () => inRepairBdMutation.mutateAsync(b.id) });
-                  if (b.status !== 'RESOLVED') acts.push({ label: 'Resolve', targetStage: 'RESOLVED', onMove: () => setResolveBd(b) });
-                  return acts;
-                }}
-              />
-            )
+            <>
+              <FilterBar compact>
+                <Select
+                  aria-label="Breakdown status"
+                  value={list.getParam('bdStatus')}
+                  onChange={(e) => list.updateParams({ bdStatus: e.target.value || null }, true)}
+                  className="w-auto"
+                >
+                  <option value="">All statuses</option>
+                  {BREAKDOWN_STATUSES.map((status) => (
+                    <option key={status} value={status}>{enumLabel(status)}</option>
+                  ))}
+                </Select>
+              </FilterBar>
+              {breakdownsQuery.isError ? (
+                <ErrorState error={breakdownsQuery.error} onRetry={() => void breakdownsQuery.refetch()} />
+              ) : (
+                <DataTable
+                  compact
+                  columns={breakdownColumns}
+                  data={breakdownsQuery.data?.items ?? []}
+                  rowKey={(r) => r.id}
+                  loading={breakdownsQuery.isLoading || breakdownsQuery.isFetching}
+                  emptyTitle="No breakdowns reported"
+                  hasFilters={Boolean(list.getParam('bdStatus'))}
+                  onClearFilters={() => list.updateParams({ bdStatus: null }, true)}
+                  pageInfo={breakdownsQuery.data}
+                  pageSizeControl={<PageSizeSelector size={list.size} onChange={list.setSize} />}
+                  onPageChange={list.setPage}
+                  mobileCardRender={(r) => (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        {breakdownReference(r)}
+                        <StatusBadge status={r.status} />
+                      </div>
+                      <p className="wrap-anywhere font-medium">{r.problem}</p>
+                      {r.location && <p className="wrap-anywhere text-muted-foreground">{r.location}</p>}
+                      <p>Blocked until <DateTime value={r.blockedUntil} /></p>
+                      <BreakdownLessons item={r} />
+                      {breakdownActions(r)}
+                    </div>
+                  )}
+                />
+              )}
+            </>
           )}
 
           {activeTab === 'fines' && (

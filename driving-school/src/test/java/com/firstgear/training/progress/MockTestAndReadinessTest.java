@@ -32,6 +32,27 @@ class MockTestAndReadinessTest extends ProgressIntegrationTestBase {
     private ProgressScheduler progressScheduler;
 
     @Test
+    void searchReadinessBeforePagingAndCombineWithStatus() throws Exception {
+        publishEnrolment(UUID.randomUUID(), UUID.randomUUID(), "Aarav", "one@test.com", "CAR_LEARNER", "CAR");
+        publishEnrolment(UUID.randomUUID(), UUID.randomUUID(), "Meera Patil", "two@test.com", "CAR_LEARNER", "CAR");
+        String token = TestTokens.bearer("STAFF", "staff@school.test");
+        mockMvc.perform(get("/api/v1/mock-readiness").param("size", "1").param("q", " meera P ")
+                        .param("attempted", "false").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].learnerName").value("Meera Patil"));
+        mockMvc.perform(get("/api/v1/mock-readiness").param("q", "900001").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(2));
+        mockMvc.perform(get("/api/v1/mock-readiness").param("q", "meera").param("attempted", "true")
+                        .param("ready", "false").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+        mockMvc.perform(get("/api/v1/mock-readiness").param("q", "%").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+        mockMvc.perform(get("/api/v1/skills").param("q", "clutch_co").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1));
+    }
+
+    @Test
     void test18_51_mockTestHidesAnswersBeforeSubmit_andBlocksOtherLearner() throws Exception {
         UUID learnerA = UUID.randomUUID();
         UUID learnerB = UUID.randomUUID();

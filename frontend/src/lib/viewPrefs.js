@@ -1,5 +1,5 @@
 /**
- * Stores ONLY non-sensitive UI view preferences (e.g., list vs kanban, page size, sort).
+ * Stores ONLY non-sensitive UI view preferences (e.g., page size, sort).
  * Never store tokens, PII, or business records here.
  */
 const PREFIX = 'fg:pref:';

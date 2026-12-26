@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Plus, Settings2 } from 'lucide-react';
@@ -10,18 +10,39 @@ import {
   DataTable,
   DateTime,
   ErrorState,
-  FilterBar,
+  SearchBar,
   ModuleHeader,
 } from '@/components/erp';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select, Textarea } from '@/components/ui/field';
-import { Tabs } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { staffApi } from '../api';
-import { useDebounce, useListParams } from '../hooks/useDebounce';
+import { useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, ReasonConfirmDialog } from '../components/StaffShared';
 import { enumLabel, errorDescription } from '../utils';
+
+const sections = [
+  { id: 'readiness', label: 'Mock Readiness', search: 'Search by name or phone', load: 'listMockReadiness' },
+  { id: 'feedback', label: 'Lesson Feedback', search: 'Search learner, instructor or comment', load: 'listLessonFeedback' },
+  { id: 'questions', label: 'Question Bank', search: 'Search question or code', load: 'listQuestions' },
+  { id: 'skills', label: 'Skills Catalogue', search: 'Search skill or code', load: 'listSkills' },
+];
+
+function ReadinessStatus({ row }) {
+  if (row.mockReady) return <Badge tone="success">Ready</Badge>;
+  if (!row.testsTaken) return <span className="text-muted-foreground">Not started</span>;
+  return <Badge tone="warning">Needs practice</Badge>;
+}
+
+function LearnerLink({ row }) {
+  return (
+    <Link to={`/staff/learners/${row.learnerId}?tab=progress`} className="font-semibold text-foreground hover:text-primary hover:underline">
+      {row.learnerName || row.learnerId}
+    </Link>
+  );
+}
 
 export function TrainingPage() {
   const queryClient = useQueryClient();
@@ -30,8 +51,8 @@ export function TrainingPage() {
   const canManageSkills = canPerformAction(user, 'manageSkills');
 
   const list = useListParams('training', { size: 20 });
-  const activeTab = list.getParam('tab') || 'readiness';
-  const debouncedQ = useDebounce(list.q, 300);
+  const section = sections.find(s => s.id === list.getParam('tab')) ?? sections[0];
+  const activeTab = section.id;
 
   const [handleFeedbackId, setHandleFeedbackId] = useState(null);
   const [questionOpen, setQuestionOpen] = useState(false);
@@ -47,55 +68,23 @@ export function TrainingPage() {
   const [correct, setCorrect] = useState('1');
   const [explanation, setExplanation] = useState('');
 
-  const readinessQuery = useQuery({
-    queryKey: queryKeys.training.readiness({ page: list.page, size: list.size, ready: list.getParam('ready') }),
-    queryFn: ({ signal }) =>
-      staffApi.listMockReadiness(
-        {
-          ready: list.getParam('ready') === 'true' ? true : list.getParam('ready') === 'false' ? false : undefined,
-          page: list.page,
-          size: list.size,
-        },
-        signal,
-      ),
-    enabled: activeTab === 'readiness',
-    placeholderData: (prev) => prev,
-  });
-
-  const feedbackQuery = useQuery({
-    queryKey: queryKeys.training.feedback({ page: list.page, size: list.size, maxRating: list.getParam('maxRating') }),
-    queryFn: ({ signal }) =>
-      staffApi.listLessonFeedback(
-        { maxRating: list.getParam('maxRating') || undefined, page: list.page, size: list.size },
-        signal,
-      ),
-    enabled: activeTab === 'feedback',
-    placeholderData: (prev) => prev,
-  });
-
-  const questionParams = useMemo(
-    () => ({
-      topic: list.getParam('topic') || undefined,
-      q: debouncedQ || undefined,
-      page: list.page,
-      size: list.size,
-      sort: list.sortParam,
-    }),
-    [list, debouncedQ],
-  );
-
-  const questionsQuery = useQuery({
-    queryKey: queryKeys.training.questions(questionParams),
-    queryFn: ({ signal }) => staffApi.listQuestions(questionParams, signal),
-    enabled: activeTab === 'questions',
-    placeholderData: (prev) => prev,
-  });
-
-  const skillsQuery = useQuery({
-    queryKey: queryKeys.training.skills({ page: list.page, size: list.size }),
-    queryFn: ({ signal }) => staffApi.listSkills({ page: list.page, size: list.size }, signal),
-    enabled: activeTab === 'skills',
-    placeholderData: (prev) => prev,
+  const ready = list.getParam('ready');
+  const maxRating = list.getParam('maxRating');
+  const topic = list.getParam('topic');
+  const filters = {
+    readiness: {
+      ready: ready === 'true' ? true : ready === 'false' ? false : undefined,
+      attempted: ready === 'unstarted' ? false : ready === 'false' ? true : undefined,
+    },
+    feedback: { maxRating: maxRating || undefined },
+    questions: { topic: topic || undefined, sort: list.sortParam },
+    skills: {},
+  };
+  const params = { page: list.page, size: list.size, q: list.q || undefined, ...filters[activeTab] };
+  const results = useQuery({
+    queryKey: queryKeys.training[activeTab](params),
+    queryFn: ({ signal }) => staffApi[section.load](params, signal),
+    placeholderData: (previous, query) => query?.queryKey[1] === activeTab ? previous : undefined,
   });
 
   const handleFeedbackMutation = useMutation({
@@ -147,20 +136,11 @@ export function TrainingPage() {
   });
 
   const readinessCols = [
-    {
-      key: 'learnerName',
-      header: 'Learner',
-      render: (r) => (
-        <Link to={`/staff/learners/${r.learnerId}?tab=progress`} className="font-semibold text-indigo-800 hover:underline">
-          {r.learnerName || r.learnerId}
-        </Link>
-      ),
-    },
-    { key: 'vehicleType', header: 'Type', render: (r) => enumLabel(r.vehicleType) },
-    { key: 'mockReady', header: 'Ready', render: (r) => <Badge tone={r.mockReady ? 'success' : 'warning'}>{r.mockReady ? 'Ready' : 'Not Ready'}</Badge> },
-    { key: 'lastScorePercent', header: 'Last Score', align: 'right', render: (r) => r.lastScorePercent !== null ? `${r.lastScorePercent}%` : '—' },
-    { key: 'goodInARow', header: 'Streak', align: 'center', render: (r) => r.goodInARow },
-    { key: 'testsTaken', header: 'Attempts', align: 'center', render: (r) => r.testsTaken },
+    { key: 'learnerName', header: 'Learner', render: (r) => <LearnerLink row={r} /> },
+    { key: 'vehicleType', header: 'Vehicle', render: (r) => enumLabel(r.vehicleType) },
+    { key: 'mockReady', header: 'Status', render: (r) => <ReadinessStatus row={r} /> },
+    { key: 'lastScorePercent', header: 'Last score', align: 'right', render: (r) => r.lastScorePercent != null ? `${r.lastScorePercent}%` : '—' },
+    { key: 'testsTaken', header: 'Attempts', align: 'right', render: (r) => r.testsTaken },
   ];
 
   const feedbackCols = [
@@ -212,14 +192,40 @@ export function TrainingPage() {
     setQuestionOpen(true);
   };
 
+  const table = {
+    readiness: {
+      columns: readinessCols,
+      rowKey: r => `${r.learnerId}-${r.vehicleType}`,
+      mobileCardRender: r => (
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <LearnerLink row={r} />
+            <p className="mt-1 text-muted-foreground">
+              {enumLabel(r.vehicleType)} · {r.testsTaken} {r.testsTaken === 1 ? 'attempt' : 'attempts'}
+              {r.lastScorePercent != null && ` · Last score ${r.lastScorePercent}%`}
+            </p>
+          </div>
+          <ReadinessStatus row={r} />
+        </div>
+      ),
+      filter: 'ready',
+    },
+    feedback: { columns: feedbackCols, filter: 'maxRating' },
+    questions: { columns: questionCols, filter: 'topic' },
+    skills: { columns: skillCols },
+  }[activeTab];
+  const filterValue = table.filter ? list.getParam(table.filter) : '';
+  const changeFilter = e => list.updateParams({ [table.filter]: e.target.value }, true);
+
   return (
-    <div className="space-y-4">
+    <div>
       <ModuleHeader
+        compact
         title="Training Progress"
-        subtitle="Mock test readiness, learner feedback handling, and question bank administration"
+        count={results.data?.totalItems}
         actions={
           <div className="flex flex-wrap gap-2">
-            {canManageSkills && (
+            {activeTab === 'skills' && canManageSkills && (
               <Button asChild variant="secondary" size="sm">
                 <Link to="/owner/skills">
                   <Settings2 className="h-3.5 w-3.5" /> Manage Skills
@@ -249,72 +255,75 @@ export function TrainingPage() {
         }
       />
 
-      <div className="rounded-lg border border-slate-200 bg-white shadow-xs">
-        <Tabs
-          activeId={activeTab}
-          onChange={(tab) => list.updateParams({ tab, page: 0 })}
-          items={[
-            { id: 'readiness', label: 'Mock Readiness' },
-            { id: 'feedback', label: 'Lesson Feedback' },
-            { id: 'questions', label: 'Question Bank' },
-            { id: 'skills', label: 'Skills Catalogue' },
-          ]}
-        />
-
-        <div className="p-3">
-          {activeTab === 'readiness' && (
-            <>
-              <FilterBar>
-                <Select value={list.getParam('ready')} onChange={(e) => list.updateParams({ ready: e.target.value || null }, true)} className="w-auto min-w-36">
-                  <option value="">All learners</option>
-                  <option value="true">Mock ready</option>
-                  <option value="false">Not ready yet</option>
-                </Select>
-                <PageSizeSelector size={list.size} onChange={list.setSize} />
-              </FilterBar>
-              {readinessQuery.isError && !readinessQuery.data ? <ErrorState error={readinessQuery.error} onRetry={() => void readinessQuery.refetch()} /> : (
-                <DataTable columns={readinessCols} data={readinessQuery.data?.items ?? []} rowKey={(r) => `${r.learnerId}-${r.vehicleType}`} loading={readinessQuery.isLoading || readinessQuery.isFetching} pageInfo={readinessQuery.data} onPageChange={list.setPage} />
-              )}
-            </>
-          )}
-
-          {activeTab === 'feedback' && (
-            <>
-              <FilterBar>
-                <Select value={list.getParam('maxRating')} onChange={(e) => list.updateParams({ maxRating: e.target.value || null }, true)} className="w-auto min-w-40">
-                  <option value="">All ratings</option>
-                  <option value="2">2 stars & below</option>
-                  <option value="3">3 stars & below</option>
-                </Select>
-                <PageSizeSelector size={list.size} onChange={list.setSize} />
-              </FilterBar>
-              {feedbackQuery.isError && !feedbackQuery.data ? <ErrorState error={feedbackQuery.error} onRetry={() => void feedbackQuery.refetch()} /> : (
-                <DataTable columns={feedbackCols} data={feedbackQuery.data?.items ?? []} rowKey={(r) => r.id} loading={feedbackQuery.isLoading || feedbackQuery.isFetching} pageInfo={feedbackQuery.data} onPageChange={list.setPage} />
-              )}
-            </>
-          )}
-
-          {activeTab === 'questions' && (
-            <>
-              <FilterBar search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search question text or code">
-                <Select value={list.getParam('topic')} onChange={(e) => list.updateParams({ topic: e.target.value || null }, true)} className="w-auto min-w-36">
-                  <option value="">All topics</option>
-                  {(['ROAD_SIGN', 'TRAFFIC_RULE', 'SAFETY', 'LICENCE_RULE']).map((t) => <option key={t} value={t}>{enumLabel(t)}</option>)}
-                </Select>
-                <PageSizeSelector size={list.size} onChange={list.setSize} />
-              </FilterBar>
-              {questionsQuery.isError && !questionsQuery.data ? <ErrorState error={questionsQuery.error} onRetry={() => void questionsQuery.refetch()} /> : (
-                <DataTable columns={questionCols} data={questionsQuery.data?.items ?? []} rowKey={(r) => r.id} loading={questionsQuery.isLoading || questionsQuery.isFetching} onRowClick={openEditQuestion} sortField={list.sortField} sortDir={list.sortDir} onSortChange={list.setSort} pageInfo={questionsQuery.data} onPageChange={list.setPage} />
-              )}
-            </>
-          )}
-
-          {activeTab === 'skills' && (
-            skillsQuery.isError && !skillsQuery.data ? <ErrorState error={skillsQuery.error} onRetry={() => void skillsQuery.refetch()} /> : (
-              <DataTable columns={skillCols} data={skillsQuery.data?.items ?? []} rowKey={(r) => r.id} loading={skillsQuery.isLoading || skillsQuery.isFetching} pageInfo={skillsQuery.data} onPageChange={list.setPage} />
-            )
-          )}
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2 sm:px-3 sm:py-2.5">
+          <Tabs
+            value={activeTab}
+            onValueChange={tab => list.updateParams({ tab, page: 0, q: null })}
+            className="min-w-0 max-sm:w-full"
+          >
+            <TabsList aria-label="Training section" className="gap-0 max-sm:grid max-sm:w-full max-sm:grid-cols-2">
+              {sections.map(({ id, label }) => (
+                <TabsTrigger key={id} value={id} className="px-2.5 data-[state=active]:text-primary sm:text-[13px]">
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:max-w-md sm:flex-1 sm:min-w-[22rem]">
+            <SearchBar
+              key={activeTab}
+              value={list.q}
+              onChange={value => { if (value.trim() !== list.q) list.setQuery(value); }}
+              debounceMs={300}
+              aria-label={section.search}
+              placeholder={section.search}
+              className="min-w-48"
+            />
+            {activeTab === 'readiness' && (
+              <Select aria-label="Readiness status" value={ready} onChange={changeFilter} className="sm:w-auto sm:text-[13px]">
+                <option value="">All learners</option>
+                <option value="unstarted">Not started</option>
+                <option value="false">Needs practice</option>
+                <option value="true">Ready</option>
+              </Select>
+            )}
+            {activeTab === 'feedback' && (
+              <Select aria-label="Rating" value={maxRating} onChange={changeFilter} className="sm:w-auto sm:text-[13px]">
+                <option value="">All ratings</option>
+                <option value="2">2 stars &amp; below</option>
+                <option value="3">3 stars &amp; below</option>
+              </Select>
+            )}
+            {activeTab === 'questions' && (
+              <Select aria-label="Topic" value={topic} onChange={changeFilter} className="sm:w-auto sm:text-[13px]">
+                <option value="">All topics</option>
+                {['ROAD_SIGN', 'TRAFFIC_RULE', 'SAFETY', 'LICENCE_RULE'].map(t => <option key={t} value={t}>{enumLabel(t)}</option>)}
+              </Select>
+            )}
+          </div>
         </div>
+        {results.isError && !results.data ? (
+          <ErrorState error={results.error} onRetry={() => void results.refetch()} />
+        ) : (
+          <DataTable
+            compact
+            columns={table.columns}
+            rowKey={table.rowKey ?? (r => r.id)}
+            mobileCardRender={table.mobileCardRender}
+            data={results.data?.items ?? []}
+            loading={results.isFetching}
+            hasFilters={Boolean(list.q || filterValue)}
+            onClearFilters={() => list.updateParams({ q: null, ...(table.filter && { [table.filter]: null }) }, true)}
+            onRowClick={activeTab === 'questions' ? openEditQuestion : undefined}
+            sortField={list.sortField}
+            sortDir={list.sortDir}
+            onSortChange={list.setSort}
+            pageInfo={results.data}
+            pageSizeControl={<PageSizeSelector size={list.size} onChange={list.setSize} />}
+            onPageChange={list.setPage}
+          />
+        )}
       </div>
 
       <ReasonConfirmDialog

@@ -27,9 +27,11 @@ export function DataTable({
   onSortChange,
   pageInfo,
   onPageChange,
+  pageSizeControl,
   groupBy,
   groupByLabel = 'This page',
   mobileCardRender,
+  compact = false,
   className,
 }) {
   if (loading && data.length === 0) {
@@ -69,7 +71,11 @@ export function DataTable({
   })();
 
   return (
-    <div className={cn('rounded-lg border border-border bg-card shadow-xs', className)}>
+    <div className={cn(
+      'border-border bg-card',
+      compact ? '@container/list border-t' : 'rounded-lg border shadow-xs',
+      className,
+    )}>
       {groupBy && (
         <div className="flex items-center justify-between border-b border-border bg-amber-50/70 px-3 py-1.5 text-xs text-amber-950">
           <span className="font-semibold">Grouped locally ({groupByLabel})</span>
@@ -78,7 +84,7 @@ export function DataTable({
       )}
 
       {/* Mobile card list (360px friendly) */}
-      <div className="divide-y divide-border sm:hidden">
+      <div className={cn('divide-y divide-border', compact ? '@min-[44rem]/list:hidden' : 'sm:hidden')}>
         {groups.map((group) => (
           <Fragment key={group.label || '__all'}>
             {group.label && (
@@ -96,7 +102,7 @@ export function DataTable({
                   onKeyDown={
                     onRowClick
                       ? (e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
                             onRowClick(row);
                           }
@@ -106,7 +112,8 @@ export function DataTable({
                   role={onRowClick ? 'button' : undefined}
                   tabIndex={onRowClick ? 0 : undefined}
                   className={cn(
-                    'p-3 text-xs',
+                    'text-xs',
+                    compact ? 'px-2.5 py-2' : 'p-3',
                     onRowClick && 'cursor-pointer active:bg-accent/60',
                   )}
                 >
@@ -134,7 +141,7 @@ export function DataTable({
       </div>
 
       {/* Desktop dense ERP table using shadcn/ui Table primitives */}
-      <div className="hidden sm:block">
+      <div className={cn('hidden', compact ? '@min-[44rem]/list:block' : 'sm:block')}>
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -145,6 +152,7 @@ export function DataTable({
                     key={col.key}
                     scope="col"
                     className={cn(
+                      compact && 'px-2.5 py-1.5 text-muted-foreground @max-[58rem]/list:px-1.5',
                       col.align === 'right' && 'text-right',
                       col.align === 'center' && 'text-center',
                       col.className,
@@ -203,7 +211,7 @@ export function DataTable({
                       onKeyDown={
                         onRowClick
                           ? (e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
+                              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                                 e.preventDefault();
                                 onRowClick(row);
                               }
@@ -212,6 +220,7 @@ export function DataTable({
                       }
                       tabIndex={onRowClick ? 0 : undefined}
                       className={cn(
+                        compact && 'h-9',
                         onRowClick && 'cursor-pointer hover:bg-accent/50 focus-visible:bg-accent',
                       )}
                     >
@@ -219,6 +228,7 @@ export function DataTable({
                         <TableCell
                           key={col.key}
                           className={cn(
+                            compact && 'px-2.5 py-1 sm:text-[13px] sm:leading-4 @max-[58rem]/list:px-1.5',
                             col.align === 'right' && 'text-right tabular-nums',
                             col.align === 'center' && 'text-center',
                             col.className,
@@ -239,11 +249,13 @@ export function DataTable({
       {/* Pagination bar */}
       {pageInfo && (
         <Pagination
+          className={compact ? 'px-2.5 py-1.5' : undefined}
           page={pageInfo.page}
           pageSize={pageInfo.size}
           totalItems={pageInfo.totalItems}
           totalPages={pageInfo.totalPages}
           itemCount={data.length}
+          pageSizeControl={pageSizeControl}
           onPageChange={onPageChange}
         />
       )}

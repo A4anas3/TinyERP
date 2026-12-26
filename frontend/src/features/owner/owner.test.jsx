@@ -181,7 +181,47 @@ describe('WP9 Owner module', () => {
   });
 
   describe('PayrollPage', () => {
-    it('renders payroll rows with status badges', async () => {
+    it('opens instructor history, searches paid records, and returns to the chosen month', async () => {
+      const row = {
+        id: 'p1', instructorId: 'i1', instructorName: 'Ravi Kulkarni', month: '2025-11-01',
+        lessonsCount: 2, totalMinutes: 90, grossAmount: 300, netAmount: 300,
+        status: 'PAID', paidOn: '2025-12-02', paymentMode: 'BANK', paymentRef: 'NEFT123',
+      };
+      const monthly = vi.spyOn(ownerApi, 'listPayroll').mockResolvedValue([row]);
+      const history = vi.spyOn(ownerApi, 'payrollHistory').mockResolvedValue({
+        items: [row], page: 0, size: 20, totalPages: 1, totalItems: 1,
+      });
+      renderWithProviders(<PayrollPage />, '/owner/payroll');
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Payroll history for Ravi Kulkarni' }))[0]);
+      expect(history.mock.calls[0][0].instructorId).toBe('i1');
+      expect(screen.queryByRole('button', { name: /Generate draft/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show all instructors' }));
+      fireEvent.change(screen.getByLabelText('Payroll status'), { target: { value: 'PAID' } });
+      const search = screen.getByRole('searchbox');
+      fireEvent.change(search, { target: { value: 'NE' } });
+      fireEvent.change(search, { target: { value: 'NEFT' } });
+      expect(history.mock.lastCall[0].q).toBeUndefined();
+      await waitFor(() => expect(history.mock.lastCall[0]).toMatchObject({
+        q: 'NEFT', status: 'PAID', page: 0, instructorId: undefined,
+      }));
+      expect((await screen.findAllByText(/BANK.*NEFT123/)).length).toBeGreaterThan(0);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Nov 2025' })[0]);
+      expect(monthly.mock.lastCall[0]).toBe('2025-11');
+      expect(screen.getByLabelText('Payroll month')).toHaveValue('2025-11');
+    });
+
+    it('does not request payroll data for staff', () => {
+      setRole('STAFF');
+      const monthly = vi.spyOn(ownerApi, 'listPayroll');
+      const history = vi.spyOn(ownerApi, 'payrollHistory');
+      renderWithProviders(<PayrollPage />, '/owner/payroll');
+      expect(monthly).not.toHaveBeenCalled();
+      expect(history).not.toHaveBeenCalled();
+    });
+
+    it('only approves payroll once on confirmation and keeps payment separate', async () => {
+      const approve = vi.spyOn(ownerApi, 'approvePayroll').mockResolvedValue({});
+      const pay = vi.spyOn(ownerApi, 'payPayroll').mockResolvedValue({});
       vi.spyOn(ownerApi, 'listPayroll').mockResolvedValue([
         {
           id: 'p-1',
@@ -207,7 +247,39 @@ describe('WP9 Owner module', () => {
 
       expect((await screen.findAllByText('Ravi Kulkarni')).length).toBeGreaterThan(0);
       expect(screen.getAllByText('Draft').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Approve').length).toBeGreaterThan(0);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Review' })[0]);
+      expect(screen.getByRole('dialog')).toHaveTextContent('Festival bonus');
+      expect(approve).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve only' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(approve).toHaveBeenCalledExactlyOnceWith('p-1');
+      expect(pay).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['DRAFT', 'Review', 'Approve & mark paid', 'approveAndPayPayroll'],
+      ['APPROVED', 'Mark Paid', 'Record payment', 'payPayroll'],
+    ])('records %s payroll from a single dialog and a single request', async (status, open, action, method) => {
+      const row = {
+        id: 'p2', instructorId: 'i2', instructorName: 'Meera Rao', month: '2026-11-01',
+        totalMinutes: 120, lessonsCount: 3, grossAmount: 500, netAmount: 500, status, version: 4,
+      };
+      vi.spyOn(ownerApi, 'listPayroll').mockResolvedValue([row]);
+      const approve = vi.spyOn(ownerApi, 'approvePayroll').mockResolvedValue({});
+      const combined = vi.spyOn(ownerApi, 'approveAndPayPayroll').mockResolvedValue({});
+      const payment = vi.spyOn(ownerApi, 'payPayroll').mockResolvedValue({});
+      renderWithProviders(<PayrollPage />, '/owner/payroll');
+      fireEvent.click((await screen.findAllByRole('button', { name: open }))[0]);
+      fireEvent.change(screen.getByLabelText('Paid on'), { target: { value: '2025-12-01' } });
+      fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'UPI' } });
+      fireEvent.change(screen.getByLabelText('Reference (optional)'), { target: { value: ' REF12 ' } });
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(ownerApi[method]).toHaveBeenCalledExactlyOnceWith('p2', {
+        version: 4, paidOn: '2025-12-01', paymentMode: 'UPI', paymentRef: 'REF12',
+      });
+      expect(approve).not.toHaveBeenCalled();
+      expect(combined.mock.calls.length + payment.mock.calls.length).toBe(1);
     });
   });
 

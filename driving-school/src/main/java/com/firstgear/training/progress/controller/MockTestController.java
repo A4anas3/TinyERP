@@ -73,8 +73,10 @@ public class MockTestController {
     public PageResponse<ReadinessResponse> listReadiness(
             @RequestParam(required = false) ProgressVehicleType vehicleType,
             @RequestParam(required = false) Boolean ready,
+            @RequestParam(required = false) Boolean attempted,
+            @RequestParam(required = false) String q,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        return mockTestService.listReadiness(vehicleType, ready, pageable);
+        return mockTestService.listReadiness(vehicleType, ready, attempted, q, pageable);
     }
 }

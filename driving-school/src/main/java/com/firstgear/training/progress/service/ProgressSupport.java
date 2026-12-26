@@ -9,13 +9,16 @@ import com.firstgear.training.api.LessonQuery;
 import com.firstgear.training.progress.entity.ProgressPackageCopy;
 import com.firstgear.training.progress.entity.ProgressVehicleType;
 import com.firstgear.training.progress.repository.ProgressPackageCopyRepository;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -48,6 +51,16 @@ public class ProgressSupport {
         return raw.replace("\\", "\\\\")
                 .replace("%", "\\%")
                 .replace("_", "\\_");
+    }
+
+    static <T> Specification<T> textSearch(String q, String... fields) {
+        if (q == null || q.isBlank()) {
+            return (root, query, cb) -> null;
+        }
+        String pattern = "%" + escapeLike(q.strip().toLowerCase(Locale.ROOT)) + "%";
+        return (root, query, cb) -> cb.or(Arrays.stream(fields)
+                .map(field -> cb.like(cb.lower(root.get(field)), pattern, '\\'))
+                .toArray(Predicate[]::new));
     }
 
     public static String formatIst(Instant instant) {

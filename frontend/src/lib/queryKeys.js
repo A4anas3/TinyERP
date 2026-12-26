@@ -107,6 +107,7 @@ export const queryKeys = {
     dues: (params) => ['billing', 'dues', params],
     expenses: (params) => ['billing', 'expenses', params],
     payroll: (month) => ['billing', 'payroll', month ?? ''],
+    payrollHistory: (params) => ['billing', 'payroll', 'history', params],
     creditNotes: (learnerId) => ['billing', 'credit-notes', learnerId],
   },
   owner: {

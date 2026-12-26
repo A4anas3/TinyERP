@@ -13,19 +13,25 @@ export function FilterBar({
   groupBy,
   onGroupByChange,
   localGroupingNote = false,
+  compact = false,
   children,
   className,
 }) {
   return (
     <div
       className={cn(
-        'mb-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2.5 shadow-xs',
+        'flex flex-col gap-2 bg-white',
+        compact ? 'p-2' : 'mb-3 rounded-lg border border-slate-200 p-2.5 shadow-xs',
         className,
       )}
     >
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className={cn(
+        'flex gap-2',
+        compact ? 'flex-wrap items-center [&_select]:px-2 sm:[&_select]:text-[13px]' : 'flex-col sm:flex-row sm:flex-wrap sm:items-center',
+      )}>
         {onSearchChange !== undefined && (
           <SearchBar
+            className={compact ? 'max-sm:order-first sm:min-w-40' : undefined}
             value={search ?? ''}
             onChange={onSearchChange}
             placeholder={searchPlaceholder}
@@ -41,7 +47,7 @@ export function FilterBar({
               id="erp-groupby"
               value={groupBy ?? ''}
               onChange={(e) => onGroupByChange(e.target.value)}
-              className="w-auto min-w-32"
+              className={compact ? 'w-auto min-w-0' : 'w-auto min-w-32'}
             >
               <option value="">None</option>
               {groupByOptions.map((opt) => (

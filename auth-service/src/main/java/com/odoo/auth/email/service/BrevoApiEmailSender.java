@@ -18,7 +18,6 @@ public class BrevoApiEmailSender implements EmailSender {
 
     private static final Logger log = LoggerFactory.getLogger(BrevoApiEmailSender.class);
     private static final String ENDPOINT = "https://api.brevo.com/v3/smtp/email";
-
     private static final String VERIFY_SUBJECT = "Verify your email address";
     private static final String RESET_SUBJECT = "Reset your password";
 

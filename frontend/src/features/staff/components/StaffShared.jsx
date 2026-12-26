@@ -9,6 +9,28 @@ export function StatusBadge({ status, label }) {
   return <Badge tone={statusTone(status)}>{label ?? enumLabel(status)}</Badge>;
 }
 
+export function LearnerCell({ name, phone }) {
+  return (
+    <div className="min-w-0 @min-[44rem]/list:max-w-[17cqw]">
+      <p className="truncate text-[13px] font-semibold" title={name}>{name}</p>
+      <p className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{phone}</p>
+    </div>
+  );
+}
+
+export function CourseCell({ course, vehicleType, inline = false }) {
+  const type = enumLabel(vehicleType);
+  if (!course) return type;
+  const includeType = vehicleType && !course.toLowerCase().split(/\W+/).includes(type.toLowerCase());
+  if (inline) return includeType ? [course, type].join(' · ') : course;
+  return (
+    <div className="max-w-[16cqw]">
+      <p className="truncate" title={course}>{course}</p>
+      {includeType && <p className="text-xs text-muted-foreground">{type}</p>}
+    </div>
+  );
+}
+
 export function PageSizeSelector({
   size,
   onChange,

@@ -5,7 +5,6 @@ export * from './DataTable';
 export * from './DateTime';
 export * from './FileField';
 export * from './FilterBar';
-export * from './Kanban';
 export * from './KpiCard';
 export * from './ModuleHeader';
 export * from './Money';

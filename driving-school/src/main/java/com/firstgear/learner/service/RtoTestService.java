@@ -39,7 +39,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -118,7 +120,7 @@ public class RtoTestService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<RtoTestResponse> list(RtoTestStatus status,
+    public PageResponse<RtoTestResponse> list(String q, RtoTestStatus status,
                                               RtoTestType testType,
                                               UUID licenceCaseId,
                                               LocalDate fromDate,
@@ -127,7 +129,13 @@ public class RtoTestService {
         SortValidator.validate(pageable, ALLOWED_SORT_FIELDS);
         Instant fromAt = fromDate != null ? BusinessTime.atStartOfDay(fromDate).toInstant() : Instant.EPOCH;
         Instant toAt = toDate != null ? BusinessTime.atStartOfDay(toDate.plusDays(1)).toInstant() : Instant.EPOCH;
+        // Multiple learners can have the same RTO slot.
+        if (pageable.isPaged() && pageable.getSort().getOrderFor("id") == null) {
+            pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                    pageable.getSort().and(Sort.by("id")));
+        }
         Page<RtoTest> page = rtoTestRepository.search(
+                q == null ? "" : q.strip(),
                 status,
                 testType,
                 licenceCaseId != null,

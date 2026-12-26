@@ -136,6 +136,9 @@ export const ownerApi = {
   listPayroll: (month, signal) =>
     schoolApi.get('/api/v1/payroll', month ? { month } : undefined, signal),
 
+  payrollHistory: (params, signal) =>
+    schoolApi.get('/api/v1/payroll/history', params, signal),
+
   generatePayroll: (month) =>
     schoolApi.post('/api/v1/payroll/generate', { month }),
 
@@ -144,6 +147,9 @@ export const ownerApi = {
 
   approvePayroll: (id) =>
     schoolApi.post(`/api/v1/payroll/${enc(id)}/approve`),
+
+  approveAndPayPayroll: (id, body) =>
+    schoolApi.post(`/api/v1/payroll/${enc(id)}/approve-and-pay`, body),
 
   payPayroll: (id, body) =>
     schoolApi.post(`/api/v1/payroll/${enc(id)}/pay`, body),

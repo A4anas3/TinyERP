@@ -8,6 +8,10 @@ export function enumLabel(value) {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
+export function documentLabel(type) {
+  return type === 'ID_PROOF' ? 'ID Proof' : enumLabel(type);
+}
+
 export function statusTone(
   status,
 ) {

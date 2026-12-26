@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -55,15 +54,9 @@ public class QuestionService {
             if (active != null) {
                 predicates.add(cb.equal(root.get("active"), active));
             }
-            if (q != null && !q.isBlank()) {
-                String pattern = "%" + ProgressSupport.escapeLike(q.trim().toLowerCase(Locale.ROOT)) + "%";
-                predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("questionText")), pattern, '\\'),
-                        cb.like(cb.lower(root.get("code")), pattern, '\\')
-                ));
-            }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+        spec = spec.and(ProgressSupport.textSearch(q, "questionText", "code"));
         Page<QuestionResponse> page = questionRepository.findAll(spec, safe).map(QuestionService::toResponse);
         return PageResponse.from(page);
     }

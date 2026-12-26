@@ -32,13 +32,21 @@ public interface RtoTestRepository extends JpaRepository<RtoTest, UUID> {
 
     @Query("""
             SELECT t FROM RtoTest t
-            WHERE (:status IS NULL OR t.status = :status)
+            WHERE (:q = ''
+                   OR LOCATE(LOWER(:q), LOWER(t.learnerName)) > 0
+                   OR LOCATE(:q, t.learnerPhone) > 0
+                   OR LOCATE(LOWER(:q), LOWER(t.rtoOffice)) > 0
+                   OR LOCATE(LOWER(:q), LOWER(t.vehicleCode)) > 0
+                   OR LOCATE(LOWER(:q), LOWER(t.bookingRef)) > 0)
+              AND (:status IS NULL OR t.status = :status)
               AND (:testType IS NULL OR t.testType = :testType)
               AND (:filterByCase = false OR t.licenceCaseId = :licenceCaseId)
               AND (:filterByFrom = false OR t.slotAt >= :fromAt)
               AND (:filterByTo = false OR t.slotAt < :toAt)
+            ORDER BY CASE WHEN t.status = com.firstgear.learner.entity.RtoTestStatus.BOOKED THEN 0 ELSE 1 END
             """)
-    Page<RtoTest> search(@Param("status") RtoTestStatus status,
+    Page<RtoTest> search(@Param("q") String q,
+                         @Param("status") RtoTestStatus status,
                          @Param("testType") RtoTestType testType,
                          @Param("filterByCase") boolean filterByCase,
                          @Param("licenceCaseId") UUID licenceCaseId,

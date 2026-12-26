@@ -36,13 +36,14 @@ public class RtoTestController {
 
     @GetMapping
     public PageResponse<RtoTestResponse> list(
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) RtoTestStatus status,
             @RequestParam(required = false) RtoTestType testType,
             @RequestParam(required = false) UUID licenceCaseId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @PageableDefault(size = 20, sort = "slotAt", direction = Sort.Direction.ASC) Pageable pageable) {
-        return rtoTestService.list(status, testType, licenceCaseId, fromDate, toDate, pageable);
+        return rtoTestService.list(q, status, testType, licenceCaseId, fromDate, toDate, pageable);
     }
 
     @PostMapping("/{id}/result")

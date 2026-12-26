@@ -966,7 +966,7 @@ WP7 creates an empty `routes.jsx` in **every** feature folder and connects all o
 | Who | Screens | WP |
 |---|---|---|
 | Everyone | Login, sign-up, verify email, forgot password, Google login, "no access" page | WP7 |
-| Staff | Today page; enquiries and follow-ups; quick search; learner page with history; enrol and send form; documents; licence board; RTO tests; timetable by day; book, move, cancel; "needs attention" list; vehicles, papers, services, fuel, breakdowns, fines; bills, payments, dues; messages | WP8 |
+| Staff | Today page; enquiries and follow-ups; quick search; learner page with history; enrol and send form; documents; licence cases; RTO tests; timetable by day; book, move, cancel; "needs attention" list; vehicles, papers, services, fuel, breakdowns, fines; bills, payments, dues; messages | WP8 |
 | Owner | Dashboard (today, week, month), reports and downloads, shared links, payroll, instructors and rates, expenses, courses, settings | WP9 |
 | Learner (phone) | Next lesson and lessons left, free slots, book, move, cancel, progress, mock test, licence steps, bills, review | WP10 |
 | Parent (phone) | Child's progress, lessons, licence, bills | WP10 |

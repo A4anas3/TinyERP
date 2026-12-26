@@ -204,7 +204,7 @@ function GlobalQuickSearch() {
             setOpen(next.trim().length >= 2);
           }
         }}
-        placeholder="Search learners or enquiries…"
+        placeholder="Learners & enquiries"
         aria-label="School-wide quick search"
         className="h-9 min-h-9 bg-white pr-3 pl-8 text-xs focus-visible:bg-card"
       />

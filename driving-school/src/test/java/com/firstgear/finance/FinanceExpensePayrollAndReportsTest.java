@@ -214,6 +214,40 @@ class FinanceExpensePayrollAndReportsTest extends IntegrationTestBase {
     }
 
     @Test
+    void combinedApprovalLocksLessonsAndRecordsExactlyOneSalaryExpense() throws Exception {
+        UUID lessonId = UUID.randomUUID();
+        UUID instructorId = UUID.randomUUID();
+        LocalDate day = LocalDate.of(2026, 11, 10);
+        tx.executeWithoutResult(s -> eventPublisher.publishEvent(
+                lessonEvent(lessonId, instructorId, "Ravi Rao", day, 60, "500.00", "0.00")));
+        mockMvc.perform(post("/api/v1/payroll/generate").header("Authorization", ownerToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"month\":\"2026-11\"}"))
+                .andExpect(status().isOk());
+        UUID id = jdbcTemplate.queryForObject("SELECT id FROM finance.payroll WHERE instructor_id = ?", UUID.class, instructorId);
+        long version = jdbcTemplate.queryForObject("SELECT version FROM finance.payroll WHERE id = ?", Long.class, id);
+        String path = "/api/v1/payroll/{id}/approve-and-pay";
+        String body = """
+                {"paidOn":"2026-11-30","paymentMode":"UPI","paymentRef":"REF01","version":%d}
+                """;
+        mockMvc.perform(post(path, id).header("Authorization", staffToken()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(version))).andExpect(status().isForbidden());
+        mockMvc.perform(post(path, id).header("Authorization", ownerToken()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(version + 1))).andExpect(status().isConflict());
+        assertThat(teachingEntryRepository.findByLessonId(lessonId).orElseThrow().getPayrollId()).isNull();
+        mockMvc.perform(post(path, id).header("Authorization", ownerToken()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(version))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"))
+                .andExpect(jsonPath("$.paymentRef").value("REF01"));
+        assertThat(teachingEntryRepository.findByLessonId(lessonId).orElseThrow().getPayrollId()).isEqualTo(id);
+        mockMvc.perform(post(path, id).header("Authorization", ownerToken()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(version))).andExpect(status().isConflict());
+        assertThat(expenseRepository.findAll()).singleElement().satisfies(expense -> {
+            assertThat(expense.getSourceRef()).isEqualTo("PAYROLL:" + id);
+            assertThat(expense.getAmount()).isEqualByComparingTo("500.00");
+        });
+    }
+
+    @Test
     void t04_7_t04_8_m33_m6_m7_m18_payrollLifecycleAndDuplicateLessonHandling() throws Exception {
         UUID instId = UUID.randomUUID();
         LocalDate nov = LocalDate.of(2026, 11, 15);
@@ -282,6 +316,23 @@ class FinanceExpensePayrollAndReportsTest extends IntegrationTestBase {
         mockMvc.perform(get("/api/v1/payroll").param("month", "2026-12").header("Authorization", ownerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].grossAmount").value(750.0));
+
+        mockMvc.perform(get("/api/v1/payroll/history").header("Authorization", staffToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/payroll/history").header("Authorization", ownerToken())
+                        .param("q", " rAo ").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[0].month").value("2026-12-01"));
+        mockMvc.perform(get("/api/v1/payroll/history").header("Authorization", ownerToken())
+                        .param("instructorId", instId.toString()).param("status", "PAID").param("q", "neft"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].month").value("2026-11-01"))
+                .andExpect(jsonPath("$.items[0].paymentRef").value("NEFT1"));
+        mockMvc.perform(get("/api/v1/payroll/history").header("Authorization", ownerToken())
+                        .param("instructorId", UUID.randomUUID().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
     }
 
     @Test

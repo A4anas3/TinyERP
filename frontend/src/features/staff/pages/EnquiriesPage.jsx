@@ -3,15 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
-import { readViewPref, writeViewPref } from '@/lib/viewPrefs';
 import { useToast } from '@/context/ToastContext';
 import {
   DataTable,
   DateTime,
   ErrorState,
   FilterBar,
-  Kanban,
-  Pagination,
   LoadingSkeleton,
   ModuleHeader,
   StaleBanner,
@@ -21,16 +18,16 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CheckboxField, Field, Input, Select } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
-import { PageSizeSelector, StatusBadge } from '../components/StaffShared';
+import { CourseCell, LearnerCell, PageSizeSelector, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription, extractFieldErrors, focusFirstInvalidField } from '../utils';
 
 const ENQUIRY_STAGES = [
-  { key: 'NEW', label: 'New', tone: 'primary' },
-  { key: 'CONTACTED', label: 'Contacted', tone: 'info' },
-  { key: 'TRIAL_BOOKED', label: 'Trial Booked', tone: 'warning' },
-  { key: 'TRIAL_DONE', label: 'Trial Done', tone: 'neutral' },
-  { key: 'CONVERTED', label: 'Converted', tone: 'success' },
-  { key: 'LOST', label: 'Lost', tone: 'danger' },
+  { key: 'NEW', label: 'New' },
+  { key: 'CONTACTED', label: 'Contacted' },
+  { key: 'TRIAL_BOOKED', label: 'Trial Booked' },
+  { key: 'TRIAL_DONE', label: 'Trial Done' },
+  { key: 'CONVERTED', label: 'Converted' },
+  { key: 'LOST', label: 'Lost' },
 ];
 
 const INITIAL_FORM = {
@@ -57,6 +54,11 @@ const INITIAL_FORM = {
   assignedToEmail: '',
 };
 
+function EnquiryNote({ enquiry }) {
+  const note = enquiry.lastNote || (enquiry.trialAt ? 'Trial scheduled' : null);
+  return note && <p className="truncate text-xs text-muted-foreground @min-[44rem]/list:max-w-[17cqw]" title={note}>{note}</p>;
+}
+
 export function EnquiriesPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -67,27 +69,23 @@ export function EnquiriesPage() {
   const statusFilter = list.getParam('status');
   const followUpDueFilter = list.getParam('followUpDue') === 'true';
 
-  const [view, setView] = useState(() =>
-    readViewPref('enquiries:view', 'kanban'),
-  );
   const [groupBy, setGroupBy] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState(INITIAL_FORM);
   const [fieldErrors, setFieldErrors] = useState({});
 
-  const debouncedQuery = useDebounce(list.q, 300);
   const debouncedDupCheck = useDebounce(form.phone || form.fullName, 300);
 
   const queryParams = useMemo(
     () => ({
       status: statusFilter || undefined,
-      q: debouncedQuery || undefined,
+      q: list.q || undefined,
       followUpDue: followUpDueFilter || undefined,
       page: list.page,
       size: list.size,
       sort: list.sortParam,
     }),
-    [statusFilter, debouncedQuery, followUpDueFilter, list.page, list.size, list.sortParam],
+    [statusFilter, list.q, followUpDueFilter, list.page, list.size, list.sortParam],
   );
 
   const enquiriesQuery = useQuery({
@@ -125,11 +123,6 @@ export function EnquiriesPage() {
       pushToast({ tone: 'error', title: 'Could not create enquiry', description: errorDescription(err) });
     },
   });
-
-  const handleViewChange = (next) => {
-    setView(next);
-    writeViewPref('enquiries:view', next);
-  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -179,35 +172,29 @@ export function EnquiriesPage() {
     });
   }
 
+  const clearFilters = () => list.updateParams({ status: null, followUpDue: null, q: null }, true);
   const columns = [
-    {
-      key: 'enquiryNo',
-      header: 'Enquiry #',
-      sortField: 'enquiryNo',
-      render: (r) => <span className="font-mono font-semibold text-indigo-800">{r.enquiryNo}</span>,
-    },
     {
       key: 'fullName',
       header: 'Learner',
       sortField: 'fullName',
+      render: (r) => <LearnerCell name={r.fullName} phone={r.phone} />,
+    },
+    {
+      key: 'enquiryNo',
+      header: 'Enquiry #',
+      sortField: 'enquiryNo',
       render: (r) => (
-        <div>
-          <p className="font-semibold text-black">{r.fullName}</p>
-          <p className="text-xs text-slate-600">{r.phone}</p>
-        </div>
+        <>
+          <span className="font-mono text-xs font-semibold whitespace-nowrap text-primary">{r.enquiryNo}</span>
+          <p className="text-xs text-muted-foreground">{enumLabel(r.source)}</p>
+        </>
       ),
     },
     {
       key: 'course',
       header: 'Course / Type',
-      render: (r) => (
-        <span>{r.courseName || enumLabel(r.vehicleType)}</span>
-      ),
-    },
-    {
-      key: 'source',
-      header: 'Source',
-      render: (r) => enumLabel(r.source),
+      render: (r) => <CourseCell course={r.courseName} vehicleType={r.vehicleType} />,
     },
     {
       key: 'status',
@@ -219,41 +206,32 @@ export function EnquiriesPage() {
       key: 'nextFollowUpAt',
       header: 'Next Follow-up',
       sortField: 'nextFollowUpAt',
-      render: (r) => <DateTime value={r.nextFollowUpAt} mode="datetime" highlightOverdue />,
+      render: (r) => (
+        <>
+          <DateTime value={r.nextFollowUpAt} highlightOverdue />
+          <EnquiryNote enquiry={r} />
+        </>
+      ),
     },
     {
       key: 'assignedToEmail',
       header: 'Owner',
-      hideOnCard: true,
-      render: (r) => r.assignedToEmail || 'Unassigned',
+      render: (r) => (
+        <p className="max-w-[16cqw] truncate text-xs text-muted-foreground @max-[50rem]/list:max-w-[13cqw]" title={r.assignedToEmail}>
+          {r.assignedToEmail || 'Unassigned'}
+        </p>
+      ),
     },
   ];
-
-  const items = enquiriesQuery.data?.items ?? [];
-  const visibleStages = statusFilter
-    ? ENQUIRY_STAGES.filter(stage => stage.key === statusFilter)
-    : ENQUIRY_STAGES;
-  const pageColumns = visibleStages.map((stage) => ({
-    key: stage.key,
-    label: stage.label,
-    tone: stage.tone,
-    items: items.filter((it) => it.status === stage.key),
-    countIsPageLocal: (enquiriesQuery.data?.totalPages ?? 0) > 1,
-  }));
-  // Pagination happens before grouping. Only show stages represented on this page.
-  const kanbanColumns = pageColumns.filter(column => column.items.length > 0);
 
   return (
     <div>
       <ModuleHeader
         title="Enquiries"
-        subtitle="Capture leads, schedule trials, log follow-ups, and convert without retyping"
+        compact
         count={enquiriesQuery.data?.totalItems}
         newLabel="New Enquiry"
         onNew={() => setCreateOpen(true)}
-        views={['kanban', 'list']}
-        activeView={view}
-        onViewChange={handleViewChange}
       />
 
       {enquiriesQuery.isError && enquiriesQuery.data && (
@@ -262,115 +240,80 @@ export function EnquiriesPage() {
         </div>
       )}
 
-      <FilterBar
-        search={list.q}
-        onSearchChange={list.setQuery}
-        searchPlaceholder="Search name, phone, enquiry #"
-        chips={chips}
-        onClearAll={() => list.updateParams({ status: null, followUpDue: null, q: null }, true)}
-        groupByOptions={
-          view === 'list'
-            ? [
-                { value: 'status', label: 'Status' },
-                { value: 'source', label: 'Source' },
-                { value: 'vehicleType', label: 'Vehicle Type' },
-              ]
-            : undefined
-        }
-        groupBy={groupBy}
-        onGroupByChange={setGroupBy}
-        localGroupingNote
-      >
-        <Select
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => list.updateParams({ status: e.target.value || null }, true)}
-          className="w-auto min-w-36"
+      <div className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+        <FilterBar
+          compact
+          search={list.q}
+          onSearchChange={list.setQuery}
+          searchPlaceholder="Search enquiries"
+          chips={chips}
+          onClearAll={clearFilters}
+          groupByOptions={[
+            { value: 'status', label: 'Status' },
+            { value: 'source', label: 'Source' },
+            { value: 'vehicleType', label: 'Vehicle Type' },
+          ]}
+          groupBy={groupBy}
+          onGroupByChange={setGroupBy}
         >
-          <option value="">All statuses</option>
-          {ENQUIRY_STAGES.map((s) => (
-            <option key={s.key} value={s.key}>
-              {s.label}
-            </option>
-          ))}
-        </Select>
-        <CheckboxField
-          label="Follow-up due"
-          checked={followUpDueFilter}
-          onChange={(e) => list.updateParams({ followUpDue: e.target.checked ? 'true' : null }, true)}
-        />
-        <PageSizeSelector size={list.size} onChange={list.setSize} />
-      </FilterBar>
+          <Select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => list.updateParams({ status: e.target.value || null }, true)}
+            className="w-auto"
+          >
+            <option value="">All statuses</option>
+            {ENQUIRY_STAGES.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
+            ))}
+          </Select>
+          <CheckboxField
+            className="items-center [&>input]:mt-0"
+            label="Follow-up due"
+            checked={followUpDueFilter}
+            onChange={(e) => list.updateParams({ followUpDue: e.target.checked ? 'true' : null }, true)}
+          />
+        </FilterBar>
 
-      {enquiriesQuery.isLoading && !enquiriesQuery.data ? (
-        <LoadingSkeleton rows={6} />
-      ) : enquiriesQuery.isError && !enquiriesQuery.data ? (
-        <ErrorState error={enquiriesQuery.error} onRetry={() => void enquiriesQuery.refetch()} />
-      ) : view === 'kanban' ? (
-        <div className="space-y-3">
-          {(enquiriesQuery.data?.totalPages ?? 0) > 1 && (
-            <Pagination
-              page={enquiriesQuery.data.page}
-              pageSize={enquiriesQuery.data.size}
-              totalItems={enquiriesQuery.data.totalItems}
-              totalPages={enquiriesQuery.data.totalPages}
-              itemCount={items.length}
-              onPageChange={list.setPage}
-            />
-          )}
-          {kanbanColumns.length === 0 ? (
-            <p role="status" className="p-6 text-center text-slate-600">
-              {enquiriesQuery.isFetching ? 'Loading enquiries...' : 'No enquiries match these filters.'}
-            </p>
-          ) : (
-            <Kanban
-              className={kanbanColumns.length === 1
-                ? '[&>section]:w-full [&>section>div]:grid sm:[&>section>div]:grid-cols-2 xl:[&>section>div]:grid-cols-3 [&>section>div]:content-start'
-                : 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start [&>section]:w-full [&>section]:min-w-0'}
-              columns={kanbanColumns}
-              itemKey={(item) => item.id}
-              onOpenItem={(item) => navigate(`/staff/enquiries/${item.id}`)}
-              renderCard={(item) => ({
-                title: item.fullName,
-                subtitle: `${item.enquiryNo} · ${item.phone}`,
-                owner: item.assignedToEmail ?? undefined,
-                dateLabel: item.nextFollowUpAt ? undefined : enumLabel(item.source),
-                nextAction: item.lastNote ?? (item.trialAt ? 'Trial scheduled' : undefined),
-                badges: (
-                  <>
-                    <StatusBadge status={item.vehicleType} />
-                    {item.courseName && <StatusBadge status="ACTIVE" label={item.courseName} />}
-                  </>
-                ),
-                meta: item.nextFollowUpAt ? (
-                  <DateTime value={item.nextFollowUpAt} mode="datetime" highlightOverdue />
-                ) : null,
-              })}
-            />
-          )}
-        </div>
-      ) : (
-        <DataTable
-          columns={columns}
-          data={items}
-          rowKey={(r) => r.id}
-          loading={enquiriesQuery.isFetching}
-          hasFilters={Boolean(statusFilter || followUpDueFilter || list.q)}
-          onClearFilters={() => list.updateParams({ status: null, followUpDue: null, q: null }, true)}
-          onRowClick={(r) => navigate(`/staff/enquiries/${r.id}`)}
-          sortField={list.sortField}
-          sortDir={list.sortDir}
-          onSortChange={list.setSort}
-          pageInfo={enquiriesQuery.data}
-          onPageChange={list.setPage}
-          groupBy={
-            groupBy
-              ? (row) => String((row)[groupBy] ?? 'Unspecified')
-              : undefined
-          }
-          groupByLabel="This page"
-        />
-      )}
+        {enquiriesQuery.isLoading && !enquiriesQuery.data ? (
+          <LoadingSkeleton rows={6} />
+        ) : enquiriesQuery.isError && !enquiriesQuery.data ? (
+          <ErrorState error={enquiriesQuery.error} onRetry={() => void enquiriesQuery.refetch()} />
+        ) : (
+          <DataTable
+            compact
+            columns={columns}
+            data={enquiriesQuery.data?.items ?? []}
+            rowKey={(r) => r.id}
+            loading={enquiriesQuery.isFetching}
+            emptyTitle="No enquiries yet"
+            hasFilters={Boolean(statusFilter || followUpDueFilter || list.q)}
+            onClearFilters={clearFilters}
+            onRowClick={(r) => navigate(`/staff/enquiries/${r.id}`)}
+            sortField={list.sortField}
+            sortDir={list.sortDir}
+            onSortChange={list.setSort}
+            pageInfo={enquiriesQuery.data}
+            pageSizeControl={<PageSizeSelector size={list.size} onChange={list.setSize} />}
+            onPageChange={list.setPage}
+            groupBy={groupBy ? (row) => enumLabel(row[groupBy]) : undefined}
+            mobileCardRender={(r) => (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <LearnerCell name={r.fullName} phone={r.phone} />
+                  <StatusBadge status={r.status} />
+                </div>
+                <p className="mt-1 truncate text-muted-foreground">
+                  {r.enquiryNo} · {enumLabel(r.source)} · <CourseCell inline course={r.courseName} vehicleType={r.vehicleType} />
+                </p>
+                {r.nextFollowUpAt && <p>Follow-up <DateTime value={r.nextFollowUpAt} highlightOverdue /></p>}
+                <EnquiryNote enquiry={r} />
+                {r.assignedToEmail && <p className="truncate text-muted-foreground">Owner {r.assignedToEmail}</p>}
+              </>
+            )}
+          />
+        )}
+      </div>
 
       {/* New Enquiry Dialog with duplicate quick-search */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

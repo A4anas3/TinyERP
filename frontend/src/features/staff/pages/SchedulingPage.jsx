@@ -4,9 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lessonProposal } from '../components/lessonProposal';
 import { SchedulingRequests } from '../components/SchedulingRequests';
 import { LearnerContact } from '../components/LearnerContact';
-import { CalendarPlus, CheckCircle2, PhoneCall, Plus } from 'lucide-react';
+import { BellDot, BookOpen, CalendarDays, CalendarPlus, CheckCircle2, List, PhoneCall, Plus } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { addDaysDateOnly, todayIst } from '@/lib/datetime';
+import { LessonSlotFinder } from '../components/LessonSlotFinder';
 import { useAuth } from '@/context/AuthContext';
 import { canPerformAction } from '@/permissions/permissions';
 import { useToast } from '@/context/ToastContext';
@@ -25,11 +26,19 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/field';
-import { Tabs } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { staffApi } from '../api';
 import { useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, ReasonConfirmDialog, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription, isoToIstDatetimeLocal } from '../utils';
+
+const sections = [
+  { id: 'calendar', label: 'Calendar', short: 'Calendar', icon: CalendarDays },
+  { id: 'lessons', label: 'Lessons List', short: 'Lessons', icon: List },
+  { id: 'slots', label: 'Find Slots & Book', short: 'Book', icon: CalendarPlus },
+  { id: 'attention', label: 'Attention & Unconfirmed', short: 'Alerts', icon: BellDot },
+  { id: 'classes', label: 'Theory & Simulator', short: 'Classes', icon: BookOpen },
+];
 
 export function SchedulingPage() {
   const queryClient = useQueryClient();
@@ -68,17 +77,8 @@ export function SchedulingPage() {
   const [stopReason, setStopReason] = useState('');
   const [paidMinutes, setPaidMinutes] = useState('');
   const [paidMinutesReason, setPaidMinutesReason] = useState('');
-  const [altSlots, setAltSlots] = useState([]);
-
-  // Slot Finder & Plan
-  const [slotPackageId, setSlotPackageId] = useState(packageIdParam);
-  const [slotFrom, setSlotFrom] = useState(todayIst());
-  const [slotTo, setSlotTo] = useState(addDaysDateOnly(todayIst(), 6));
-  const [womanOnly, setWomanOnly] = useState(false);
   const [acceptExtraCharge, setAcceptExtraCharge] = useState(false);
-  const [previewResult, setPlanPreview] = useState(null);
-  const [planCount, setPlanCount] = useState('5');
-  const [planTime, setPlanTime] = useState('07:00');
+  const [slotRange, setSlotRange] = useState(() => ({ from: todayIst(), to: addDaysDateOnly(todayIst(), 6) }));
 
   // Classes
   const [classCreateOpen, setClassCreateOpen] = useState(false);
@@ -141,41 +141,11 @@ export function SchedulingPage() {
     enabled: activeTab === 'attention',
   });
 
-  const packagesQuery = useQuery({
-    queryKey: queryKeys.scheduling.packages({ status: 'ACTIVE', size: 100 }),
-    queryFn: ({ signal }) => staffApi.listPackages({ status: 'ACTIVE', page: 0, size: 100 }, signal),
-    enabled: activeTab === 'slots',
-  });
-
-  const selectedPkg = packagesQuery.data?.items.find((p) => p.id === (slotPackageId || packageIdParam));
-
-  const slotsQuery = useQuery({
-    refetchOnWindowFocus: 'always',
-    queryKey: queryKeys.scheduling.slots({
-      learnerId: selectedPkg?.learnerId,
-      vehicleType: selectedPkg?.vehicleType,
-      from: slotFrom,
-      to: slotTo,
-      womanOnly,
-    }),
-    queryFn: ({ signal }) =>
-      staffApi.findSlots(
-        {
-          learnerId: selectedPkg?.learnerId,
-          vehicleType: selectedPkg?.vehicleType,
-          from: slotFrom,
-          to: slotTo,
-          womanOnly: womanOnly || undefined,
-        },
-        signal,
-      ),
-    enabled: activeTab === 'slots' && Boolean(selectedPkg),
-  });
-
+  // Both the slot finder and lesson reassignment use the active instructor list.
   const instructorsQuery = useQuery({
     queryKey: queryKeys.instructors.list({ active: true, size: 100 }),
     queryFn: ({ signal }) => staffApi.listInstructors({ active: true, page: 0, size: 100 }, signal),
-    enabled: reassignOpen,
+    enabled: reassignOpen || activeTab === 'slots',
   });
 
   const bookableVehiclesQuery = useQuery({
@@ -205,82 +175,17 @@ export function SchedulingPage() {
     if (selectedLessonId) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.scheduling.lessonDetail(selectedLessonId) });
     }
-    if (selectedPkg) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.scheduling.packages({ status: 'ACTIVE', size: 100 }) });
-      void slotsQuery.refetch();
-    }
+    void queryClient.invalidateQueries({ queryKey: ['scheduling', 'packages'] });
+    void queryClient.invalidateQueries({ queryKey: ['scheduling', 'package'] });
+    void queryClient.invalidateQueries({ queryKey: ['scheduling', 'slots'] });
   };
 
   const handleSlotTaken = (err) => {
-    if (err instanceof AppError && err.code === 'SLOT_TAKEN' && err.alternativeSlots.length > 0) {
-      setAltSlots(err.alternativeSlots);
-      void slotsQuery.refetch();
+    if (err instanceof AppError && err.code === 'SLOT_TAKEN') {
+      void queryClient.invalidateQueries({ queryKey: ['scheduling', 'slots'] });
     }
     pushToast({ tone: 'error', title: 'Scheduling error', description: errorDescription(err) });
   };
-
-  const bookMutation = useMutation({
-    mutationFn: (vars) => {
-      if (!selectedPkg) throw new Error('Select a package first.');
-      return staffApi.bookLesson({
-        packageId: selectedPkg.id,
-        fromAt: vars.fromAt,
-        instructorId: vars.instructorId,
-        vehicleId: vars.vehicleId,
-        acceptExtraCharge,
-        confirmedWithLearner: true,
-      });
-    },
-    onSuccess: (res) => {
-      setAltSlots([]);
-      pushToast({
-        tone: res.warnings.length ? 'warning' : 'success',
-        title: `Lesson booked: ${res.lesson.lessonNo}`,
-        description: res.warnings.join(' ') || undefined,
-      });
-      refreshSchedule();
-    },
-    onError: handleSlotTaken,
-  });
-
-  const planKey = JSON.stringify([selectedPkg?.id, slotFrom, planTime, planCount, womanOnly]);
-  const planPreview = previewResult?.key === planKey ? previewResult.plan : null;
-  const planPreviewMutation = useMutation({
-    mutationFn: () => {
-      if (!selectedPkg) throw new Error('Select a package first.');
-      return staffApi.previewLessonPlan({
-        packageId: selectedPkg.id,
-        startOn: slotFrom,
-        daysOfWeek: [1, 2, 3, 4, 5, 6],
-        preferredTime: planTime,
-        womanOnly: womanOnly || undefined,
-        count: Number(planCount) || 5,
-      });
-    },
-    onSuccess: (plan, key) => setPlanPreview({ plan, key }),
-    onError: (err) => pushToast({ tone: 'error', title: 'Preview failed', description: errorDescription(err) }),
-  });
-
-  const bookPlanMutation = useMutation({
-    mutationFn: () => {
-      if (!selectedPkg || !planPreview) throw new Error('Preview a plan first.');
-      const slots = planPreview.days
-        .filter((d) => d.available && d.fromAt)
-        .map((d) => ({ fromAt: d.fromAt, instructorId: d.instructorId, vehicleId: d.vehicleId }));
-      return staffApi.bookLessonPlan({
-        packageId: selectedPkg.id,
-        confirmedWithLearner: true,
-        acceptExtraCharge,
-        slots,
-      });
-    },
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Lesson plan booked' });
-      setPlanPreview(null);
-      refreshSchedule();
-    },
-    onError: handleSlotTaken,
-  });
 
   const moveMutation = useMutation({
     mutationFn: () => {
@@ -298,7 +203,6 @@ export function SchedulingPage() {
     onSuccess: () => {
       pushToast({ tone: 'success', title: 'Lesson moved' });
       setMoveOpen(false);
-      setAltSlots([]);
       refreshSchedule();
     },
     onError: handleSlotTaken,
@@ -445,17 +349,9 @@ export function SchedulingPage() {
 
   const lessonDetail = lessonDetailQuery.data;
 
-  const proposeBooking = (fromAt, match) => setReview({
-    learnerId: selectedPkg.learnerId, phone: selectedPkg.learnerPhone,
-    proposal: lessonProposal(fromAt, match?.vehicleCode, match?.instructorName),
-    save: () => bookMutation.mutate({ fromAt, instructorId: match?.instructorId, vehicleId: match?.vehicleId }),
-  });
-
   return (
-    <div className="space-y-4">
-      <ModuleHeader
-        title="Scheduling"
-        subtitle="IST calendar by instructor or vehicle, slot finder, lesson actions, and classroom sessions"
+    <div>
+      <ModuleHeader compact title="Scheduling"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="secondary" size="sm">
@@ -472,46 +368,35 @@ export function SchedulingPage() {
         }
       />
 
-      <div className="rounded-lg border border-slate-200 bg-white shadow-xs">
-        <Tabs
-          activeId={activeTab}
-          onChange={(tab) => list.updateParams({ tab, page: 0 })}
-          items={[
-            { id: 'calendar', label: 'Calendar' },
-            { id: 'lessons', label: 'Lessons List' },
-            { id: 'slots', label: 'Find Slots & Book' },
-            { id: 'attention', label: 'Attention & Unconfirmed' },
-            { id: 'classes', label: 'Theory & Simulator' },
-          ]}
-        />
+      <Tabs className="@container gap-0 rounded-lg border bg-card shadow-xs" value={activeTab}
+        onValueChange={tab => list.updateParams({ tab, page: 0 })}>
+        <TabsList aria-label="Scheduling sections"
+          className="grid w-full grid-cols-5 gap-0 rounded-none rounded-t-lg border-b bg-card p-0 @4xl:flex @4xl:justify-start @4xl:px-2">
+          {sections.map(({ id, label, short, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} aria-label={label}
+              className="min-h-12 flex-col gap-1 rounded-none border-x-0 border-t-0 border-b-2 px-0 text-[11px] hover:bg-muted/50 data-[state=active]:border-primary data-[state=active]:bg-accent data-[state=active]:text-primary data-[state=active]:shadow-none sm:min-h-11 sm:text-xs @lg:flex-row @lg:gap-2 @4xl:px-3 @4xl:text-sm">
+              <Icon aria-hidden="true" className="size-4" />
+              <span className="@4xl:hidden">{short}</span>
+              <span className="hidden @4xl:inline">{label}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-        <div className="p-3">
+        <TabsContent value={activeTab} className={activeTab === 'calendar' ? undefined : 'p-3'}>
           {activeTab === 'calendar' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant={calGroupBy === 'instructor' ? 'primary' : 'secondary'} onClick={() => setCalGroupBy('instructor')}>By Instructor</Button>
-                  <Button size="sm" variant={calGroupBy === 'vehicle' ? 'primary' : 'secondary'} onClick={() => setCalGroupBy('vehicle')}>By Vehicle</Button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant={calView === 'day' ? 'primary' : 'secondary'} onClick={() => setCalView('day')}>Day</Button>
-                  <Button size="sm" variant={calView === 'agenda' ? 'primary' : 'secondary'} onClick={() => setCalView('agenda')}>Agenda</Button>
-                </div>
-              </div>
-              {timetableQuery.isLoading ? (
-                <LoadingSkeleton rows={5} />
-              ) : timetableQuery.isError ? (
-                <ErrorState error={timetableQuery.error} onRetry={() => void timetableQuery.refetch()} />
-              ) : timetableQuery.data ? (
-                <TimetableBoard
-                  timetable={timetableQuery.data}
-                  groupBy={calGroupBy}
-                  view={calView}
-                  onDateChange={(d) => list.updateParams({ date: d })}
-                  onSelectLesson={(lesson) => setSelectedLessonId(lesson.id)}
-                />
-              ) : null}
-            </div>
+            <TimetableBoard
+              date={dateParam}
+              timetable={timetableQuery.data}
+              loading={timetableQuery.isLoading}
+              error={timetableQuery.error}
+              onRetry={() => void timetableQuery.refetch()}
+              groupBy={calGroupBy}
+              onGroupChange={setCalGroupBy}
+              view={calView}
+              onViewChange={setCalView}
+              onDateChange={(date) => list.updateParams({ date })}
+              onSelectLesson={(lesson) => setSelectedLessonId(lesson.id)}
+            />
           )}
 
           {activeTab === 'lessons' && (
@@ -547,136 +432,16 @@ export function SchedulingPage() {
           )}
 
           {activeTab === 'slots' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <Field label="Active Package" className="sm:col-span-2">
-                  <Select value={slotPackageId || packageIdParam} onChange={(e) => { setSlotPackageId(e.target.value); setPlanPreview(null); }}>
-                    <option value="">Select learner package…</option>
-                    {(packagesQuery.data?.items ?? []).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.learnerName} — {p.courseName} ({p.lessonsLeftToBook} left)
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="From">
-                  <Input type="date" value={slotFrom} onChange={(e) => setSlotFrom(e.target.value)} />
-                </Field>
-                <Field label="To (max 7 days)">
-                  <Input type="date" value={slotTo} onChange={(e) => setSlotTo(e.target.value)} />
-                </Field>
-              </div>
-              <div className="flex flex-wrap items-center gap-4">
-                <CheckboxField label="Woman instructor only" checked={womanOnly} onChange={(e) => setWomanOnly(e.target.checked)} />
-                <CheckboxField label="Accept extra charge if 0 lessons left" checked={acceptExtraCharge} onChange={(e) => setAcceptExtraCharge(e.target.checked)} />
-              </div>
-
-              {altSlots.length > 0 && (
-                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                  <p className="font-semibold">Selected slot was just taken! Alternative slots:</p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {altSlots.map((iso) => (
-                      <Button key={iso} size="sm" variant="secondary" onClick={() => proposeBooking(iso)}>
-                        <DateTime value={iso} mode="datetime" />
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedPkg && (
-                <div className="rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
-                  <strong>{selectedPkg.learnerName}</strong> · Total {selectedPkg.lessonsTotal}, Used {selectedPkg.lessonsUsed}, Booked {selectedPkg.lessonsBooked},{' '}
-                  <strong>Left to book: {selectedPkg.lessonsLeftToBook}</strong>
-                </div>
-              )}
-
-              {selectedPkg && <>
-                <LearnerContact phone={selectedPkg.learnerPhone} />
-                <SchedulingRequests key={selectedPkg.learnerId} learnerId={selectedPkg.learnerId} />
-              </>}
-
-              {/* Multi-day Plan preview */}
-              {selectedPkg && (
-                <div className="flex flex-wrap items-end gap-2 rounded-md border border-slate-200 p-3">
-                  <Field label="Plan Count">
-                    <Input type="number" min={1} max={30} value={planCount} onChange={(e) => setPlanCount(e.target.value)} className="w-24" />
-                  </Field>
-                  <Field label="Preferred Time">
-                    <Input type="time" value={planTime} onChange={(e) => setPlanTime(e.target.value)} />
-                  </Field>
-                  <Button variant="secondary" size="sm" loading={planPreviewMutation.isPending} onClick={() => planPreviewMutation.mutate(planKey)}>
-                    <CalendarPlus className="h-3.5 w-3.5" /> Preview Multi-day Plan
-                  </Button>
-                  {planPreview && (
-                    <Button variant="primary" size="sm" loading={bookPlanMutation.isPending} onClick={() => setReview({
-                      learnerId: selectedPkg.learnerId, phone: selectedPkg.learnerPhone,
-                      proposal: planPreview.days.filter(d => d.available && d.fromAt)
-                        .map(d => lessonProposal(d.fromAt, d.vehicleCode, d.instructorName)).join('\n'),
-                      save: () => bookPlanMutation.mutate(),
-                    })}>
-                      Book Available ({planPreview.days.filter((d) => d.available).length})
-                    </Button>
-                  )}
-                </div>
-              )}
-
-              {planPreview && (
-                <div className="divide-y divide-slate-100 rounded-md border border-slate-200 text-xs">
-                  {planPreview.days.map((d) => (
-                    <div key={d.date} className="flex items-center justify-between px-3 py-2">
-                      <span><DateTime value={d.date} mode="dateOnly" /> {d.fromAt ? <DateTime value={d.fromAt} mode="time" /> : ''}</span>
-                      {d.available ? (
-                        <Badge tone="success">{d.instructorName} · {d.vehicleCode}</Badge>
-                      ) : (
-                        <Badge tone="danger">{d.reason || 'Unavailable'}</Badge>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {slotsQuery.isLoading ? (
-                <LoadingSkeleton rows={4} />
-              ) : slotsQuery.isError ? (
-                <ErrorState error={slotsQuery.error} onRetry={() => void slotsQuery.refetch()} />
-              ) : !selectedPkg ? (
-                <EmptyState title="Select a package" description="Choose an active learner package to search real server-calculated free slots." />
-              ) : !slotsQuery.data?.length ? (
-                <EmptyState title="No free slots" description="Try another date range or relax filters." />
-              ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {slotsQuery.data.slice(0, 30).map((slot) => {
-                    const best = slot.options[0];
-                    return (
-                      <div key={slot.fromAt} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 p-2.5 text-xs">
-                        <div>
-                          <p className="font-semibold text-black">
-                            <DateTime value={slot.fromAt} mode="datetime" />
-                          </p>
-                          {best && (
-                            <p className="text-slate-700">
-                              {best.instructorName} · {best.vehicleCode}
-                              {slot.recommended && <Badge tone="success" className="ml-1">Best</Badge>}
-                            </p>
-                          )}
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          loading={bookMutation.isPending}
-                          onClick={() =>
-                            proposeBooking(slot.fromAt, best)
-                          }
-                        >
-                          Book
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <LessonSlotFinder
+              key={packageIdParam}
+              packageId={packageIdParam}
+              singleRange={slotRange}
+              setSingleRange={setSlotRange}
+              onPackageChange={packageId => list.updateParams({ packageId })}
+              instructors={instructorsQuery}
+              onReview={booking => { setAcceptExtraCharge(false); setReview(booking); }}
+              onBooked={refreshSchedule}
+            />
           )}
 
           {activeTab === 'attention' && (
@@ -747,17 +512,23 @@ export function SchedulingPage() {
               )}
             </div>
           )}
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
 
       {/* Lesson Detail & Operations Dialog */}
       <Dialog open={Boolean(selectedLessonId)} onOpenChange={(o) => !o && setSelectedLessonId(null)}>
-        <DialogContent title={lessonDetail ? `${lessonDetail.lessonNo} — ${lessonDetail.learnerName || lessonDetail.kind}` : 'Lesson'} size="lg">
-          {lessonDetailQuery.isLoading || !lessonDetail ? <LoadingSkeleton rows={4} /> : (
+        <DialogContent title={lessonDetail ? `${lessonDetail.lessonNo} — ${lessonDetail.learnerName || lessonDetail.kind}` : 'Lesson'} size="lg" aria-describedby={undefined}>
+          {lessonDetailQuery.isError ? (
+            <ErrorState title="Could not load this lesson" error={lessonDetailQuery.error} onRetry={() => void lessonDetailQuery.refetch()} />
+          ) : lessonDetailQuery.isLoading || !lessonDetail ? <LoadingSkeleton rows={4} /> : (
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={lessonDetail.status} />
-                <StatusBadge status={lessonDetail.confirmationStatus || 'PENDING'} />
+                {lessonDetail.status === 'BOOKED' ? (
+                  <StatusBadge status={lessonDetail.confirmationStatus || 'PENDING'} />
+                ) : lessonDetail.confirmationStatus !== 'PENDING' && (
+                  <StatusBadge status={lessonDetail.confirmationStatus} />
+                )}
                 <Badge tone="neutral">{enumLabel(lessonDetail.kind)}</Badge>
               </div>
               <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -885,17 +656,23 @@ export function SchedulingPage() {
       />
 
       <Dialog open={Boolean(review)} onOpenChange={open => !open && setReview(null)}>
-        <DialogContent title="Does the learner agree?" size="sm">
+        <DialogContent title={review?.learnerName ? `Book for ${review.learnerName}` : 'Does the learner agree?'} size="sm">
           {review && <div className="space-y-4">
             <p className="max-h-48 overflow-auto whitespace-pre-line text-sm font-medium">{review.proposal}</p>
             <LearnerContact phone={review.phone} proposal={review.proposal} />
-            <SchedulingRequests key={review.learnerId} learnerId={review.learnerId} />
-            <p className="text-sm text-slate-600">Wait for a yes before saving. If the learner declines or hasn't replied, go back without saving.</p>
+            <details>
+              <summary className="cursor-pointer text-xs font-semibold text-primary">Learner requests</summary>
+              <SchedulingRequests key={review.learnerId} learnerId={review.learnerId} />
+            </details>
+            {review.extraCharge && (
+              <CheckboxField label={review.extraCharge} checked={acceptExtraCharge} onChange={e => setAcceptExtraCharge(e.target.checked)} />
+            )}
+            <p className="text-xs text-muted-foreground">Save only after the learner agrees.</p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" onClick={() => setReview(null)}>Go back</Button>
               {(review.recordChannel ? ['CALL', 'WHATSAPP'] : ['BOOKING']).map(via => (
-                <Button key={via} variant="success" disabled={!review.proposal}
-                  onClick={() => { setReview(null); review.save(via); }}>
+                <Button key={via} variant="success" disabled={!review.proposal || (Boolean(review.extraCharge) && !acceptExtraCharge)}
+                  onClick={() => { setReview(null); review.save(via, Boolean(review.extraCharge) && acceptExtraCharge); }}>
                   {{ CALL: 'Agreed by phone', WHATSAPP: 'Agreed on WhatsApp', BOOKING: 'Learner agreed - Save' }[via]}
                 </Button>
               ))}
