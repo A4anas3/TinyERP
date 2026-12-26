@@ -56,7 +56,8 @@ public class SummaryReconciliationService {
         }
 
         int correctedDays = 0;
-        for (LocalDate day = fromDate; !day.isAfter(toDate); day = day.plusDays(1)) {
+        for (LocalDate cursor = fromDate; !cursor.isAfter(toDate); cursor = cursor.plusDays(1)) {
+            LocalDate day = cursor;
             var inv = invoicesByDate.get(day);
             var pay = paymentsByDate.get(day);
             var exp = expensesByDate.get(day);
