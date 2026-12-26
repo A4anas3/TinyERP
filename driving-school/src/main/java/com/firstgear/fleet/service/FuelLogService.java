@@ -15,6 +15,7 @@ import com.firstgear.shared.security.CurrentUserProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -69,10 +71,11 @@ public class FuelLogService {
             .filledByName(FleetTimeUtils.blankToNull(request.filledByName()))
             .filledByEmail(currentUserProvider.currentEmailOrNull())
             .receiptPath(FleetTimeUtils.blankToNull(request.receiptPath()))
-            .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
+        fuelLog.setCreatedByEmail(currentUserProvider.currentEmailOrNull());
 
-        FuelLog saved = fuelLogRepository.save(fuelLog);
+        FuelLog saved = fuelLogRepository.saveAndFlush(fuelLog);
+        recalculateNextKmSinceLast(vehicleId, saved.getId(), saved.getFilledAt(), saved.getCreatedAt());
 
         LocalDate filledDate = FleetTimeUtils.toBusinessDate(saved.getFilledAt());
         fleetCostService.recordCost(
@@ -102,7 +105,9 @@ public class FuelLogService {
         }
 
         BigDecimal oldAmount = fuelLog.getAmount();
-        LocalDate oldDate = FleetTimeUtils.toBusinessDate(fuelLog.getFilledAt());
+        Instant oldFilledAt = fuelLog.getFilledAt();
+        Instant createdAt = fuelLog.getCreatedAt();
+        LocalDate oldDate = FleetTimeUtils.toBusinessDate(oldFilledAt);
 
         Optional<FuelLog> previousLog = fuelLogRepository
             .findFirstByVehicleIdAndIdNotAndFilledAtLessThanEqualOrderByFilledAtDescCreatedAtDesc(
@@ -121,7 +126,12 @@ public class FuelLogService {
         fuelLog.setFilledByName(FleetTimeUtils.blankToNull(request.filledByName()));
         fuelLog.setReceiptPath(FleetTimeUtils.blankToNull(request.receiptPath()));
 
-        FuelLog saved = fuelLogRepository.save(fuelLog);
+        FuelLog saved = fuelLogRepository.saveAndFlush(fuelLog);
+        // F27: recalculate "km since last" on the next receipt at both old and new chronological positions
+        recalculateNextKmSinceLast(vehicleId, saved.getId(), oldFilledAt, createdAt);
+        if (!oldFilledAt.equals(saved.getFilledAt())) {
+            recalculateNextKmSinceLast(vehicleId, saved.getId(), saved.getFilledAt(), saved.getCreatedAt());
+        }
 
         LocalDate newDate = FleetTimeUtils.toBusinessDate(saved.getFilledAt());
         vehicleService.raiseOdometer(vehicle, request.odometerKm(), newDate);
@@ -143,14 +153,18 @@ public class FuelLogService {
 
     @Transactional
     public void deleteFuel(UUID vehicleId, UUID fuelId) {
-        Vehicle vehicle = vehicleService.findEntity(vehicleId);
+        Vehicle vehicle = vehicleService.lockEntity(vehicleId);
         FuelLog fuelLog = fuelLogRepository.findByIdAndVehicleId(fuelId, vehicleId)
             .orElseThrow(() -> new ResourceNotFoundException("FUEL_LOG_NOT_FOUND", "Fuel log not found: " + fuelId));
 
         BigDecimal oldAmount = fuelLog.getAmount();
-        LocalDate oldDate = FleetTimeUtils.toBusinessDate(fuelLog.getFilledAt());
+        Instant oldFilledAt = fuelLog.getFilledAt();
+        Instant oldCreatedAt = fuelLog.getCreatedAt();
+        LocalDate oldDate = FleetTimeUtils.toBusinessDate(oldFilledAt);
 
         fuelLogRepository.delete(fuelLog);
+        fuelLogRepository.flush();
+        recalculateNextKmSinceLast(vehicleId, fuelId, oldFilledAt, oldCreatedAt);
 
         fleetCostService.recordCost(
             vehicle,
@@ -179,5 +193,29 @@ public class FuelLogService {
             .findFiltered(vehicleId, fromAt, toAt, pageable)
             .map(fuelLogMapper::toResponse);
         return PageResponse.from(page);
+    }
+
+    private void recalculateNextKmSinceLast(UUID vehicleId, UUID excludedId, Instant filledAt, Instant createdAt) {
+        if (filledAt == null || createdAt == null) {
+            return;
+        }
+        List<FuelLog> nextList = fuelLogRepository.findNextAfter(
+            vehicleId, excludedId, filledAt, createdAt, PageRequest.of(0, 1)
+        );
+        if (nextList.isEmpty()) {
+            return;
+        }
+        FuelLog next = nextList.get(0);
+        Optional<FuelLog> prevOpt = fuelLogRepository
+            .findFirstByVehicleIdAndIdNotAndFilledAtLessThanEqualOrderByFilledAtDescCreatedAtDesc(
+                vehicleId, next.getId(), next.getFilledAt()
+            );
+        Integer updatedKmSinceLast = prevOpt
+            .map(prev -> Math.max(0, next.getOdometerKm() - prev.getOdometerKm()))
+            .orElse(null);
+        if (!Objects.equals(next.getKmSinceLast(), updatedKmSinceLast)) {
+            next.setKmSinceLast(updatedKmSinceLast);
+            fuelLogRepository.save(next);
+        }
     }
 }

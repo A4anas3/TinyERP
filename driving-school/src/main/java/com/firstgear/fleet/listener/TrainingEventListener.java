@@ -8,6 +8,7 @@ import com.firstgear.fleet.repository.VehicleUsageLogRepository;
 import com.firstgear.fleet.service.BreakdownService;
 import com.firstgear.fleet.service.FleetCostService;
 import com.firstgear.fleet.service.FleetTimeUtils;
+import com.firstgear.fleet.service.TrafficFineService;
 import com.firstgear.fleet.service.VehicleService;
 import com.firstgear.shared.event.LessonClosed;
 import com.firstgear.shared.event.LessonStarted;
@@ -31,6 +32,7 @@ public class TrainingEventListener {
     private final FleetCostService fleetCostService;
     private final BreakdownService breakdownService;
     private final VehicleService vehicleService;
+    private final TrafficFineService trafficFineService;
     @EventListener
     public void onLessonStarted(LessonStarted event) {
         if (event.lessonId() == null || event.vehicleId() == null) {
@@ -66,10 +68,11 @@ public class TrainingEventListener {
             .learnerId(event.learnerId())
             .learnerName(event.learnerName())
             .startKm(event.startKm())
-            .createdByEmail("system@firstgear.local")
             .build();
+        usageLog.setCreatedByEmail("system@firstgear.local");
 
         usageLogRepository.save(usageLog);
+        trafficFineService.retraceUnmatchedFinesInWindow(event.vehicleId(), event.fromAt(), null);
         log.info("Opened vehicle usage log for lessonNo={} vehicle={}", event.lessonNo(), vehicleCode);
     }
 
@@ -107,6 +110,7 @@ public class TrainingEventListener {
             usageLog.setEndKm(event.endKm());
         }
         usageLogRepository.save(usageLog);
+        trafficFineService.retraceUnmatchedFinesInWindow(usageLog.getVehicleId(), usageLog.getFromAt(), endedAt);
 
         LocalDate lessonDate = FleetTimeUtils.toBusinessDate(endedAt);
         vehicleRepository.findByIdForUpdate(usageLog.getVehicleId()).ifPresent(vehicle -> {

@@ -1,5 +1,6 @@
 package com.firstgear.fleet.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -10,7 +11,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import lombok.experimental.SuperBuilder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,8 +22,8 @@ import java.util.UUID;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@SuperBuilder
-public class Breakdown extends FleetBaseEntity {
+@Builder
+public class Breakdown extends BaseEntity {
 
     @Column(name = "breakdown_no", nullable = false, unique = true)
     private String breakdownNo;
@@ -91,4 +91,7 @@ public class Breakdown extends FleetBaseEntity {
 
     @Column(name = "repair_cost", precision = 12, scale = 2)
     private BigDecimal repairCost;
+
+    @Column(name = "resolve_note")
+    private String resolveNote;
 }

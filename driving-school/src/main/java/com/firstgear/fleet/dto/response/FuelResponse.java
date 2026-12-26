@@ -18,7 +18,8 @@ public record FuelResponse(
     Integer kmSinceLast,
     String filledByName,
     String filledByEmail,
-    String receiptPath,
+    String receiptUrl,
+    Instant receiptUrlExpiresAt,
     Instant createdAt,
     Instant updatedAt,
     Long version

@@ -25,8 +25,8 @@ public interface VehicleUsageLogRepository extends JpaRepository<VehicleUsageLog
         SELECT u FROM VehicleUsageLog u
         WHERE u.vehicleId = :vehicleId
           AND (:purpose IS NULL OR u.purpose = :purpose)
-          AND (:fromAt IS NULL OR u.fromAt >= :fromAt)
-          AND (:toAt IS NULL OR u.fromAt <= :toAt)
+          AND u.fromAt >= COALESCE(:fromAt, u.fromAt)
+          AND u.fromAt <= COALESCE(:toAt, u.fromAt)
         ORDER BY u.fromAt DESC
         """)
     Page<VehicleUsageLog> findFiltered(
@@ -39,20 +39,36 @@ public interface VehicleUsageLogRepository extends JpaRepository<VehicleUsageLog
 
     /**
      * Strict match: offenceAt falls between fromAt (inclusive) and toAt (inclusive).
-     * Never matches an open trip with no end time blindly unless offenceAt >= fromAt and
-     * no trip is closed after it; prompt states "where offence_at falls between from_at and to_at".
+     * An open trip (toAt IS NULL) is treated as running "until now" (F14).
      */
     @Query("""
         SELECT u FROM VehicleUsageLog u
         WHERE u.vehicleId = :vehicleId
           AND u.fromAt <= :offenceAt
-          AND u.toAt IS NOT NULL
-          AND u.toAt >= :offenceAt
+          AND (
+              (u.toAt IS NOT NULL AND u.toAt >= :offenceAt)
+              OR (u.toAt IS NULL AND :offenceAt <= :now)
+          )
         ORDER BY u.fromAt DESC
         """)
     List<VehicleUsageLog> findMatchingByTimeWindow(
         @Param("vehicleId") UUID vehicleId,
-        @Param("offenceAt") Instant offenceAt
+        @Param("offenceAt") Instant offenceAt,
+        @Param("now") Instant now
+    );
+
+    @Query("""
+        SELECT CASE WHEN COUNT(u) > 0 THEN true ELSE false END
+        FROM VehicleUsageLog u
+        WHERE u.vehicleId = :vehicleId
+          AND u.lessonId IS NULL
+          AND u.fromAt < :endBound
+          AND (u.toAt IS NULL OR u.toAt > :startBound)
+        """)
+    boolean existsOverlappingManualTrip(
+        @Param("vehicleId") UUID vehicleId,
+        @Param("startBound") Instant startBound,
+        @Param("endBound") Instant endBound
     );
 
     @Query("""

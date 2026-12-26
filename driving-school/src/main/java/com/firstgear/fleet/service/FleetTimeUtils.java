@@ -1,5 +1,7 @@
 package com.firstgear.fleet.service;
 
+import com.firstgear.shared.util.BusinessTime;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -9,18 +11,18 @@ import java.util.Locale;
 
 public final class FleetTimeUtils {
 
-    public static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
+    public static final ZoneId BUSINESS_ZONE = BusinessTime.ZONE_ID;
     public static final LocalTime DEFAULT_CLOSE_TIME = LocalTime.of(20, 0);
 
     private FleetTimeUtils() {
     }
 
     public static LocalDate today() {
-        return LocalDate.now(BUSINESS_ZONE);
+        return BusinessTime.today();
     }
 
     public static LocalDate toBusinessDate(Instant instant) {
-        return instant.atZone(BUSINESS_ZONE).toLocalDate();
+        return BusinessTime.toBusinessDate(instant);
     }
 
     public static LocalDate monthStart(Instant instant) {
@@ -32,7 +34,7 @@ public final class FleetTimeUtils {
     }
 
     public static Instant closingTimeOn(LocalDate date, LocalTime closeTime) {
-        return date.atTime(closeTime).atZone(BUSINESS_ZONE).toInstant();
+        return BusinessTime.toInstant(date, closeTime);
     }
 
     public static LocalTime parseTime(String value, LocalTime fallback) {
@@ -65,5 +67,19 @@ public final class FleetTimeUtils {
             return null;
         }
         return value.trim();
+    }
+
+    /**
+     * Escapes LIKE wildcard characters so user input is matched literally.
+     */
+    public static String escapeLike(String value) {
+        String trimmed = blankToNull(value);
+        if (trimmed == null) {
+            return null;
+        }
+        return trimmed
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_");
     }
 }

@@ -3,6 +3,7 @@ package com.firstgear.fleet.controller;
 import com.firstgear.fleet.dto.request.AddFineRequest;
 import com.firstgear.fleet.dto.request.ConfirmDriverRequest;
 import com.firstgear.fleet.dto.request.PayFineRequest;
+import com.firstgear.fleet.dto.request.UpdateFineRequest;
 import com.firstgear.fleet.dto.response.FineResponse;
 import com.firstgear.fleet.entity.FinePaymentStatus;
 import com.firstgear.fleet.entity.FineTraceStatus;
@@ -15,7 +16,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -57,6 +60,28 @@ public class TrafficFineController {
     @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
     public ResponseEntity<FineResponse> getFine(@PathVariable UUID id) {
         return ResponseEntity.ok(trafficFineService.getFine(id));
+    }
+
+    @PatchMapping("/{id}")
+    @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
+    public ResponseEntity<FineResponse> updateFine(
+        @PathVariable UUID id,
+        @Valid @RequestBody UpdateFineRequest request
+    ) {
+        return ResponseEntity.ok(trafficFineService.updateFine(id, request));
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
+    public ResponseEntity<Void> deleteFine(@PathVariable UUID id) {
+        trafficFineService.deleteFine(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/retrace")
+    @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
+    public ResponseEntity<FineResponse> retraceFine(@PathVariable UUID id) {
+        return ResponseEntity.ok(trafficFineService.retraceFine(id));
     }
 
     @PostMapping("/{id}/confirm-driver")

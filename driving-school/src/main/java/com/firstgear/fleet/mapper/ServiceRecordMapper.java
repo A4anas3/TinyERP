@@ -2,12 +2,17 @@ package com.firstgear.fleet.mapper;
 
 import com.firstgear.fleet.dto.response.ServiceResponse;
 import com.firstgear.fleet.entity.ServiceRecord;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 @Component
+@RequiredArgsConstructor
 public class ServiceRecordMapper {
 
+    private final FleetFileUrls fileUrls;
+
     public ServiceResponse toResponse(ServiceRecord record) {
+        FleetFileUrls.SignedLink bill = fileUrls.sign(record.getBillPath());
         return new ServiceResponse(
             record.getId(),
             record.getVehicleId(),
@@ -24,7 +29,8 @@ public class ServiceRecordMapper {
             record.getOdometerKm(),
             record.getWorkDone(),
             record.getCost(),
-            record.getBillPath(),
+            bill.url(),
+            bill.expiresAt(),
             record.getNextServiceOn(),
             record.getNextServiceKm(),
             record.getCreatedAt(),

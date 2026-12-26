@@ -1,6 +1,6 @@
 package com.firstgear.fleet.repository;
 
-import com.firstgear.fleet.dto.response.VehicleSummaryResponse;
+import com.firstgear.fleet.dto.response.VehicleOptionResponse;
 import com.firstgear.fleet.entity.Vehicle;
 import com.firstgear.fleet.entity.VehicleStatus;
 import com.firstgear.fleet.entity.VehicleType;
@@ -37,39 +37,20 @@ public interface VehicleRepository extends JpaRepository<Vehicle, UUID> {
     boolean existsByRegistrationNo(String registrationNo);
 
     @Query("""
-        SELECT new com.firstgear.fleet.dto.response.VehicleSummaryResponse(
-            v.id,
-            v.code,
-            v.registrationNo,
-            v.vehicleType,
-            v.make,
-            v.model,
-            v.manufactureYear,
-            v.fuelType,
-            v.transmission,
-            v.dualControl,
-            v.odometerKm,
-            v.status,
-            v.statusNote,
-            v.nextPaperExpiryOn,
-            v.nextServiceOn,
-            v.nextServiceKm,
-            v.breakdownCount,
-            v.version
-        )
+        SELECT v
         FROM Vehicle v
         WHERE (:vehicleType IS NULL OR v.vehicleType = :vehicleType)
           AND (:status IS NULL OR v.status = :status)
           AND (:dualControl IS NULL OR v.dualControl = :dualControl)
           AND (
-              :search IS NULL
-              OR LOWER(v.code) LIKE LOWER(CONCAT('%', :search, '%'))
-              OR LOWER(v.registrationNo) LIKE LOWER(CONCAT('%', :search, '%'))
-              OR LOWER(COALESCE(v.make, '')) LIKE LOWER(CONCAT('%', :search, '%'))
-              OR LOWER(COALESCE(v.model, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+              cast(:search as String) IS NULL
+              OR LOWER(v.code) LIKE LOWER(CONCAT('%', cast(:search as String), '%')) ESCAPE '\\'
+              OR LOWER(v.registrationNo) LIKE LOWER(CONCAT('%', cast(:search as String), '%')) ESCAPE '\\'
+              OR LOWER(COALESCE(v.make, '')) LIKE LOWER(CONCAT('%', cast(:search as String), '%')) ESCAPE '\\'
+              OR LOWER(COALESCE(v.model, '')) LIKE LOWER(CONCAT('%', cast(:search as String), '%')) ESCAPE '\\'
           )
         """)
-    Page<VehicleSummaryResponse> findSummaries(
+    Page<Vehicle> findFiltered(
         @Param("vehicleType") VehicleType vehicleType,
         @Param("status") VehicleStatus status,
         @Param("dualControl") Boolean dualControl,
@@ -77,11 +58,31 @@ public interface VehicleRepository extends JpaRepository<Vehicle, UUID> {
         Pageable pageable
     );
 
+    @Query("""
+        SELECT new com.firstgear.fleet.dto.response.VehicleOptionResponse(
+            v.id,
+            v.code,
+            v.registrationNo
+        )
+        FROM Vehicle v
+        WHERE v.status <> :retiredStatus
+        ORDER BY v.code ASC
+        """)
+    List<VehicleOptionResponse> findOptions(@Param("retiredStatus") VehicleStatus retiredStatus);
+
     long countByVehicleType(VehicleType vehicleType);
 
     long countByStatus(VehicleStatus status);
 
-    long countByStatusAndInsuranceExpiresOnBefore(VehicleStatus status, LocalDate today);
+    @Query("""
+        SELECT COUNT(v) FROM Vehicle v
+        WHERE v.status = :status
+          AND (v.insuranceExpiresOn IS NULL OR v.insuranceExpiresOn < :today)
+        """)
+    long countByStatusWithMissingOrExpiredInsurance(
+        @Param("status") VehicleStatus status,
+        @Param("today") LocalDate today
+    );
 
     @Query("""
         SELECT v FROM Vehicle v
@@ -101,8 +102,7 @@ public interface VehicleRepository extends JpaRepository<Vehicle, UUID> {
     @Query("""
         SELECT v FROM Vehicle v
         WHERE v.status <> :retiredStatus
-          AND v.insuranceExpiresOn IS NOT NULL
-          AND v.insuranceExpiresOn < :today
+          AND (v.insuranceExpiresOn IS NULL OR v.insuranceExpiresOn < :today)
         """)
     List<Vehicle> findVehiclesWithExpiredInsurance(
         @Param("retiredStatus") VehicleStatus retiredStatus,

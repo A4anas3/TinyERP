@@ -1,5 +1,6 @@
 package com.firstgear.fleet.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -10,7 +11,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import lombok.experimental.SuperBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -22,8 +22,8 @@ import java.util.UUID;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@SuperBuilder
-public class VehicleDocument extends FleetBaseEntity {
+@Builder
+public class VehicleDocument extends BaseEntity {
 
     @Column(name = "vehicle_id", nullable = false)
     private UUID vehicleId;

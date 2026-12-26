@@ -9,6 +9,7 @@ public record FleetReminderResponse(
     String registrationNo,
     String category,
     String referenceType,
+    UUID documentId,
     String severity,
     LocalDate dueOn,
     Integer dueKm,
