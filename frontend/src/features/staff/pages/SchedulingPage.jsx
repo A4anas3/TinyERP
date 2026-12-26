@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lessonProposal } from '../components/lessonProposal';
+import { SchedulingRequests } from '../components/SchedulingRequests';
+import { LearnerContact } from '../components/LearnerContact';
 import { CalendarPlus, CheckCircle2, PhoneCall, Plus } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { addDaysDateOnly, todayIst } from '@/lib/datetime';
@@ -44,6 +47,7 @@ export function SchedulingPage() {
 
   // Lesson detail & actions
   const [selectedLessonId, setSelectedLessonId] = useState(null);
+  const [review, setReview] = useState(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveFromAt, setMoveFromAt] = useState('');
   const [moveReason, setMoveReason] = useState('');
@@ -321,13 +325,14 @@ export function SchedulingPage() {
   });
 
   const reassignMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (agreedVia) => {
       const lesson = lessonDetailQuery.data;
       if (!lesson) throw new Error('No lesson selected.');
       return staffApi.reassignLesson(lesson.id, {
         instructorId: reassignInstId || null,
         vehicleId: reassignVehId || null,
         allowOffShift: reassignAllowOffShift,
+        agreedVia,
         version: lesson.version,
       });
     },
@@ -431,6 +436,12 @@ export function SchedulingPage() {
 
   const lessonDetail = lessonDetailQuery.data;
 
+  const proposeBooking = (fromAt, match) => setReview({
+    learnerId: selectedPkg.learnerId, phone: selectedPkg.learnerPhone,
+    proposal: lessonProposal(fromAt, match?.vehicleCode, match?.instructorName),
+    save: () => bookMutation.mutate({ fromAt, instructorId: match?.instructorId, vehicleId: match?.vehicleId }),
+  });
+
   return (
     <div className="space-y-4">
       <ModuleHeader
@@ -530,7 +541,7 @@ export function SchedulingPage() {
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <Field label="Active Package" className="sm:col-span-2">
-                  <Select value={slotPackageId || packageIdParam} onChange={(e) => setSlotPackageId(e.target.value)}>
+                  <Select value={slotPackageId || packageIdParam} onChange={(e) => { setSlotPackageId(e.target.value); setPlanPreview(null); }}>
                     <option value="">Select learner package…</option>
                     {(packagesQuery.data?.items ?? []).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -556,7 +567,7 @@ export function SchedulingPage() {
                   <p className="font-semibold">Selected slot was just taken! Alternative slots:</p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {altSlots.map((iso) => (
-                      <Button key={iso} size="sm" variant="secondary" onClick={() => bookMutation.mutate({ fromAt: iso })}>
+                      <Button key={iso} size="sm" variant="secondary" onClick={() => proposeBooking(iso)}>
                         <DateTime value={iso} mode="datetime" />
                       </Button>
                     ))}
@@ -571,6 +582,11 @@ export function SchedulingPage() {
                 </div>
               )}
 
+              {selectedPkg && <>
+                <LearnerContact phone={selectedPkg.learnerPhone} />
+                <SchedulingRequests key={selectedPkg.learnerId} learnerId={selectedPkg.learnerId} />
+              </>}
+
               {/* Multi-day Plan preview */}
               {selectedPkg && (
                 <div className="flex flex-wrap items-end gap-2 rounded-md border border-slate-200 p-3">
@@ -584,7 +600,12 @@ export function SchedulingPage() {
                     <CalendarPlus className="h-3.5 w-3.5" /> Preview Multi-day Plan
                   </Button>
                   {planPreview && (
-                    <Button variant="primary" size="sm" loading={bookPlanMutation.isPending} onClick={() => bookPlanMutation.mutate()}>
+                    <Button variant="primary" size="sm" loading={bookPlanMutation.isPending} onClick={() => setReview({
+                      learnerId: selectedPkg.learnerId, phone: selectedPkg.learnerPhone,
+                      proposal: planPreview.days.filter(d => d.available && d.fromAt)
+                        .map(d => lessonProposal(d.fromAt, d.vehicleCode, d.instructorName)).join('\n'),
+                      save: () => bookPlanMutation.mutate(),
+                    })}>
                       Book Available ({planPreview.days.filter((d) => d.available).length})
                     </Button>
                   )}
@@ -636,11 +657,7 @@ export function SchedulingPage() {
                           variant="primary"
                           loading={bookMutation.isPending}
                           onClick={() =>
-                            bookMutation.mutate({
-                              fromAt: slot.fromAt,
-                              instructorId: best?.instructorId,
-                              vehicleId: best?.vehicleId,
-                            })
+                            proposeBooking(slot.fromAt, best)
                           }
                         >
                           Book
@@ -738,15 +755,23 @@ export function SchedulingPage() {
                 <div><dt className="text-slate-600">Time</dt><dd className="font-semibold"><DateTime value={lessonDetail.fromAt} mode="datetime" /></dd></div>
                 <div><dt className="text-slate-600">Instructor</dt><dd className="font-semibold">{lessonDetail.instructorName || 'Unassigned'}</dd></div>
                 <div><dt className="text-slate-600">Vehicle</dt><dd className="font-semibold">{lessonDetail.vehicleCode || 'Unassigned'}</dd></div>
-                <div><dt className="text-slate-600">Phone</dt><dd>{lessonDetail.learnerPhone || '—'}</dd></div>
+                <div className="col-span-full"><dt className="mb-1 text-slate-600">Contact learner</dt>
+                  <dd><LearnerContact phone={lessonDetail.learnerPhone}
+                    proposal={lessonProposal(lessonDetail.fromAt, lessonDetail.vehicleCode, lessonDetail.instructorName)} /></dd>
+                </div>
                 <div><dt className="text-slate-600">Pickup</dt><dd>{lessonDetail.pickupRequired ? lessonDetail.pickupAddress || 'Yes' : 'No'}</dd></div>
                 <div><dt className="text-slate-600">Start / End KM</dt><dd>{lessonDetail.startKm ?? '—'} / {lessonDetail.endKm ?? '—'}</dd></div>
               </dl>
+              <SchedulingRequests key={lessonDetail.learnerId} learnerId={lessonDetail.learnerId} />
 
               <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-3">
                 {lessonDetail.status === 'BOOKED' && (
                   <>
-                    <Button size="sm" variant="success" onClick={() => confirmMutation.mutate('CALL')}>
+                    <Button size="sm" variant="success" onClick={() => setReview({
+                      learnerId: lessonDetail.learnerId, phone: lessonDetail.learnerPhone,
+                      proposal: lessonProposal(lessonDetail.fromAt, lessonDetail.vehicleCode, lessonDetail.instructorName),
+                      save: via => confirmMutation.mutate(via), recordChannel: true,
+                    })}>
                       <CheckCircle2 className="h-3.5 w-3.5" /> Confirm
                     </Button>
                     <Button size="sm" variant="primary" onClick={() => startMutation.mutate(lessonDetail.id)}>Start</Button>
@@ -778,7 +803,10 @@ export function SchedulingPage() {
             <CheckboxField label="Waive late count" checked={moveWaive} onChange={(e) => setMoveWaive(e.target.checked)} />
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setMoveOpen(false)}>Cancel</Button>
-              <Button variant="primary" loading={moveMutation.isPending} onClick={() => moveMutation.mutate()}>Move</Button>
+              <Button variant="primary" loading={moveMutation.isPending} disabled={!moveFromAt} onClick={() => setReview({
+                learnerId: lessonDetail.learnerId, phone: lessonDetail.learnerPhone, proposal: lessonProposal(datetimeLocalToIstIso(moveFromAt)),
+                save: () => moveMutation.mutate(),
+              })}>Move</Button>
             </div>
           </div>
         </DialogContent>
@@ -802,7 +830,13 @@ export function SchedulingPage() {
             <CheckboxField label="Allow off-shift instructor" checked={reassignAllowOffShift} onChange={(e) => setReassignAllowOffShift(e.target.checked)} />
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setReassignOpen(false)}>Cancel</Button>
-              <Button variant="primary" loading={reassignMutation.isPending} onClick={() => reassignMutation.mutate()}>Reassign</Button>
+              <Button variant="primary" loading={reassignMutation.isPending} onClick={() => setReview({
+                learnerId: lessonDetail.learnerId, phone: lessonDetail.learnerPhone,
+                proposal: lessonProposal(lessonDetail.fromAt,
+                  bookableVehiclesQuery.data?.find(v => v.vehicleId === reassignVehId)?.code || lessonDetail.vehicleCode,
+                  instructorsQuery.data?.items.find(i => i.id === reassignInstId)?.fullName || lessonDetail.instructorName),
+                save: via => reassignMutation.mutate(via), recordChannel: true,
+              })}>Reassign</Button>
             </div>
           </div>
         </DialogContent>
@@ -840,6 +874,26 @@ export function SchedulingPage() {
         loading={giveBackMutation.isPending}
         onConfirm={(reason) => giveBackMutation.mutate(reason)}
       />
+
+      <Dialog open={Boolean(review)} onOpenChange={open => !open && setReview(null)}>
+        <DialogContent title="Does the learner agree?" size="sm">
+          {review && <div className="space-y-4">
+            <p className="max-h-48 overflow-auto whitespace-pre-line text-sm font-medium">{review.proposal}</p>
+            <LearnerContact phone={review.phone} proposal={review.proposal} />
+            <SchedulingRequests key={review.learnerId} learnerId={review.learnerId} />
+            <p className="text-sm text-slate-600">Wait for a yes before saving. If the learner declines or hasn't replied, go back without saving.</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={() => setReview(null)}>Go back</Button>
+              {(review.recordChannel ? ['CALL', 'WHATSAPP'] : ['BOOKING']).map(via => (
+                <Button key={via} variant="success" disabled={!review.proposal}
+                  onClick={() => { setReview(null); review.save(via); }}>
+                  {{ CALL: 'Agreed by phone', WHATSAPP: 'Agreed on WhatsApp', BOOKING: 'Learner agreed - Save' }[via]}
+                </Button>
+              ))}
+            </div>
+          </div>}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={closeLessonOpen} onOpenChange={setCloseLessonOpen}>
         <DialogContent title="Close Lesson" size="sm">

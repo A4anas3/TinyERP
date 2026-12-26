@@ -45,10 +45,11 @@ public class LicenceCaseController {
 
     @GetMapping
     public PageResponse<LicenceCaseResponse> list(
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) LicenceStage stage,
             @RequestParam(required = false) Integer expiringInDays,
             @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return licenceCaseService.list(stage, expiringInDays, pageable);
+        return licenceCaseService.list(q, stage, expiringInDays, pageable);
     }
 
     @GetMapping("/{id}")

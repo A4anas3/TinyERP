@@ -678,6 +678,7 @@ public class BookingTx {
                                  UUID instructorId,
                                  UUID vehicleId,
                                  boolean allowOffShift,
+                                 ConfirmationVia agreedVia,
                                  String reason,
                                  Long expectedVersion,
                                  String callerEmail) {
@@ -718,9 +719,17 @@ public class BookingTx {
         lesson.setRegistrationNo(choice.vehicle().getRegistrationNo());
         lesson.setAttentionReason(null);
         lesson.setAttentionRef(null);
-        lesson = lessonRepository.saveAndFlush(lesson);
-
         Instant now = Instant.now();
+        boolean agreed = agreedVia == ConfirmationVia.CALL || agreedVia == ConfirmationVia.WHATSAPP;
+        lesson.setConfirmationStatus(agreed ? ConfirmationStatus.CONFIRMED : ConfirmationStatus.PENDING);
+        lesson.setConfirmedVia(agreed ? agreedVia : null);
+        lesson.setConfirmedAt(agreed ? now : null);
+        lesson.setConfirmedByEmail(agreed ? callerEmail : null);
+        lesson = lessonRepository.saveAndFlush(lesson);
+        if (agreed) {
+            closeOpenCallTask(lesson.getId(), CallTaskClosedReason.NOT_NEEDED, now, callerEmail);
+        }
+
         String newVal = choice.instructor().getFullName() + " / " + choice.vehicle().getCode();
         changeLogRepository.save(LessonChangeLog.builder()
                 .lessonId(lesson.getId())

@@ -18,6 +18,7 @@ import java.util.UUID;
 
 @Repository
 public interface BreakdownRepository extends JpaRepository<Breakdown, UUID> {
+    List<Breakdown> findTop20ByReportedByEmailIgnoreCaseOrderByReportedAtDesc(String email);
 
     @Query(value = "SELECT nextval('fleet.breakdown_no_seq')", nativeQuery = true)
     long nextBreakdownSequence();

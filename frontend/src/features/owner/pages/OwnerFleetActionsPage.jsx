@@ -123,6 +123,8 @@ function FleetActionsContent() {
   });
 
   const costRows = useMemo(() => costsQuery.data ?? [], [costsQuery.data]);
+  const breakdownRanking = costRows.filter(row => row.breakdownCount > 0)
+    .sort((a, b) => b.breakdownCount - a.breakdownCount || b.downtimeMinutes - a.downtimeMinutes);
   const costTotals = useMemo(() => {
     let total = '0';
     let fuel = '0';
@@ -259,6 +261,19 @@ function FleetActionsContent() {
                 />
               </div>
 
+              {breakdownRanking.length > 0 && !costsQuery.isPlaceholderData && (
+                <section className="rounded-lg border bg-white p-4">
+                  <h3 className="font-semibold">Breakdowns by vehicle / {debMonth}</h3>
+                  <ol className="mt-2 divide-y text-sm">
+                    {breakdownRanking.map((row, index) => (
+                      <li key={row.vehicleCode} className="flex flex-wrap justify-between gap-2 py-2">
+                        <strong>{index + 1}. {row.vehicleCode}</strong>
+                        <span>{row.breakdownCount} breakdowns / {row.downtimeMinutes} min downtime</span>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
               {costRows.length > 0 && (
                 <Chart
                   title="Cost by Vehicle"

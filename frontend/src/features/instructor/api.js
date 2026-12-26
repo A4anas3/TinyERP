@@ -87,6 +87,7 @@ export const instructorApi = {
   listVehicleOptions: (signal) =>
     schoolApi.get('/api/v1/vehicles/options', undefined, signal),
 
+  myBreakdowns: (signal) => schoolApi.get('/api/v1/breakdowns/mine', undefined, signal),
   reportBreakdown: (body) =>
     schoolApi.post('/api/v1/breakdowns', body),
 

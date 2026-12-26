@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { Tabs } from '@/components/ui/tabs';
 import { DataTable } from '@/components/erp/DataTable';
+import { useAuth } from '@/context/AuthContext';
 import { DateTime } from '@/components/erp/DateTime';
 import { FileField } from '@/components/erp/FileField';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
@@ -22,6 +23,15 @@ export function InstructorFleetPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') ?? 'breakdown';
   const paramLessonId = searchParams.get('lessonId') ?? '';
+
+  const { user } = useAuth();
+  const reportsKey = ['fleet', 'my-breakdowns', user?.email];
+  const reports = useQuery({
+    queryKey: reportsKey,
+    queryFn: ({ signal }) => instructorApi.myBreakdowns(signal),
+    enabled: activeTab === 'breakdown' && Boolean(user?.email),
+    refetchInterval: 30000,
+  });
 
   const optionsQuery = useQuery({
     queryKey: queryKeys.fleet.options(),
@@ -68,6 +78,7 @@ export function InstructorFleetPage() {
         photoPath: bdPhotoPath,
       }),
     onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: reportsKey });
       setBdProblem('');
       setBdLocation('');
       setBdLessonId('');
@@ -254,6 +265,21 @@ export function InstructorFleetPage() {
             </form>
           </CardContent>
         </Card>
+      )}
+
+      {activeTab === 'breakdown' && (
+        <section className="rounded-lg border bg-white p-4 text-sm">
+          <h3 className="font-semibold">My recent breakdown reports</h3>
+          {reports.isError ? <p>Could not load reports.</p> : reports.isLoading ? <p>Loading...</p> :
+            !reports.data?.length ? <p>No reports yet.</p> : reports.data.map(r => (
+              <div key={r.breakdownNo} className="flex flex-wrap items-center justify-between gap-2 border-b py-3">
+                <strong>{r.vehicleCode} / {r.breakdownNo}</strong>
+                <DateTime value={r.reportedAt} mode="datetime" />
+                <span>{r.status.replaceAll('_', ' ')}</span>
+                <span>{r.lessonsMoved} moved / {r.lessonsPending} pending</span>
+              </div>
+            ))}
+        </section>
       )}
 
       {activeTab === 'fuel' && (

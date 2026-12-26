@@ -149,7 +149,13 @@ public class ReassignmentService {
 
         BookableVehicle chosenVeh = null;
         if (needsVeh) {
-            for (BookableVehicle v : lockedVehicles) {
+            // Keep lock acquisition in ID order. Rank only after locks are held.
+            var loads = new java.util.HashMap<java.util.UUID, Long>();
+            lessonRepository.vehicleLoads(lesson.getLessonOn().minusDays(29), lesson.getLessonOn())
+                    .forEach(row -> loads.put(row.getVehicleId(), row.getLessons()));
+            var ranked = lockedVehicles.stream().sorted(java.util.Comparator.comparingLong(
+                    v -> loads.getOrDefault(v.getVehicleId(), 0L))).toList();
+            for (BookableVehicle v : ranked) {
                 if (blockRepository.existsActiveOverlap(v.getVehicleId(), lesson.getBusyFromAt(), lesson.getBusyToAt())) {
                     continue;
                 }
@@ -198,7 +204,7 @@ public class ReassignmentService {
             lesson.setVehicleId(chosenVeh.getVehicleId());
             lesson.setVehicleCode(chosenVeh.getCode());
             lesson.setRegistrationNo(chosenVeh.getRegistrationNo());
-            changeDesc.append("New car: ").append(chosenVeh.getCode());
+            changeDesc.append("New vehicle: ").append(chosenVeh.getCode());
         }
         lesson.setStatus(LessonStatus.BOOKED);
         String prevReason = lesson.getAttentionReason();
@@ -208,9 +214,10 @@ public class ReassignmentService {
         boolean nearStart = chosenInstr != null
                 ? lesson.getFromAt().isBefore(now.plus(Duration.ofHours(12)))
                 : lesson.getFromAt().isBefore(now.plus(Duration.ofMinutes(60)));
-        if (!nearStart && chosenInstr != null) {
-            lesson.setConfirmationStatus(ConfirmationStatus.PENDING);
-        }
+        lesson.setConfirmationStatus(ConfirmationStatus.PENDING);
+        lesson.setConfirmedAt(null);
+        lesson.setConfirmedVia(null);
+        lesson.setConfirmedByEmail(null);
         lesson = lessonRepository.saveAndFlush(lesson);
 
         LessonChangeLog logEntry = changeLogRepository.save(LessonChangeLog.builder()
@@ -223,11 +230,11 @@ public class ReassignmentService {
                 .doneAt(now)
                 .build());
 
-        if (nearStart) {
+        if (nearStart || chosenVeh != null) {
             callTaskService.upsertCallTask(
                     lesson, pkg, CallTaskType.CHANGE_NOTICE,
                     (prevReason != null ? prevReason + ". " : "") + changeDesc,
-                    1, now, now
+                    nearStart ? 1 : 2, now, now
             );
         }
 
@@ -235,14 +242,14 @@ public class ReassignmentService {
                 lesson.getLearnerName(), lesson.getLearnerPhone(), lesson.getLearnerEmail(),
                 "LESSON_CHANGED", "Lesson updated",
                 "Update for " + lesson.getLessonNo() + " on " + notifier.formatIst(lesson.getFromAt())
-                        + ": " + changeDesc + ".",
+                        + ": " + changeDesc + ". Please confirm whether this works for you.",
                 "LESSON", lesson.getId(), "LESSON_CHANGED:" + logEntry.getId() + ":L", nearStart
         );
-        if (chosenInstr != null && chosenInstr.getEmail() != null) {
+        if (lesson.getInstructorEmail() != null) {
             notifier.notifyInstructor(
-                    chosenInstr.getFullName(), chosenInstr.getPhone(), chosenInstr.getEmail(),
-                    "LESSON_CHANGED", "New lesson assigned",
-                    "You have been assigned " + lesson.getLessonNo() + " on " + notifier.formatIst(lesson.getFromAt()) + ".",
+                    lesson.getInstructorName(), lesson.getInstructorPhone(), lesson.getInstructorEmail(),
+                    "LESSON_CHANGED", "Lesson assignment updated",
+                    lesson.getLessonNo() + " on " + notifier.formatIst(lesson.getFromAt()) + ": " + changeDesc,
                     "LESSON", lesson.getId(), "LESSON_CHANGED:" + logEntry.getId() + ":NI", nearStart
             );
         }

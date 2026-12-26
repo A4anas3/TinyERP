@@ -201,7 +201,7 @@ public class BookingService {
     public LessonSummaryResponse reassign(UUID lessonId, ReassignLessonRequest req) {
         Lesson updated = bookingTx.reassignLesson(
                 lessonId, req.instructorId(), req.vehicleId(),
-                req.allowOffShift(), req.reason(), req.version(),
+                req.allowOffShift(), req.agreedVia(), req.reason(), req.version(),
                 currentUserProvider.currentEmailOrNull()
         );
         return mapper.toLessonSummary(updated);

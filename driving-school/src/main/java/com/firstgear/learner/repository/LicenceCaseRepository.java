@@ -26,14 +26,16 @@ public interface LicenceCaseRepository extends JpaRepository<LicenceCase, UUID> 
 
     @Query("""
             SELECT lc FROM LicenceCase lc
-            WHERE (:stage IS NULL OR lc.stage = :stage)
+            WHERE (:q = '' OR LOCATE(LOWER(:q), LOWER(lc.learnerName)) > 0)
+              AND (:stage IS NULL OR lc.stage = :stage)
               AND (:filterByExpiry = false OR (lc.llExpiresOn IS NOT NULL AND lc.llExpiresOn <= :expiresOnOrBefore
                    AND lc.stage NOT IN (com.firstgear.learner.entity.LicenceStage.PASSED,
                                         com.firstgear.learner.entity.LicenceStage.DL_ISSUED,
                                         com.firstgear.learner.entity.LicenceStage.CLOSED,
                                         com.firstgear.learner.entity.LicenceStage.LL_EXPIRED)))
             """)
-    Page<LicenceCase> search(@Param("stage") LicenceStage stage,
+    Page<LicenceCase> search(@Param("q") String q,
+                             @Param("stage") LicenceStage stage,
                              @Param("filterByExpiry") boolean filterByExpiry,
                              @Param("expiresOnOrBefore") LocalDate expiresOnOrBefore,
                              Pageable pageable);

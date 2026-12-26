@@ -47,6 +47,10 @@ export const staffApi = {
   /* Learners & Documents */
   listLearners: (params, signal) =>
     schoolApi.get('/api/v1/learners', params, signal),
+  schedulingRequests: (id, signal) =>
+    schoolApi.get(`/api/v1/learners/${enc(id)}/scheduling-requests`, undefined, signal),
+  saveSchedulingRequest: (id, body) =>
+    schoolApi.post(`/api/v1/learners/${enc(id)}/scheduling-requests`, body),
   getLearner: (id, signal) =>
     schoolApi.get(`/api/v1/learners/${enc(id)}`, undefined, signal),
   updateLearner: (id, body) =>

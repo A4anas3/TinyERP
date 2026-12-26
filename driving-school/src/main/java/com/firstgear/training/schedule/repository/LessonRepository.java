@@ -21,6 +21,19 @@ import java.util.UUID;
 
 public interface LessonRepository extends JpaRepository<Lesson, UUID> {
 
+    interface VehicleLoad {
+        UUID getVehicleId();
+        long getLessons();
+    }
+
+    @Query("""
+        SELECT l.vehicleId AS vehicleId, COUNT(l) AS lessons FROM Lesson l
+        WHERE l.lessonOn BETWEEN :start AND :end AND l.vehicleId IS NOT NULL
+          AND l.status IN ('BOOKED', 'IN_PROGRESS', 'COMPLETED')
+        GROUP BY l.vehicleId
+        """)
+    List<VehicleLoad> vehicleLoads(@Param("start") LocalDate start, @Param("end") LocalDate end);
+
     @Query(value = "SELECT nextval('training.lesson_no_seq')", nativeQuery = true)
     long nextLessonSequence();
 

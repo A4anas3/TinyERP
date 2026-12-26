@@ -80,7 +80,7 @@ public class StaffTodayService {
                 .toList();
 
         List<LicenceCaseResponse> expiringLicences = licenceCaseRepository
-                .search(null, true, thirtyDaysAhead,
+                .search("", null, true, thirtyDaysAhead,
                         PageRequest.of(0, SECTION_LIMIT, Sort.by(Sort.Direction.ASC, "llExpiresOn")))
                 .stream()
                 .map(licenceCaseMapper::toResponse)

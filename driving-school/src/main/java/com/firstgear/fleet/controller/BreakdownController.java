@@ -42,6 +42,12 @@ public class BreakdownController {
         return ResponseEntity.status(HttpStatus.CREATED).body(breakdownService.reportBreakdown(request));
     }
 
+    @GetMapping("/mine")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
+    public java.util.List<BreakdownService.ReportStatus> mine() {
+        return breakdownService.myReports();
+    }
+
     @GetMapping
     @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
     public ResponseEntity<PageResponse<BreakdownResponse>> listBreakdowns(

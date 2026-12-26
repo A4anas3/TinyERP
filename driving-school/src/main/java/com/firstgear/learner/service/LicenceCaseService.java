@@ -26,7 +26,9 @@ import com.firstgear.shared.service.SettingService;
 import com.firstgear.shared.util.BusinessTime;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -114,11 +116,17 @@ public class LicenceCaseService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<LicenceCaseResponse> list(LicenceStage stage, Integer expiringInDays, Pageable pageable) {
+    public PageResponse<LicenceCaseResponse> list(String q, LicenceStage stage, Integer expiringInDays, Pageable pageable) {
         SortValidator.validate(pageable, ALLOWED_SORT_FIELDS);
+        // Keep page boundaries stable when several cases share a timestamp.
+        if (pageable.isPaged() && pageable.getSort().getOrderFor("id") == null) {
+            pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                    pageable.getSort().and(Sort.by("id")));
+        }
         boolean filterByExpiry = expiringInDays != null;
         LocalDate expiresOnOrBefore = filterByExpiry ? BusinessTime.today().plusDays(expiringInDays) : LocalDate.EPOCH;
-        Page<LicenceCase> page = licenceCaseRepository.search(stage, filterByExpiry, expiresOnOrBefore, pageable);
+        Page<LicenceCase> page = licenceCaseRepository.search(
+                q == null ? "" : q.strip(), stage, filterByExpiry, expiresOnOrBefore, pageable);
         return PageResponse.from(page.map(licenceCaseMapper::toResponse));
     }
 

@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Phone, PhoneCall, PhoneForwarded, Plus, Unlock, XCircle } from 'lucide-react';
+import { lessonProposal } from '../components/lessonProposal';
+import { SchedulingRequests } from '../components/SchedulingRequests';
+import { LearnerContact } from '../components/LearnerContact';
+import { PhoneCall, PhoneForwarded, Plus, Unlock, XCircle } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { todayIst } from '@/lib/datetime';
 import { generateRequestKey } from '@/lib/requestKey';
@@ -54,7 +57,7 @@ export function CallsPage() {
 
   const [selectedTask, setSelectedTask] = useState(null);
   const [requestKey, setRequestKey] = useState(() => generateRequestKey('call'));
-  const [outcome, setOutcome] = useState('CONFIRMED');
+  const [outcome, setOutcome] = useState('');
   const [spokeTo, setSpokeTo] = useState('LEARNER');
   const [note, setNote] = useState('');
   const [callbackAt, setCallbackAt] = useState('');
@@ -111,7 +114,7 @@ export function CallsPage() {
 
   const resetCallForm = () => {
     setRequestKey(generateRequestKey('call'));
-    setOutcome('CONFIRMED');
+    setOutcome('');
     setSpokeTo('LEARNER');
     setNote('');
     setCallbackAt('');
@@ -248,6 +251,7 @@ export function CallsPage() {
   });
 
   const canSubmitCall = (() => {
+    if (!outcome) return false;
     if (outcome === 'CALLBACK' && !callbackAt) return false;
     if (outcome === 'UNDECIDED' && !note.trim()) return false;
     if (outcome === 'RESCHEDULED' && !newFromAt) return false;
@@ -518,9 +522,8 @@ export function CallsPage() {
               <div className="grid grid-cols-1 gap-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-2">
                 <div>
                   <p className="font-semibold text-black">Primary Contact</p>
-                  <a href={`tel:${selectedTask.contactPhone}`} className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-bold text-indigo-700 hover:underline">
-                    <Phone className="h-4 w-4" /> {selectedTask.contactPhone}
-                  </a>
+                  <LearnerContact phone={selectedTask.contactPhone}
+                    proposal={lessonProposal(selectedTask.lessonFromAt, selectedTask.vehicleCode, selectedTask.instructorName)} />
                   {selectedTask.otherContactPhone && (
                     <p className="mt-1 text-slate-700">
                       Other: {selectedTask.otherContactName || 'Contact'}{' '}
@@ -546,6 +549,7 @@ export function CallsPage() {
                 </div>
               </div>
 
+              <SchedulingRequests key={selectedTask.learnerId} learnerId={selectedTask.learnerId} />
               {selectedTask.licenceWarning && (
                 <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs font-medium text-amber-950">
                   Licence warning: {selectedTask.licenceWarning}
@@ -570,6 +574,7 @@ export function CallsPage() {
                   </Field>
                   <Field label="Outcome" required>
                     <Select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+                      <option value="" disabled>Choose the learner response</option>
                       {CALL_OUTCOMES.map((opt) => (
                         <option key={opt} value={opt}>{enumLabel(opt)}</option>
                       ))}

@@ -53,6 +53,18 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Slf4j
 public class BreakdownService {
+    public record ReportStatus(String breakdownNo, String vehicleCode, Instant reportedAt,
+                               BreakdownStatus status, Integer lessonsMoved, Integer lessonsPending) {}
+
+    @Transactional(readOnly = true)
+    public java.util.List<ReportStatus> myReports() {
+        String email = currentUserProvider.require().email();
+        if (email == null || email.isBlank()) return java.util.List.of();
+        return breakdownRepository.findTop20ByReportedByEmailIgnoreCaseOrderByReportedAtDesc(email)
+                .stream().map(b -> new ReportStatus(b.getBreakdownNo(), b.getVehicleCode(),
+                        b.getReportedAt(), b.getStatus(), b.getLessonsMoved(), b.getLessonsPending())).toList();
+    }
+
 
     public static final String BREAKDOWN_SOURCE_PREFIX = "BREAKDOWN:";
 

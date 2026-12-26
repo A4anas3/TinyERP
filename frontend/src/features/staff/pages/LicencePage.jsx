@@ -12,6 +12,7 @@ import {
   Kanban,
   LoadingSkeleton,
   ModuleHeader,
+  Pagination,
 } from '@/components/erp';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -52,6 +53,7 @@ export function LicencePage() {
 
   const caseParams = useMemo(
     () => ({
+      q: list.q || undefined,
       stage: list.getParam('stage') || undefined,
       expiringInDays: list.getParam('expiringInDays') || undefined,
       page: list.page,
@@ -112,14 +114,14 @@ export function LicencePage() {
     { key: 'stage', header: 'Stage', sortField: 'stage', render: (r) => <StatusBadge status={r.stage} /> },
     { key: 'dlEligibleOn', header: 'DL Eligible', sortField: 'dlEligibleOn', render: (r) => <DateTime value={r.dlEligibleOn} mode="dateOnly" /> },
     { key: 'llExpiresOn', header: 'LL Expiry', sortField: 'llExpiresOn', render: (r) => <DateTime value={r.llExpiresOn} mode="dateOnly" /> },
-    { key: 'testVehicleCode', header: 'Test Car', render: (r) => r.testVehicleCode || '—' },
+    { key: 'testVehicleCode', header: 'Test Car', render: (r) => r.testVehicleCode || 'â€”' },
   ];
 
   const testCols = [
     { key: 'slotAt', header: 'Slot (IST)', sortField: 'slotAt', render: (r) => <DateTime value={r.slotAt} mode="datetime" /> },
     { key: 'learnerName', header: 'Learner', sortField: 'learnerName', render: (r) => r.learnerName },
     { key: 'testType', header: 'Test', render: (r) => `${enumLabel(r.testType)} #${r.attemptNo}` },
-    { key: 'rtoOffice', header: 'Office', render: (r) => r.rtoOffice || '—' },
+    { key: 'rtoOffice', header: 'Office', render: (r) => r.rtoOffice || 'â€”' },
     { key: 'vehicleCode', header: 'Car', render: (r) => r.vehicleCode || 'None' },
     { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
     {
@@ -158,7 +160,7 @@ export function LicencePage() {
         <div className="p-3">
           {activeTab === 'cases' && (
             <>
-              <FilterBar>
+              <FilterBar search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search by learner name">
                 <Select value={list.getParam('stage')} onChange={(e) => list.updateParams({ stage: e.target.value || null }, true)} className="w-auto min-w-40">
                   <option value="">All stages</option>
                   {LICENCE_STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
@@ -174,27 +176,37 @@ export function LicencePage() {
               {casesQuery.isLoading && !casesQuery.data ? <LoadingSkeleton rows={6} /> :
               casesQuery.isError && !casesQuery.data ? <ErrorState error={casesQuery.error} onRetry={() => void casesQuery.refetch()} /> :
               view === 'kanban' ? (
-                <Kanban
-                  columns={LICENCE_STAGES.map((st) => ({
-                    key: st.key,
-                    label: st.label,
-                    tone: st.tone,
-                    items: (casesQuery.data?.items ?? []).filter((c) => c.stage === st.key),
-                    countIsPageLocal: (casesQuery.data?.totalPages ?? 0) > 1,
-                  }))}
-                  itemKey={(c) => c.id}
-                  onOpenItem={(c) => navigate(`/staff/licence/${c.id}`)}
-                  renderCard={(c) => ({
-                    title: c.learnerName,
-                    subtitle: `${enumLabel(c.vehicleType)} · ${c.courseName || 'Licence'}`,
-                    dateLabel: c.stage === 'LL_TEST_BOOKED' && c.llTestAt
-                      ? <>LL test · <DateTime value={c.llTestAt} /></>
-                      : c.stage === 'DL_TEST_BOOKED' && c.dlTestAt
-                        ? <>DL test · <DateTime value={c.dlTestAt} /></>
-                        : c.llExpiresOn ? `LL expiry · ${c.llExpiresOn}` : undefined,
-                    nextAction: c.missingDocuments.length ? `Collect ${c.missingDocuments.map(enumLabel).join(', ')}` : undefined,
-                  })}
-                />
+                <>
+                  {casesQuery.data && (
+                    <Pagination page={casesQuery.data.page} pageSize={casesQuery.data.size}
+                      totalItems={casesQuery.data.totalItems} totalPages={casesQuery.data.totalPages}
+                      itemCount={casesQuery.data.items.length} onPageChange={list.setPage} className="mb-3" />
+                  )}
+                  {!casesQuery.data?.items.length ? <p role="status">No matching licence cases.</p> : (
+                    <Kanban
+                      className="flex-wrap items-start [&>section]:w-full sm:[&>section]:w-80"
+                      columns={LICENCE_STAGES.filter(st => !caseParams.stage || st.key === caseParams.stage).map((st) => ({
+                        key: st.key,
+                        label: st.label,
+                        tone: st.tone,
+                        items: (casesQuery.data?.items ?? []).filter((c) => c.stage === st.key),
+                        countIsPageLocal: (casesQuery.data?.totalPages ?? 0) > 1,
+                      })).filter(column => !caseParams.q || column.items.length > 0)}
+                      itemKey={(c) => c.id}
+                      onOpenItem={(c) => navigate(`/staff/licence/${c.id}`)}
+                      renderCard={(c) => ({
+                        title: c.learnerName,
+                        subtitle: `${enumLabel(c.vehicleType)} Â· ${c.courseName || 'Licence'}`,
+                        dateLabel: c.stage === 'LL_TEST_BOOKED' && c.llTestAt
+                          ? <>LL test Â· <DateTime value={c.llTestAt} /></>
+                          : c.stage === 'DL_TEST_BOOKED' && c.dlTestAt
+                            ? <>DL test Â· <DateTime value={c.dlTestAt} /></>
+                            : c.llExpiresOn ? `LL expiry Â· ${c.llExpiresOn}` : undefined,
+                        nextAction: c.missingDocuments.length ? `Collect ${c.missingDocuments.map(enumLabel).join(', ')}` : undefined,
+                      })}
+                    />
+                  )}
+                </>
               ) : (
                 <DataTable columns={caseCols} data={casesQuery.data?.items ?? []} rowKey={(r) => r.id} loading={casesQuery.isFetching} onRowClick={(r) => navigate(`/staff/licence/${r.id}`)} sortField={list.sortField} sortDir={list.sortDir} onSortChange={list.setSort} pageInfo={casesQuery.data} onPageChange={list.setPage} />
               )}
