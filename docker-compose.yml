@@ -3,19 +3,27 @@ services:
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-auth_db}
+      # Bootstrap database; docker/init-db.sh creates both auth_db and driving_school (D1).
+      POSTGRES_DB: ${AUTH_DB_NAME:-auth_db}
       POSTGRES_USER: ${DB_USERNAME:?Set DB_USERNAME in .env}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      AUTH_DB_NAME: ${AUTH_DB_NAME:-auth_db}
+      APP_DB_NAME: ${APP_DB_NAME:-driving_school}
     ports:
-      - "5432:5432"
+      - "${DB_BIND_HOST:-127.0.0.1}:${DB_PORT:-5432}:5432"
     volumes:
       # PostgreSQL 18+ stores data under /var/lib/postgresql/18/docker and declares /var/lib/postgresql as its volume
       - postgres_data:/var/lib/postgresql
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/01-init-dbs.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${AUTH_DB_NAME}\" && pg_isready -U \"$${POSTGRES_USER}\" -d \"$${APP_DB_NAME}\"",
+        ]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
       start_period: 10s
 
   mailpit:
@@ -23,8 +31,126 @@ services:
     profiles: ["dev"]
     restart: unless-stopped
     ports:
-      - "1025:1025" # SMTP
-      - "8025:8025" # Web UI
+      - "${MAILPIT_BIND_HOST:-127.0.0.1}:${MAILPIT_SMTP_PORT:-1025}:1025" # SMTP
+      - "${MAILPIT_BIND_HOST:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025" # Web UI
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8025/livez >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: docker/auth-service.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8081
+      # Dedicated DB_URL for auth-service (D2)
+      DB_URL: jdbc:postgresql://postgres:5432/${AUTH_DB_NAME:-auth_db}
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-http://localhost:${AUTH_PORT:-8081}}
+      JWT_KID: ${JWT_KID:-auth-key-1}
+      JWT_PRIVATE_KEY_PATH: /run/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /run/keys/public.pem
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-3000}}
+      BREVO_SMTP_HOST: ${BREVO_SMTP_HOST:-}
+      BREVO_SMTP_PORT: ${BREVO_SMTP_PORT:-587}
+      BREVO_SMTP_USERNAME: ${BREVO_SMTP_USERNAME:-}
+      BREVO_SMTP_PASSWORD: ${BREVO_SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    ports:
+      - "${AUTH_BIND_HOST:-0.0.0.0}:${AUTH_PORT:-8081}:8081"
+    volumes:
+      - ${JWT_KEYS_DIR:-./keys}:/run/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 45s
+
+  driving-school:
+    build:
+      context: .
+      dockerfile: docker/driving-school.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8082
+      TZ: Asia/Kolkata
+      # Dedicated DB_URL for driving-school (D2)
+      DB_URL: jdbc:postgresql://postgres:5432/${APP_DB_NAME:-driving_school}
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      AUTH_JWK_SET_URI: ${AUTH_JWK_SET_URI_DOCKER:-http://auth-service:8081/.well-known/jwks.json}
+      # Must match auth-service JWT_ISSUER exactly.
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:${AUTH_PORT:-8081}}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      AUTH_ROLE_CLAIM_PATH: ${AUTH_ROLE_CLAIM_PATH:-roles}
+      AUTH_HMAC_SECRET: ${AUTH_HMAC_SECRET:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-3000}}
+      # Comma-separated CORS list consumed once WP1 (D7) lands.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
+      STORAGE_ROOT_DIR: /app/data/private-storage
+      STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:?Set STORAGE_SIGNING_SECRET in .env (e.g. openssl rand -hex 32)}
+      STORAGE_UPLOAD_TTL_SECONDS: ${STORAGE_UPLOAD_TTL_SECONDS:-900}
+      STORAGE_DOWNLOAD_TTL_SECONDS: ${STORAGE_DOWNLOAD_TTL_SECONDS:-300}
+      NOTIFICATION_POLL_INTERVAL_MS: ${NOTIFICATION_POLL_INTERVAL_MS:-60000}
+      LICENCE_REMINDER_CRON: ${LICENCE_REMINDER_CRON:-0 0 8 * * *}
+      # Optional mail settings (used once WP1 S2 lands)
+      SPRING_MAIL_HOST: ${APP_MAIL_HOST:-}
+      SPRING_MAIL_PORT: ${APP_MAIL_PORT:-1025}
+      SPRING_MAIL_USERNAME: ${APP_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${APP_MAIL_PASSWORD:-}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+    ports:
+      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT:-8082}:8082"
+    volumes:
+      - driving_school_files:/app/data/private-storage
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  # ASSUMPTION: frontend/ is built in parallel by WP7 (React + Vite, plain JS, README section 9).
+  # Until frontend/ exists, start the backend services with:
+  #   docker compose up -d postgres auth-service driving-school
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        VITE_AUTH_API_BASE_URL: ${VITE_AUTH_API_BASE_URL:-http://localhost:${AUTH_PORT:-8081}}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:${APP_PORT:-8082}}
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    restart: unless-stopped
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      driving-school:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_BIND_HOST:-0.0.0.0}:${FRONTEND_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
 
 volumes:
   postgres_data:
+  driving_school_files:
