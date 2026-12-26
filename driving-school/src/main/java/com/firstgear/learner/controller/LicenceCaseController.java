@@ -3,6 +3,7 @@ package com.firstgear.learner.controller;
 import com.firstgear.learner.dto.request.AddGovernmentFeeRequest;
 import com.firstgear.learner.dto.request.BookRtoTestRequest;
 import com.firstgear.learner.dto.request.UpdateLicenceCaseRequest;
+import com.firstgear.learner.dto.response.GovernmentFeeResponse;
 import com.firstgear.learner.dto.response.GovernmentFeeSubmittedResponse;
 import com.firstgear.learner.dto.response.LicenceCaseResponse;
 import com.firstgear.learner.dto.response.RtoTestResponse;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -49,6 +51,11 @@ public class LicenceCaseController {
         return licenceCaseService.list(stage, expiringInDays, pageable);
     }
 
+    @GetMapping("/{id}")
+    public LicenceCaseResponse getDetail(@PathVariable UUID id) {
+        return licenceCaseService.getDetail(id);
+    }
+
     @PatchMapping("/{id}")
     public LicenceCaseResponse update(@PathVariable UUID id,
                                       @Valid @RequestBody UpdateLicenceCaseRequest request) {
@@ -67,5 +74,10 @@ public class LicenceCaseController {
     public GovernmentFeeSubmittedResponse addGovernmentFee(@PathVariable UUID id,
                                                            @Valid @RequestBody AddGovernmentFeeRequest request) {
         return licenceCaseService.addGovernmentFee(id, request);
+    }
+
+    @GetMapping("/{id}/government-fees")
+    public List<GovernmentFeeResponse> listGovernmentFees(@PathVariable UUID id) {
+        return licenceCaseService.listGovernmentFees(id);
     }
 }

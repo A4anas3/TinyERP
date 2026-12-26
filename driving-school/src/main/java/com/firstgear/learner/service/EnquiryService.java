@@ -2,9 +2,11 @@ package com.firstgear.learner.service;
 
 import com.firstgear.learner.dto.request.AddFollowUpRequest;
 import com.firstgear.learner.dto.request.BookTrialRequest;
+import com.firstgear.learner.dto.request.CancelTrialRequest;
 import com.firstgear.learner.dto.request.ConvertEnquiryRequest;
 import com.firstgear.learner.dto.request.CreateEnquiryRequest;
 import com.firstgear.learner.dto.request.MarkEnquiryLostRequest;
+import com.firstgear.learner.dto.request.ReopenEnquiryRequest;
 import com.firstgear.learner.dto.request.UpdateEnquiryRequest;
 import com.firstgear.learner.dto.response.EnquiryDetailResponse;
 import com.firstgear.learner.dto.response.EnquirySummaryResponse;
@@ -33,8 +35,6 @@ import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUserProvider;
 import com.firstgear.shared.util.BusinessTime;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -47,13 +47,18 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class EnquiryService {
 
-    private static final Logger log = LoggerFactory.getLogger(EnquiryService.class);
+    private static final Set<String> PARENT_RELATIONS = Set.of("father", "mother", "guardian");
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "enquiryNo", "fullName", "status", "nextFollowUpAt", "trialAt"
+    );
 
     private final EnquiryRepository enquiryRepository;
     private final EnquiryFollowUpRepository followUpRepository;
@@ -146,11 +151,13 @@ public class EnquiryService {
                                                      String q,
                                                      boolean followUpDue,
                                                      Pageable pageable) {
-        String search = (q == null || q.isBlank()) ? null : q.trim();
+        SortValidator.validate(pageable, ALLOWED_SORT_FIELDS);
+        String search = LikePatternUtil.escapeLike(q);
         Instant dueBefore = followUpDue
                 ? BusinessTime.atStartOfDay(BusinessTime.today().plusDays(1)).toInstant().minusMillis(1)
-                : null;
-        Page<EnquirySummaryResponse> page = enquiryRepository.searchSummaries(status, search, dueBefore, pageable);
+                : Instant.EPOCH;
+        Page<EnquirySummaryResponse> page = enquiryRepository.searchSummaries(
+                status, search, followUpDue, dueBefore, pageable);
         return PageResponse.from(page);
     }
 
@@ -161,6 +168,9 @@ public class EnquiryService {
         return enquiryMapper.toDetailResponse(enquiry, followUps);
     }
 
+    /**
+     * Partial PATCH (L35): only non-null fields are modified.
+     */
     @Transactional
     public EnquiryDetailResponse update(UUID id, UpdateEnquiryRequest req) {
         Enquiry enquiry = findById(id);
@@ -177,35 +187,83 @@ public class EnquiryService {
             throw new BadRequestException("FOLLOW_UP_REQUIRED", "An open enquiry must have a nextFollowUpAt date.");
         }
 
-        String courseCode = normalizeUpper(req.courseCode());
-        enquiry.setFullName(req.fullName().trim());
-        enquiry.setPhone(req.phone().trim());
-        enquiry.setEmail(normalizeEmail(req.email()));
-        enquiry.setDateOfBirth(req.dateOfBirth());
-        enquiry.setEnquirerName(trimOrNull(req.enquirerName()));
-        enquiry.setEnquirerRelation(trimOrNull(req.enquirerRelation()));
-        enquiry.setEnquirerPhone(trimOrNull(req.enquirerPhone()));
-        enquiry.setSource(req.source());
-        enquiry.setVehicleType(req.vehicleType());
-        if (!java.util.Objects.equals(courseCode, enquiry.getCourseCode())) {
-            enquiry.setCourseCode(courseCode);
-            enquiry.setCourseName(resolveCourseName(courseCode));
+        if (req.fullName() != null) {
+            String trimmed = req.fullName().trim();
+            if (trimmed.isEmpty()) {
+                throw new BadRequestException("INVALID_NAME", "fullName cannot be blank.");
+            }
+            enquiry.setFullName(trimmed);
         }
-        enquiry.setHasLearnerLicence(req.hasLearnerLicence());
-        enquiry.setPreferredDays(toArray(req.preferredDays()));
-        enquiry.setPreferredTimeFrom(req.preferredTimeFrom());
-        enquiry.setPreferredTimeTo(req.preferredTimeTo());
-        enquiry.setPickupRequired(req.pickupRequired());
-        enquiry.setPickupAddress(trimOrNull(req.pickupAddress()));
-        enquiry.setPickupArea(trimOrNull(req.pickupArea()));
-        enquiry.setPickupLat(req.pickupLat());
-        enquiry.setPickupLng(req.pickupLng());
-        enquiry.setWantsWomanInstructor(req.wantsWomanInstructor());
-        enquiry.setTrialRequested(req.trialRequested());
+        if (req.phone() != null) {
+            enquiry.setPhone(req.phone().trim());
+        }
+        if (req.email() != null) {
+            enquiry.setEmail(normalizeEmail(req.email()));
+        }
+        if (req.dateOfBirth() != null) {
+            enquiry.setDateOfBirth(req.dateOfBirth());
+        }
+        if (req.enquirerName() != null) {
+            enquiry.setEnquirerName(trimOrNull(req.enquirerName()));
+        }
+        if (req.enquirerRelation() != null) {
+            enquiry.setEnquirerRelation(trimOrNull(req.enquirerRelation()));
+        }
+        if (req.enquirerPhone() != null) {
+            enquiry.setEnquirerPhone(trimOrNull(req.enquirerPhone()));
+        }
+        if (req.source() != null) {
+            enquiry.setSource(req.source());
+        }
+        if (req.vehicleType() != null) {
+            enquiry.setVehicleType(req.vehicleType());
+        }
+        if (req.courseCode() != null) {
+            String courseCode = normalizeUpper(req.courseCode());
+            if (!Objects.equals(courseCode, enquiry.getCourseCode())) {
+                enquiry.setCourseCode(courseCode);
+                enquiry.setCourseName(resolveCourseName(courseCode));
+            }
+        }
+        if (req.hasLearnerLicence() != null) {
+            enquiry.setHasLearnerLicence(req.hasLearnerLicence());
+        }
+        if (req.preferredDays() != null) {
+            enquiry.setPreferredDays(toArray(req.preferredDays()));
+        }
+        if (req.preferredTimeFrom() != null) {
+            enquiry.setPreferredTimeFrom(req.preferredTimeFrom());
+        }
+        if (req.preferredTimeTo() != null) {
+            enquiry.setPreferredTimeTo(req.preferredTimeTo());
+        }
+        if (req.pickupRequired() != null) {
+            enquiry.setPickupRequired(req.pickupRequired());
+        }
+        if (req.pickupAddress() != null) {
+            enquiry.setPickupAddress(trimOrNull(req.pickupAddress()));
+        }
+        if (req.pickupArea() != null) {
+            enquiry.setPickupArea(trimOrNull(req.pickupArea()));
+        }
+        if (req.pickupLat() != null) {
+            enquiry.setPickupLat(req.pickupLat());
+        }
+        if (req.pickupLng() != null) {
+            enquiry.setPickupLng(req.pickupLng());
+        }
+        if (req.wantsWomanInstructor() != null) {
+            enquiry.setWantsWomanInstructor(req.wantsWomanInstructor());
+        }
+        if (req.trialRequested() != null) {
+            enquiry.setTrialRequested(req.trialRequested());
+        }
         if (req.nextFollowUpAt() != null) {
             enquiry.setNextFollowUpAt(req.nextFollowUpAt());
         }
-        enquiry.setAssignedToEmail(normalizeEmail(req.assignedToEmail()));
+        if (req.assignedToEmail() != null) {
+            enquiry.setAssignedToEmail(normalizeEmail(req.assignedToEmail()));
+        }
 
         Enquiry saved = enquiryRepository.saveAndFlush(enquiry);
         List<EnquiryFollowUp> followUps = followUpRepository.findByEnquiryIdOrderByDoneAtDesc(id);
@@ -267,6 +325,48 @@ public class EnquiryService {
         return enquiryMapper.toDetailResponse(saved, followUpRepository.findByEnquiryIdOrderByDoneAtDesc(id));
     }
 
+    /**
+     * Cancels a booked trial lesson without marking the enquiry lost (L1).
+     */
+    @Transactional
+    public EnquiryDetailResponse cancelTrial(UUID id, CancelTrialRequest req) {
+        Enquiry enquiry = findById(id);
+        if (enquiry.getStatus() == EnquiryStatus.CONVERTED || enquiry.getStatus() == EnquiryStatus.LOST) {
+            throw new BadRequestException("ENQUIRY_CLOSED", "Cannot cancel a trial for a closed enquiry.");
+        }
+        if (enquiry.getTrialLessonId() == null) {
+            throw new BadRequestException("NO_TRIAL_BOOKED", "This enquiry does not have a booked trial lesson.");
+        }
+        String reason = (req != null && req.reason() != null && !req.reason().isBlank())
+                ? req.reason().trim()
+                : "Cancelled by staff";
+        // Do not swallow TrainingApi exceptions inside the same transaction (E5).
+        trainingApi.cancelTrial(enquiry.getTrialLessonId(), reason);
+
+        enquiry.setTrialStatus("CANCELLED");
+        if (enquiry.getStatus() == EnquiryStatus.TRIAL_BOOKED) {
+            enquiry.setStatus(EnquiryStatus.CONTACTED);
+        }
+        Enquiry saved = enquiryRepository.save(enquiry);
+        return enquiryMapper.toDetailResponse(saved, followUpRepository.findByEnquiryIdOrderByDoneAtDesc(id));
+    }
+
+    /**
+     * Reopens a LOST enquiry back to CONTACTED with a scheduled follow-up (L31).
+     */
+    @Transactional
+    public EnquiryDetailResponse reopen(UUID id, ReopenEnquiryRequest req) {
+        Enquiry enquiry = findById(id);
+        if (enquiry.getStatus() != EnquiryStatus.LOST) {
+            throw new ConflictException("ENQUIRY_NOT_LOST", "Only a LOST enquiry can be reopened.");
+        }
+        enquiry.setStatus(EnquiryStatus.CONTACTED);
+        enquiry.setLostReason(null);
+        enquiry.setNextFollowUpAt(req.nextFollowUpAt());
+        Enquiry saved = enquiryRepository.save(enquiry);
+        return enquiryMapper.toDetailResponse(saved, followUpRepository.findByEnquiryIdOrderByDoneAtDesc(id));
+    }
+
     @Transactional
     public EnquiryDetailResponse markLost(UUID id, MarkEnquiryLostRequest req) {
         Enquiry enquiry = findById(id);
@@ -274,12 +374,10 @@ public class EnquiryService {
             throw new BadRequestException("ENQUIRY_CONVERTED", "A converted enquiry cannot be marked as lost.");
         }
         if (enquiry.getTrialLessonId() != null) {
-            try {
-                trainingApi.cancelTrial(enquiry.getTrialLessonId(), req.lostReason());
-            } catch (Exception ex) {
-                log.warn("Could not cancel trial lesson {} while marking enquiry {} lost: {}",
-                        enquiry.getTrialLessonId(), enquiry.getId(), ex.getMessage());
-            }
+            // Do not catch TrainingApi exceptions inside the same transaction (E5),
+            // as doing so leaves a rollback-only transaction in PostgreSQL/Spring.
+            trainingApi.cancelTrial(enquiry.getTrialLessonId(), req.lostReason().trim());
+            enquiry.setTrialStatus("CANCELLED");
         }
         enquiry.setStatus(EnquiryStatus.LOST);
         enquiry.setLostReason(req.lostReason().trim());
@@ -313,26 +411,33 @@ public class EnquiryService {
             throw new BadRequestException("DOB_REQUIRED", "dateOfBirth is required to convert an enquiry to a learner.");
         }
 
-        // learner.email is unique because it identifies the login; say so instead of failing on the constraint.
-        if (enquiry.getEmail() != null) {
-            learnerRepository.findByEmailIgnoreCase(enquiry.getEmail()).ifPresent(other -> {
+        // L41: accept email during convert if provided, otherwise fall back to enquiry email.
+        String email = firstNonBlank(req != null ? normalizeEmail(req.email()) : null, enquiry.getEmail());
+        if (email != null) {
+            learnerRepository.findByEmailIgnoreCase(email).ifPresent(other -> {
                 throw new ConflictException("EMAIL_IN_USE", "Learner " + other.getLearnerNo()
                         + " already uses this email. Enrol that learner in the new course, or correct the enquiry's email.");
             });
+            enquiry.setEmail(email);
         }
 
-        String parentName = firstNonBlank(req != null ? req.parentName() : null,
-                enquiry.getEnquirerName());
-        String parentPhone = firstNonBlank(req != null ? req.parentPhone() : null,
-                enquiry.getEnquirerPhone());
+        // L34: only copy the enquirer as parent when relation is father, mother, or guardian.
+        boolean enquirerIsParent = isParentRelation(enquiry.getEnquirerRelation());
+        String parentName = firstNonBlank(
+                req != null ? req.parentName() : null,
+                enquirerIsParent ? enquiry.getEnquirerName() : null);
+        String parentPhone = firstNonBlank(
+                req != null ? req.parentPhone() : null,
+                enquirerIsParent ? enquiry.getEnquirerPhone() : null);
         String parentEmail = normalizeEmail(req != null ? req.parentEmail() : null);
 
+        // L2 / E2: preserve hasLearnerLicence and preferred lesson days/times.
         Learner learner = Learner.builder()
                 .learnerNo(numberGenerator.nextLearnerNo())
                 .enquiryId(enquiry.getId())
                 .fullName(enquiry.getFullName())
                 .phone(enquiry.getPhone())
-                .email(enquiry.getEmail())
+                .email(email)
                 .dateOfBirth(dob)
                 .gender(req != null ? trimOrNull(req.gender()) : null)
                 .address(req != null ? trimOrNull(req.address()) : null)
@@ -342,6 +447,10 @@ public class EnquiryService {
                 .pickupLat(enquiry.getPickupLat())
                 .pickupLng(enquiry.getPickupLng())
                 .wantsWomanInstructor(Boolean.TRUE.equals(enquiry.getWantsWomanInstructor()))
+                .hasLearnerLicence(Boolean.TRUE.equals(enquiry.getHasLearnerLicence()))
+                .preferredDays(enquiry.getPreferredDays() == null ? null : enquiry.getPreferredDays().clone())
+                .preferredTimeFrom(enquiry.getPreferredTimeFrom())
+                .preferredTimeTo(enquiry.getPreferredTimeTo())
                 .parentName(parentName)
                 .parentPhone(parentPhone)
                 .parentEmail(parentEmail)
@@ -365,7 +474,6 @@ public class EnquiryService {
         enquiry.setNextFollowUpAt(null);
         enquiryRepository.save(enquiry);
 
-        // Published with the enquiry's own creation date so conversion rates attribute accurately.
         eventPublisher.publishEvent(new EnquiryConverted(
                 enquiry.getId(),
                 enquiry.getEnquiryNo(),
@@ -394,6 +502,13 @@ public class EnquiryService {
 
     private boolean isOpen(EnquiryStatus status) {
         return status != EnquiryStatus.CONVERTED && status != EnquiryStatus.LOST;
+    }
+
+    private boolean isParentRelation(String relation) {
+        if (relation == null || relation.isBlank()) {
+            return false;
+        }
+        return PARENT_RELATIONS.contains(relation.trim().toLowerCase(Locale.ROOT));
     }
 
     private String normalizeUpper(String s) {

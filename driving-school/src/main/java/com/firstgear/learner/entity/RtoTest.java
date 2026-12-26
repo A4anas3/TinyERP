@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -74,4 +75,7 @@ public class RtoTest extends BaseEntity {
 
     @Column(name = "result_at")
     private Instant resultAt;
+
+    @Column(name = "suggested_retest_on")
+    private LocalDate suggestedRetestOn;
 }

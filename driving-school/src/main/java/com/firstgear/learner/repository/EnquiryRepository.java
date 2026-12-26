@@ -26,24 +26,42 @@ public interface EnquiryRepository extends JpaRepository<Enquiry, UUID> {
             )
             FROM Enquiry e
             WHERE (:status IS NULL OR e.status = :status)
-              AND (:q IS NULL OR lower(e.fullName) LIKE lower(concat('%', :q, '%'))
-                   OR e.phone LIKE concat('%', :q, '%')
-                   OR lower(e.enquiryNo) LIKE lower(concat('%', :q, '%')))
-              AND (:followUpDueBefore IS NULL OR (
-                   e.status NOT IN (com.firstgear.learner.entity.EnquiryStatus.CONVERTED, com.firstgear.learner.entity.EnquiryStatus.LOST)
+              AND (cast(:q as String) IS NULL
+                   OR lower(e.fullName) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\'
+                   OR e.phone LIKE concat('%', cast(:q as String), '%') ESCAPE '\\'
+                   OR lower(e.enquiryNo) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\')
+              AND (:filterByFollowUp = false OR (
+                   e.status NOT IN (com.firstgear.learner.entity.EnquiryStatus.CONVERTED,
+                                    com.firstgear.learner.entity.EnquiryStatus.LOST)
                    AND e.nextFollowUpAt IS NOT NULL
                    AND e.nextFollowUpAt <= :followUpDueBefore))
             """)
     Page<EnquirySummaryResponse> searchSummaries(@Param("status") EnquiryStatus status,
                                                  @Param("q") String q,
+                                                 @Param("filterByFollowUp") boolean filterByFollowUp,
                                                  @Param("followUpDueBefore") Instant followUpDueBefore,
                                                  Pageable pageable);
 
     @Query("""
             SELECT e FROM Enquiry e
-            WHERE lower(e.fullName) LIKE lower(concat('%', :q, '%'))
-               OR e.phone LIKE concat('%', :q, '%')
+            WHERE lower(e.fullName) LIKE lower(concat('%', cast(:q as String), '%')) ESCAPE '\\'
+               OR e.phone LIKE concat('%', cast(:q as String), '%') ESCAPE '\\'
             ORDER BY e.createdAt DESC
             """)
     List<Enquiry> quickSearch(@Param("q") String q, Pageable pageable);
+
+    @Query("""
+            SELECT new com.firstgear.learner.dto.response.EnquirySummaryResponse(
+                e.id, e.enquiryNo, e.fullName, e.phone, e.source, e.vehicleType,
+                e.courseCode, e.courseName, e.status, e.nextFollowUpAt, e.lastNote,
+                e.trialAt, e.trialStatus, e.assignedToEmail, e.learnerId, e.createdAt
+            )
+            FROM Enquiry e
+            WHERE e.status NOT IN (com.firstgear.learner.entity.EnquiryStatus.CONVERTED,
+                                   com.firstgear.learner.entity.EnquiryStatus.LOST)
+              AND e.nextFollowUpAt IS NOT NULL
+              AND e.nextFollowUpAt <= :dueBefore
+            ORDER BY e.nextFollowUpAt ASC
+            """)
+    List<EnquirySummaryResponse> findFollowUpsDue(@Param("dueBefore") Instant dueBefore, Pageable pageable);
 }

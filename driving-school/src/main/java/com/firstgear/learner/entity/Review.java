@@ -55,4 +55,7 @@ public class Review extends BaseEntity {
     @Column(name = "offer_status", nullable = false)
     @Builder.Default
     private ReviewOfferStatus offerStatus = ReviewOfferStatus.OFFERED;
+
+    @Column(name = "follow_up_enquiry_id")
+    private UUID followUpEnquiryId;
 }

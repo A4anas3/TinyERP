@@ -11,6 +11,7 @@ import java.time.LocalDate;
 public record AddGovernmentFeeRequest(
         @NotBlank @Size(max = 300) String description,
         @NotNull @Positive BigDecimal amount,
-        @NotNull LocalDate paidOn
+        @NotNull LocalDate paidOn,
+        @NotBlank(message = "requestKey is required") @Size(max = 120) String requestKey
 ) {
 }

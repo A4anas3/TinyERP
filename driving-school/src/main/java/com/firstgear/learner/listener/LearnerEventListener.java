@@ -5,6 +5,7 @@ import com.firstgear.learner.entity.VehicleType;
 import com.firstgear.learner.repository.EnquiryRepository;
 import com.firstgear.learner.repository.LearnerRepository;
 import com.firstgear.learner.repository.LicenceCaseRepository;
+import com.firstgear.learner.service.EnrolmentService;
 import com.firstgear.shared.event.LearnerBalanceChanged;
 import com.firstgear.shared.event.LessonClosed;
 import com.firstgear.shared.event.MockReadinessChanged;
@@ -23,13 +24,16 @@ public class LearnerEventListener {
     private final EnquiryRepository enquiryRepository;
     private final LearnerRepository learnerRepository;
     private final LicenceCaseRepository licenceCaseRepository;
+    private final EnrolmentService enrolmentService;
 
     public LearnerEventListener(EnquiryRepository enquiryRepository,
                                 LearnerRepository learnerRepository,
-                                LicenceCaseRepository licenceCaseRepository) {
+                                LicenceCaseRepository licenceCaseRepository,
+                                EnrolmentService enrolmentService) {
         this.enquiryRepository = enquiryRepository;
         this.learnerRepository = learnerRepository;
         this.licenceCaseRepository = licenceCaseRepository;
+        this.enrolmentService = enrolmentService;
     }
 
     @EventListener
@@ -66,16 +70,29 @@ public class LearnerEventListener {
         });
     }
 
+    /**
+     * E1 / L24: only update counters when the lesson belongs to the learner's current enrolment,
+     * and try to mark the enrolment/learner COMPLETED when remaining lessons reach 0.
+     */
     @EventListener
     public void onLessonClosed(LessonClosed event) {
         if (event.learnerId() == null) {
             return;
         }
         learnerRepository.findById(event.learnerId()).ifPresent(l -> {
+            if (event.enrolmentId() != null
+                    && l.getCurrentEnrolmentId() != null
+                    && !event.enrolmentId().equals(l.getCurrentEnrolmentId())) {
+                return;
+            }
             l.setLessonsTotal(event.lessonsTotal());
             l.setLessonsUsed(event.lessonsUsed());
             l.setLessonsRemaining(event.lessonsRemaining());
             learnerRepository.save(l);
+
+            if (event.lessonsRemaining() <= 0 && l.getCurrentEnrolmentId() != null) {
+                enrolmentService.tryCompleteEnrolment(l.getCurrentEnrolmentId());
+            }
         });
     }
 
