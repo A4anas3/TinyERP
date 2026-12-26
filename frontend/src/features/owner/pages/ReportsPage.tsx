@@ -15,10 +15,18 @@ import { useSearchParams } from 'react-router-dom';
 import { DataTable, type DataTableColumn } from '@/components/erp/DataTable';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/erp/States';
-import { Button } from '@/components/ui/Button';
-import { ConfirmDialog, Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select } from '@/components/ui/Field';
-import { Tabs } from '@/components/ui/Tabs';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog, Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select } from '@/components/ui/field';
+import { Tabs } from '@/components/ui/tabs';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useToast } from '@/context/ToastContext';
 import { formatDateOnly, formatIstDateTime, todayIst } from '@/lib/datetime';
 import { queryKeys } from '@/lib/queryKeys';
@@ -368,40 +376,40 @@ function ReportsContent() {
 
                   {/* Tabular rows */}
                   {reportQuery.data.columns.length > 0 && (
-                    <div className="erp-scroll overflow-x-auto rounded-lg border border-slate-200">
-                      <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                        <thead>
-                          <tr className="border-b border-slate-200 bg-slate-50">
+                    <div className="rounded-lg border border-border">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="hover:bg-transparent">
                             {reportQuery.data.columns.map((col, idx) => (
-                              <th key={idx} className="whitespace-nowrap px-3 py-2 font-semibold text-black">
+                              <TableHead key={idx}>
                                 {col}
-                              </th>
+                              </TableHead>
                             ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
                           {reportQuery.data.rows.length === 0 ? (
-                            <tr>
-                              <td
+                            <TableRow>
+                              <TableCell
                                 colSpan={reportQuery.data.columns.length}
-                                className="px-3 py-8 text-center text-xs text-slate-600"
+                                className="py-8 text-center text-xs text-muted-foreground"
                               >
                                 No rows for this period.
-                              </td>
-                            </tr>
+                              </TableCell>
+                            </TableRow>
                           ) : (
                             reportQuery.data.rows.map((row, rIdx) => (
-                              <tr key={rIdx} className="hover:bg-slate-50/50">
+                              <TableRow key={rIdx}>
                                 {row.map((cell, cIdx) => (
-                                  <td key={cIdx} className="px-3 py-2 text-black tabular-nums">
+                                  <TableCell key={cIdx} className="py-2 tabular-nums">
                                     {cell}
-                                  </td>
+                                  </TableCell>
                                 ))}
-                              </tr>
+                              </TableRow>
                             ))
                           )}
-                        </tbody>
-                      </table>
+                        </TableBody>
+                      </Table>
                     </div>
                   )}
                 </div>

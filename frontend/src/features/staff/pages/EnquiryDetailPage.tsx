@@ -13,9 +13,9 @@ import {
   type ActivityEntry,
   type PipelineStage,
 } from '@/components/erp';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { InfoItem, ReasonConfirmDialog, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription, isoToIstDatetimeLocal } from '../utils';

@@ -1,6 +1,11 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { cn } from '@/lib/cn';
-import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
+import {
+  Pagination as ShadcnPagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination';
 
 export interface PaginationProps {
   /** Zero-based current page index (matches backend PageResponse.page) */
@@ -16,6 +21,7 @@ export interface PaginationProps {
 
 /**
  * Reusable zero-indexed pagination bar matching backend PageResponse contracts.
+ * Built on shadcn/ui Pagination primitives.
  */
 export function Pagination({
   page,
@@ -33,47 +39,39 @@ export function Pagination({
   const toIdx = Math.min(totalItems, fromIdx + Math.max(0, shownCount) - 1);
 
   return (
-    <nav
+    <ShadcnPagination
       aria-label="Pagination"
       className={cn(
-        'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-800',
+        'flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-2 text-xs text-foreground',
         className,
       )}
     >
-      <span className="tabular-nums">
-        Showing <strong className="text-black">{fromIdx}</strong>–
-        <strong className="text-black">{toIdx}</strong> of{' '}
-        <strong className="text-black">{totalItems.toLocaleString('en-IN')}</strong>
+      <span className="tabular-nums text-muted-foreground">
+        Showing <strong className="text-foreground">{fromIdx}</strong>–
+        <strong className="text-foreground">{toIdx}</strong> of{' '}
+        <strong className="text-foreground">{totalItems.toLocaleString('en-IN')}</strong>
       </span>
       {onPageChange && totalPages > 1 && (
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={page <= 0}
-            onClick={() => onPageChange(page - 1)}
-            aria-label="Previous page"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Prev
-          </Button>
-          <span className="px-2 font-medium text-black tabular-nums">
-            Page {page + 1} / {totalPages}
-          </span>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={page + 1 >= totalPages}
-            onClick={() => onPageChange(page + 1)}
-            aria-label="Next page"
-          >
-            Next
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </div>
+        <PaginationContent className="gap-1.5">
+          <PaginationItem>
+            <PaginationPrevious
+              disabled={page <= 0}
+              onClick={() => onPageChange(page - 1)}
+            />
+          </PaginationItem>
+          <PaginationItem>
+            <span className="px-2 font-medium text-foreground tabular-nums">
+              Page {page + 1} / {totalPages}
+            </span>
+          </PaginationItem>
+          <PaginationItem>
+            <PaginationNext
+              disabled={page + 1 >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+            />
+          </PaginationItem>
+        </PaginationContent>
       )}
-    </nav>
+    </ShadcnPagination>
   );
 }

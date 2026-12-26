@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, User } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 
 export interface KanbanColumn<T> {
   key: string;

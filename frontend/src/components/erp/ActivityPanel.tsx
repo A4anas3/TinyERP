@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { AlertCircle, Clock, MessageSquarePlus, PhoneCall, StickyNote, History } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { DateTime } from './DateTime';
 
 export type ActivityType = 'follow_up' | 'history' | 'call' | 'lesson_note' | 'event';

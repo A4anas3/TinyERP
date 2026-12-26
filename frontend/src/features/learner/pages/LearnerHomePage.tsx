@@ -11,9 +11,9 @@ import {
 import { Link } from 'react-router-dom';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatInr } from '@/lib/money';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DateTime } from '@/components/erp/DateTime';
 import { KpiCard } from '@/components/erp/KpiCard';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';

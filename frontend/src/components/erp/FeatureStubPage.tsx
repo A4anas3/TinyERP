@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
-import { Card, CardContent } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 
 export interface FeatureStubPageProps {

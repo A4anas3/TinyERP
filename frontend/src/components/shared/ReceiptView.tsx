@@ -1,7 +1,7 @@
 import { Printer } from 'lucide-react';
 import type { ReceiptResponse } from '@/types/finance';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { DateTime } from '@/components/erp/DateTime';
 import { Money } from '@/components/erp/Money';
 

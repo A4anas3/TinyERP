@@ -1,6 +1,6 @@
 import { CheckCircle2, Clock } from 'lucide-react';
 import type { ProgressPresentationData } from '@/types/training';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/badge';
 import { DateTime } from '@/components/erp/DateTime';
 
 const RATING_LABELS: Record<number, { label: string; tone: 'danger' | 'warning' | 'info' | 'success' }> = {

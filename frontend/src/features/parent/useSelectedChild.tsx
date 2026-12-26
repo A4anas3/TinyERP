@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Baby } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
-import { Badge } from '@/components/ui/Badge';
-import { Select } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Select } from '@/components/ui/field';
 import { parentApi } from './api';
 import type { ChildSummaryResponse } from './types';
 

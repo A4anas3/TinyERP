@@ -8,11 +8,19 @@ import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { Money } from '@/components/erp/Money';
 import { ErrorState } from '@/components/erp/States';
 import { StatusPipeline } from '@/components/erp/StatusPipeline';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
-import { Tabs } from '@/components/ui/Tabs';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select, Textarea } from '@/components/ui/field';
+import { Tabs } from '@/components/ui/tabs';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useToast } from '@/context/ToastContext';
 import { formatDateOnly, formatIstDateTime, todayIst } from '@/lib/datetime';
 import { toDecimal } from '@/lib/money';
@@ -1019,30 +1027,28 @@ function FinanceContent() {
                   <strong>Cancel Reason:</strong> {invoiceDetailQuery.data.cancelReason}
                 </p>
               )}
-              <div className="erp-scroll overflow-x-auto">
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-2 py-1.5 text-left">Line</th>
-                      <th className="px-2 py-1.5 text-left">Type</th>
-                      <th className="px-2 py-1.5 text-right">Taxable</th>
-                      <th className="px-2 py-1.5 text-right">GST</th>
-                      <th className="px-2 py-1.5 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {[...invoiceDetailQuery.data.lines, ...invoiceDetailQuery.data.governmentFeeLines].map((line) => (
-                      <tr key={line.id}>
-                        <td className="px-2 py-1.5">{line.description}</td>
-                        <td className="px-2 py-1.5">{line.incomeType}</td>
-                        <td className="px-2 py-1.5 text-right tabular-nums"><Money value={line.taxableAmount} /></td>
-                        <td className="px-2 py-1.5 text-right tabular-nums"><Money value={line.gstAmount} /></td>
-                        <td className="px-2 py-1.5 text-right font-semibold tabular-nums"><Money value={line.lineTotal} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="px-2 py-1.5">Line</TableHead>
+                    <TableHead className="px-2 py-1.5">Type</TableHead>
+                    <TableHead className="px-2 py-1.5 text-right">Taxable</TableHead>
+                    <TableHead className="px-2 py-1.5 text-right">GST</TableHead>
+                    <TableHead className="px-2 py-1.5 text-right">Total</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {[...invoiceDetailQuery.data.lines, ...invoiceDetailQuery.data.governmentFeeLines].map((line) => (
+                    <TableRow key={line.id}>
+                      <TableCell className="px-2 py-1.5 text-xs">{line.description}</TableCell>
+                      <TableCell className="px-2 py-1.5 text-xs">{line.incomeType}</TableCell>
+                      <TableCell className="px-2 py-1.5 text-right text-xs tabular-nums"><Money value={line.taxableAmount} /></TableCell>
+                      <TableCell className="px-2 py-1.5 text-right text-xs tabular-nums"><Money value={line.gstAmount} /></TableCell>
+                      <TableCell className="px-2 py-1.5 text-right text-xs font-semibold tabular-nums"><Money value={line.lineTotal} /></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   variant="secondary"
@@ -1223,30 +1229,28 @@ function FinanceContent() {
           ) : (creditNotesQuery.data ?? []).length === 0 ? (
             <p className="py-4 text-center text-xs text-slate-600">No credit notes issued for this learner.</p>
           ) : (
-            <div className="erp-scroll overflow-x-auto">
-              <table className="w-full border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50">
-                    <th className="px-2 py-2 text-left">Credit Note #</th>
-                    <th className="px-2 py-2 text-left">Invoice #</th>
-                    <th className="px-2 py-2 text-left">Date</th>
-                    <th className="px-2 py-2 text-right">Amount</th>
-                    <th className="px-2 py-2 text-left">Reason</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {creditNotesQuery.data!.map((cn) => (
-                    <tr key={cn.id}>
-                      <td className="px-2 py-2 font-semibold">{cn.creditNoteNo}</td>
-                      <td className="px-2 py-2">{cn.invoiceNo}</td>
-                      <td className="px-2 py-2">{formatDateOnly(cn.issuedOn)}</td>
-                      <td className="px-2 py-2 text-right tabular-nums"><Money value={cn.amount} /></td>
-                      <td className="px-2 py-2">{cn.reason ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="px-2 py-2">Credit Note #</TableHead>
+                  <TableHead className="px-2 py-2">Invoice #</TableHead>
+                  <TableHead className="px-2 py-2">Date</TableHead>
+                  <TableHead className="px-2 py-2 text-right">Amount</TableHead>
+                  <TableHead className="px-2 py-2">Reason</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {creditNotesQuery.data!.map((cn) => (
+                  <TableRow key={cn.id}>
+                    <TableCell className="px-2 py-2 text-xs font-semibold">{cn.creditNoteNo}</TableCell>
+                    <TableCell className="px-2 py-2 text-xs">{cn.invoiceNo}</TableCell>
+                    <TableCell className="px-2 py-2 text-xs">{formatDateOnly(cn.issuedOn)}</TableCell>
+                    <TableCell className="px-2 py-2 text-right text-xs tabular-nums"><Money value={cn.amount} /></TableCell>
+                    <TableCell className="px-2 py-2 text-xs">{cn.reason ?? '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </DialogContent>
       </Dialog>

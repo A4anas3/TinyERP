@@ -18,9 +18,9 @@ import {
   type ErpViewMode,
   type FilterChip,
 } from '@/components/erp';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { CheckboxField, Field, Input, Select } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { CheckboxField, Field, Input, Select } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, StatusBadge } from '../components/StaffShared';

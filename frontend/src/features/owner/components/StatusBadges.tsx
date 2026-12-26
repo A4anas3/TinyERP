@@ -7,7 +7,7 @@ import {
   RotateCcw,
   Wallet,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/badge';
 import { isOverdue } from '@/lib/datetime';
 import type { ExpenseCategory, InvoiceStatus, PaymentEntryType, PayrollStatus } from '../types';
 

@@ -16,10 +16,10 @@ import {
   type ActivityEntry,
 } from '@/components/erp';
 import { ProgressSummary } from '@/components/shared';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { CheckboxField, Field, Input, Select } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { CheckboxField, Field, Input, Select } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { InfoItem, ReasonConfirmDialog, StatusBadge } from '../components/StaffShared';
 import { enumLabel, errorDescription } from '../utils';

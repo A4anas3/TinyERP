@@ -3,8 +3,8 @@ import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { authService } from '@/services/auth';
-import { Button } from '@/components/ui/Button';
-import { Field, Input } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Field, Input } from '@/components/ui/field';
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');

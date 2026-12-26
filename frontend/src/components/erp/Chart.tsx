@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { BarChart3, Table as TableIcon } from 'lucide-react';
-import { cn } from '@/lib/cn';
-import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 export interface ChartDatum {
   key: string;
@@ -33,7 +41,7 @@ const DEFAULT_COLORS = [
 ];
 
 /**
- * Accessible SVG chart component with legend, drill-down click support, and data table toggle.
+ * Accessible SVG chart component with legend, drill-down click support, and shadcn/ui data table toggle.
  */
 export function Chart({
   title,
@@ -52,12 +60,12 @@ export function Chart({
   return (
     <section
       aria-label={title}
-      className={cn('rounded-lg border border-slate-200 bg-white p-4 shadow-xs', className)}
+      className={cn('rounded-lg border border-border bg-card p-4 shadow-xs', className)}
     >
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-black">{title}</h3>
-          {subtitle && <p className="text-xs text-slate-700">{subtitle}</p>}
+          <h3 className="text-sm font-bold text-foreground">{title}</h3>
+          {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
         </div>
         <Button
           type="button"
@@ -81,36 +89,34 @@ export function Chart({
       </div>
 
       {data.length === 0 ? (
-        <p className="py-8 text-center text-xs text-slate-600">No data for this period.</p>
+        <p className="py-8 text-center text-xs text-muted-foreground">No data for this period.</p>
       ) : showTable ? (
-        <div className="erp-scroll overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50">
-                <th className="px-2.5 py-2 font-semibold text-black">Item</th>
-                <th className="px-2.5 py-2 text-right font-semibold text-black">{valueHeader}</th>
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="px-2.5 py-2">Item</TableHead>
+              <TableHead className="px-2.5 py-2 text-right">{valueHeader}</TableHead>
+              {variant === 'donut' && (
+                <TableHead className="px-2.5 py-2 text-right">Share</TableHead>
+              )}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.map((item) => (
+              <TableRow key={item.key}>
+                <TableCell className="px-2.5 py-2 text-xs">{item.label}</TableCell>
+                <TableCell className="px-2.5 py-2 text-right text-xs font-medium tabular-nums">
+                  {item.displayValue ?? formatValue(item.value)}
+                </TableCell>
                 {variant === 'donut' && (
-                  <th className="px-2.5 py-2 text-right font-semibold text-black">Share</th>
+                  <TableCell className="px-2.5 py-2 text-right text-xs tabular-nums text-muted-foreground">
+                    {totalVal > 0 ? `${((item.value / totalVal) * 100).toFixed(1)}%` : '0.0%'}
+                  </TableCell>
                 )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.map((item) => (
-                <tr key={item.key}>
-                  <td className="px-2.5 py-2 text-black">{item.label}</td>
-                  <td className="px-2.5 py-2 text-right font-medium tabular-nums text-black">
-                    {item.displayValue ?? formatValue(item.value)}
-                  </td>
-                  {variant === 'donut' && (
-                    <td className="px-2.5 py-2 text-right tabular-nums text-slate-700">
-                      {totalVal > 0 ? `${((item.value / totalVal) * 100).toFixed(1)}%` : '0.0%'}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       ) : variant === 'donut' ? (
         <div className="flex flex-col items-center gap-4 sm:flex-row">
           <svg
@@ -162,7 +168,7 @@ export function Chart({
                     onClick={item.onClick}
                     className={cn(
                       'flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left',
-                      item.onClick && 'cursor-pointer hover:bg-slate-50',
+                      item.onClick && 'cursor-pointer hover:bg-muted',
                     )}
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -171,9 +177,9 @@ export function Chart({
                         style={{ backgroundColor: color }}
                         aria-hidden="true"
                       />
-                      <span className="truncate font-medium text-black">{item.label}</span>
+                      <span className="truncate font-medium text-foreground">{item.label}</span>
                     </span>
-                    <span className="shrink-0 tabular-nums text-slate-800">
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
                       {item.displayValue ?? formatValue(item.value)} ({pct}%)
                     </span>
                   </button>
@@ -195,16 +201,16 @@ export function Chart({
                   onClick={item.onClick}
                   className={cn(
                     'flex w-full flex-col gap-1 rounded px-1 py-0.5 text-left',
-                    item.onClick && 'cursor-pointer hover:bg-slate-50',
+                    item.onClick && 'cursor-pointer hover:bg-muted',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-black">{item.label}</span>
-                    <span className="shrink-0 font-semibold tabular-nums text-black">
+                    <span className="truncate font-medium text-foreground">{item.label}</span>
+                    <span className="shrink-0 font-semibold tabular-nums text-foreground">
                       {item.displayValue ?? formatValue(item.value)}
                     </span>
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{ width: `${pct}%`, backgroundColor: color }}

@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { authService } from '@/services/auth';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 
 export function VerifyEmailPage() {
   const ranRef = useRef(false);

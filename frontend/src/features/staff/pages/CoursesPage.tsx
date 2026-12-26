@@ -6,10 +6,10 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useAuth } from '@/context/AuthContext';
 import { canPerformAction } from '@/permissions/permissions';
 import { EmptyState, ErrorState, LoadingSkeleton, ModuleHeader, Money } from '@/components/erp';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
-import { CheckboxField } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CheckboxField } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { enumLabel } from '../utils';
 

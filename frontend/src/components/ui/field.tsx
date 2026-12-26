@@ -6,7 +6,10 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
-import { cn } from '@/lib/cn';
+import { cn } from '@/lib/utils';
+import { Input as ShadcnInput } from './input';
+import { Label as ShadcnLabel } from './label';
+import { Textarea as ShadcnTextarea } from './textarea';
 
 export interface FieldProps {
   label?: string;
@@ -22,14 +25,14 @@ export function Field({ label, htmlFor, required, hint, error, className, childr
   return (
     <div className={cn('flex flex-col gap-1', className)}>
       {label && (
-        <label htmlFor={htmlFor} className="text-xs font-semibold text-zinc-950">
+        <ShadcnLabel htmlFor={htmlFor} className="gap-0">
           {label}
           {required && (
             <span className="ml-0.5 text-rose-600" aria-hidden="true">
               *
             </span>
           )}
-        </label>
+        </ShadcnLabel>
       )}
       {children}
       {error ? (
@@ -37,14 +40,11 @@ export function Field({ label, htmlFor, required, hint, error, className, childr
           {error}
         </p>
       ) : hint ? (
-        <p className="text-xs text-slate-600">{hint}</p>
+        <p className="text-xs text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );
 }
-
-const controlBaseClass =
-  'w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-black placeholder:text-slate-500 transition-colors focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700';
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   hasError?: boolean;
@@ -52,13 +52,11 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ className, hasError, ...props }, ref) => (
-    <input
+    <ShadcnInput
       ref={ref}
       aria-invalid={hasError || undefined}
       className={cn(
-        controlBaseClass,
-        'min-h-11 sm:min-h-9 py-1.5 text-xs sm:text-sm',
-        hasError && 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20',
+        hasError && 'border-rose-500 focus-visible:border-rose-600 focus-visible:ring-rose-500/20',
         className,
       )}
       {...props}
@@ -73,14 +71,12 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, hasError, rows = 3, ...props }, ref) => (
-    <textarea
+    <ShadcnTextarea
       ref={ref}
       rows={rows}
       aria-invalid={hasError || undefined}
       className={cn(
-        controlBaseClass,
-        'py-2 text-xs sm:text-sm',
-        hasError && 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20',
+        hasError && 'border-rose-500 focus-visible:border-rose-600 focus-visible:ring-rose-500/20',
         className,
       )}
       {...props}
@@ -93,15 +89,20 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   hasError?: boolean;
 }
 
+/**
+ * Native <select> styled with shadcn/ui semantic tokens for broad compatibility
+ * with standard HTML <option> children and form handling. For custom Radix dropdown
+ * selects, use Select/SelectTrigger/SelectContent/SelectItem from '@/components/ui/select'.
+ */
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, hasError, children, ...props }, ref) => (
     <select
       ref={ref}
       aria-invalid={hasError || undefined}
       className={cn(
-        controlBaseClass,
+        'w-full rounded-md border border-input bg-card px-3 text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70',
         'min-h-11 sm:min-h-9 py-1.5 text-xs sm:text-sm',
-        hasError && 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20',
+        hasError && 'border-rose-500 focus-visible:border-rose-600 focus-visible:ring-rose-500/20',
         className,
       )}
       {...props}
@@ -125,7 +126,7 @@ export const CheckboxField = forwardRef<HTMLInputElement, CheckboxFieldProps>(
       <label
         htmlFor={inputId}
         className={cn(
-          'flex min-h-11 sm:min-h-9 cursor-pointer items-start gap-2.5 rounded-md py-1 text-xs sm:text-sm text-zinc-950',
+          'flex min-h-11 sm:min-h-9 cursor-pointer items-start gap-2.5 rounded-md py-1 text-xs sm:text-sm text-foreground',
           props.disabled && 'cursor-not-allowed opacity-60',
           className,
         )}
@@ -134,12 +135,12 @@ export const CheckboxField = forwardRef<HTMLInputElement, CheckboxFieldProps>(
           ref={ref}
           id={inputId}
           type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 text-indigo-600 focus:ring-2 focus:ring-indigo-500"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-input text-primary accent-primary focus-visible:ring-2 focus-visible:ring-ring"
           {...props}
         />
         <span className="flex flex-col">
-          <span className="font-medium text-black">{label}</span>
-          {description && <span className="text-xs text-slate-600">{description}</span>}
+          <span className="font-medium text-foreground">{label}</span>
+          {description && <span className="text-xs text-muted-foreground">{description}</span>}
         </span>
       </label>
     );

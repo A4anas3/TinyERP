@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { ConfirmDialog } from '@/components/ui/Dialog';
-import { Field, Textarea } from '@/components/ui/Field';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { Field, Textarea } from '@/components/ui/field';
 
 export interface ConfirmReasonDialogProps {
   open: boolean;

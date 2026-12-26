@@ -13,11 +13,11 @@ import {
 import { addDaysDateOnly, formatIstDateTime, todayIst } from '@/lib/datetime';
 import { queryKeys } from '@/lib/queryKeys';
 import { useToast } from '@/context/ToastContext';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Card, CardContent } from '@/components/ui/Card';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { DateTime } from '@/components/erp/DateTime';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/erp/States';

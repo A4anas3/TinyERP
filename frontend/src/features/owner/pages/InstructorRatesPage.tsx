@@ -6,10 +6,18 @@ import { FilterBar } from '@/components/erp/FilterBar';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { Money } from '@/components/erp/Money';
 import { ErrorState } from '@/components/erp/States';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select } from '@/components/ui/field';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useToast } from '@/context/ToastContext';
 import { formatDateOnly, formatIstDateTime, todayIst } from '@/lib/datetime';
 import { queryKeys } from '@/lib/queryKeys';
@@ -241,30 +249,28 @@ function RatesContent() {
             ) : (ratesQuery.data ?? []).length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-600">No hourly rate configured yet.</p>
             ) : (
-              <div className="erp-scroll overflow-x-auto">
-                <table className="w-full border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-3 py-2 text-left font-semibold">Effective From</th>
-                      <th className="px-3 py-2 text-right font-semibold">Hourly Rate</th>
-                      <th className="px-3 py-2 text-left font-semibold">Recorded At (IST)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {ratesQuery.data!.map((rate) => (
-                      <tr key={rate.id}>
-                        <td className="px-3 py-2 font-medium">{formatDateOnly(rate.fromDate)}</td>
-                        <td className="px-3 py-2 text-right font-bold tabular-nums">
-                          <Money value={rate.hourlyRate} /> / hr
-                        </td>
-                        <td className="px-3 py-2 text-xs text-slate-700">
-                          {formatIstDateTime(rate.createdAt)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Effective From</TableHead>
+                    <TableHead className="text-right">Hourly Rate</TableHead>
+                    <TableHead>Recorded At (IST)</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ratesQuery.data!.map((rate) => (
+                    <TableRow key={rate.id}>
+                      <TableCell className="py-2 font-medium">{formatDateOnly(rate.fromDate)}</TableCell>
+                      <TableCell className="py-2 text-right font-bold tabular-nums">
+                        <Money value={rate.hourlyRate} /> / hr
+                      </TableCell>
+                      <TableCell className="py-2 text-xs text-muted-foreground">
+                        {formatIstDateTime(rate.createdAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </div>
         </DialogContent>

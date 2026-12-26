@@ -2,8 +2,8 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { CheckCircle2, FileText, Upload } from 'lucide-react';
 import { fileService, validateUploadFile } from '@/services/files';
 import type { SignedUrlResponse } from '@/types/shared';
-import { Button } from '@/components/ui/Button';
-import { Field } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Field } from '@/components/ui/field';
 
 export interface FileFieldProps {
   label: string;

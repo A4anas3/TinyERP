@@ -18,9 +18,17 @@ import { KpiCard } from '@/components/erp/KpiCard';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { Money } from '@/components/erp/Money';
 import { ErrorState, LoadingSkeleton, StaleBanner } from '@/components/erp/States';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/field';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { addDaysDateOnly, formatDateOnly, formatIstDateTime, todayIst } from '@/lib/datetime';
 import { formatInr, toDecimal } from '@/lib/money';
 import { queryKeys } from '@/lib/queryKeys';
@@ -435,63 +443,61 @@ function DashboardContent() {
           {/* Quick snapshot table comparing Today / Week / Month / Selected */}
           <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
             <h2 className="mb-3 text-sm font-bold text-black">Period Comparison</h2>
-            <div className="erp-scroll overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50">
-                    <th className="px-3 py-2 font-semibold text-black">Metric</th>
-                    <th className="px-3 py-2 text-right font-semibold text-black">Today</th>
-                    <th className="px-3 py-2 text-right font-semibold text-black">This Week</th>
-                    <th className="px-3 py-2 text-right font-semibold text-black">This Month</th>
-                    <th className="px-3 py-2 text-right font-semibold text-indigo-800">Selected</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  <tr>
-                    <td className="px-3 py-2 font-medium">Billed Net (Excl. GST)</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.today.billedNet)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisWeek.billedNet)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisMonth.billedNet)}</td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums text-indigo-900">
-                      {formatInr(metrics.billedNet)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-medium">Net Cash Received</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.today.netReceived)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisWeek.netReceived)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisMonth.netReceived)}</td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums text-emerald-800">
-                      {formatInr(metrics.netReceived)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-medium">Expenses</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.today.expenses)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisWeek.expenses)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatInr(data.thisMonth.expenses)}</td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums text-amber-900">
-                      {formatInr(metrics.expenses)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-medium">Enrolments / Enquiries</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {data.today.enrolments} / {data.today.enquiries}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {data.thisWeek.enrolments} / {data.thisWeek.enquiries}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {data.thisMonth.enrolments} / {data.thisMonth.enquiries}
-                    </td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                      {metrics.enrolments} / {metrics.enquiries}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Metric</TableHead>
+                  <TableHead className="text-right">Today</TableHead>
+                  <TableHead className="text-right">This Week</TableHead>
+                  <TableHead className="text-right">This Month</TableHead>
+                  <TableHead className="text-right text-primary">Selected</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <TableCell className="py-2 font-medium">Billed Net (Excl. GST)</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.today.billedNet)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisWeek.billedNet)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisMonth.billedNet)}</TableCell>
+                  <TableCell className="py-2 text-right font-semibold tabular-nums text-primary">
+                    {formatInr(metrics.billedNet)}
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="py-2 font-medium">Net Cash Received</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.today.netReceived)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisWeek.netReceived)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisMonth.netReceived)}</TableCell>
+                  <TableCell className="py-2 text-right font-semibold tabular-nums text-emerald-800">
+                    {formatInr(metrics.netReceived)}
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="py-2 font-medium">Expenses</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.today.expenses)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisWeek.expenses)}</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">{formatInr(data.thisMonth.expenses)}</TableCell>
+                  <TableCell className="py-2 text-right font-semibold tabular-nums text-amber-900">
+                    {formatInr(metrics.expenses)}
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell className="py-2 font-medium">Enrolments / Enquiries</TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">
+                    {data.today.enrolments} / {data.today.enquiries}
+                  </TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">
+                    {data.thisWeek.enrolments} / {data.thisWeek.enquiries}
+                  </TableCell>
+                  <TableCell className="py-2 text-right tabular-nums">
+                    {data.thisMonth.enrolments} / {data.thisMonth.enquiries}
+                  </TableCell>
+                  <TableCell className="py-2 text-right font-semibold tabular-nums">
+                    {metrics.enrolments} / {metrics.enquiries}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
           </section>
 
           {/* Top Dues */}

@@ -1,6 +1,6 @@
 import { Baby } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DateTime } from '@/components/erp/DateTime';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/erp/States';

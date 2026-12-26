@@ -4,8 +4,8 @@ import { Link } from 'react-router-dom';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { authService } from '@/services/auth';
 import { AppError } from '@/types/api';
-import { Button } from '@/components/ui/Button';
-import { Field, Input } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Field, Input } from '@/components/ui/field';
 
 function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;

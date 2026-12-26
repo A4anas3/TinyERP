@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { Badge } from '@/components/ui/Badge';
-import { ConfirmDialog } from '@/components/ui/Dialog';
-import { Field, Select, Textarea } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { Field, Select, Textarea } from '@/components/ui/field';
 import { enumLabel, statusTone } from '../utils';
 
 export function StatusBadge({ status, label }: { status: string | null | undefined; label?: string }) {

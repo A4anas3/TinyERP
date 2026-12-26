@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Plus } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 import { ViewSwitcher, type ErpViewMode } from './ViewSwitcher';
 
 export interface ModuleHeaderProps {

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { getRoleHomePath } from '@/permissions/permissions';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 
 export function MissingSchoolRolePage() {
   const { authProfile, sessionNotice, status, recheckIdentity, logout } = useAuth();

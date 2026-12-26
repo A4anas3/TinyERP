@@ -15,10 +15,10 @@ import {
   type DataTableColumn,
   type ErpViewMode,
 } from '@/components/erp';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
-import { Tabs } from '@/components/ui/Tabs';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select, Textarea } from '@/components/ui/field';
+import { Tabs } from '@/components/ui/tabs';
 import { staffApi } from '../api';
 import { useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, StatusBadge } from '../components/StaffShared';

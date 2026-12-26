@@ -5,7 +5,15 @@ import { DataTable, type DataTableColumn } from '@/components/erp/DataTable';
 import { FilterBar } from '@/components/erp/FilterBar';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { ErrorState } from '@/components/erp/States';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/badge';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { queryKeys } from '@/lib/queryKeys';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
@@ -100,32 +108,30 @@ function UsersRolesContent() {
           <ShieldCheck className="h-4 w-4 text-indigo-600" />
           <h2 className="text-sm font-bold text-black">FirstGear Permission Matrix</h2>
         </div>
-        <div className="erp-scroll overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs sm:text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50">
-                <th className="px-3 py-2 font-semibold text-black">Module / Capability</th>
-                <th className="px-3 py-2 text-center font-semibold text-indigo-800">OWNER</th>
-                <th className="px-3 py-2 text-center font-semibold text-black">STAFF</th>
-                <th className="px-3 py-2 text-center font-semibold text-black">INSTRUCTOR</th>
-                <th className="px-3 py-2 text-center font-semibold text-black">LEARNER</th>
-                <th className="px-3 py-2 text-center font-semibold text-black">PARENT</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {ROLE_MATRIX.map((row) => (
-                <tr key={row.area}>
-                  <td className="px-3 py-2 font-medium text-black">{row.area}</td>
-                  <td className="px-3 py-2 text-center"><CellMark allowed={row.OWNER} /></td>
-                  <td className="px-3 py-2 text-center"><CellMark allowed={row.STAFF} /></td>
-                  <td className="px-3 py-2 text-center"><CellMark allowed={row.INSTRUCTOR} /></td>
-                  <td className="px-3 py-2 text-center"><CellMark allowed={row.LEARNER} /></td>
-                  <td className="px-3 py-2 text-center"><CellMark allowed={row.PARENT} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Module / Capability</TableHead>
+              <TableHead className="text-center text-primary">OWNER</TableHead>
+              <TableHead className="text-center">STAFF</TableHead>
+              <TableHead className="text-center">INSTRUCTOR</TableHead>
+              <TableHead className="text-center">LEARNER</TableHead>
+              <TableHead className="text-center">PARENT</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {ROLE_MATRIX.map((row) => (
+              <TableRow key={row.area}>
+                <TableCell className="py-2 font-medium">{row.area}</TableCell>
+                <TableCell className="py-2 text-center"><CellMark allowed={row.OWNER} /></TableCell>
+                <TableCell className="py-2 text-center"><CellMark allowed={row.STAFF} /></TableCell>
+                <TableCell className="py-2 text-center"><CellMark allowed={row.INSTRUCTOR} /></TableCell>
+                <TableCell className="py-2 text-center"><CellMark allowed={row.LEARNER} /></TableCell>
+                <TableCell className="py-2 text-center"><CellMark allowed={row.PARENT} /></TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </section>
 
       {/* Instructor directory */}

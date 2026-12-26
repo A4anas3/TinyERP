@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Inbox, RefreshCw, SearchX, ShieldOff } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppError } from '@/types/api';
-import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export function LoadingSkeleton({ rows = 5 }: { rows?: number }) {
   return (

@@ -2,9 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AlertCircle, BarChart3, Clock, Eye, Printer } from 'lucide-react';
 import { AppError } from '@/types/api';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { DateTime } from '@/components/erp/DateTime';
 import { Money } from '@/components/erp/Money';
 import { LoadingSkeleton } from '@/components/erp/States';
@@ -308,40 +316,36 @@ export function SharedReportPage() {
             <CardTitle className="text-sm sm:text-base">Report Breakdown</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="erp-scroll overflow-x-auto">
-              <table className="w-full min-w-[480px] border-collapse text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-y border-slate-200 bg-slate-50">
+            <Table className="min-w-[480px]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  {table.columns.map((col) => (
+                    <TableHead
+                      key={col.key}
+                      className={col.align === 'right' ? 'text-right' : ''}
+                    >
+                      {col.label}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {table.rows.map((row, idx) => (
+                  <TableRow key={idx}>
                     {table.columns.map((col) => (
-                      <th
+                      <TableCell
                         key={col.key}
-                        className={`px-3 py-2.5 text-xs font-semibold text-black whitespace-nowrap ${
-                          col.align === 'right' ? 'text-right' : ''
+                        className={`py-2 ${
+                          col.align === 'right' || isLikelyMoneyKey(col.key) ? 'text-right tabular-nums' : ''
                         }`}
                       >
-                        {col.label}
-                      </th>
+                        {renderValue(col.key, row[col.key])}
+                      </TableCell>
                     ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {table.rows.map((row, idx) => (
-                    <tr key={idx}>
-                      {table.columns.map((col) => (
-                        <td
-                          key={col.key}
-                          className={`px-3 py-2 text-black ${
-                            col.align === 'right' || isLikelyMoneyKey(col.key) ? 'text-right tabular-nums' : ''
-                          }`}
-                        >
-                          {renderValue(col.key, row[col.key])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
       ) : (

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Baby } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
-import { Select } from '@/components/ui/Field';
+import { Badge } from '@/components/ui/badge';
+import { Select } from '@/components/ui/field';
 import { DataTable, type DataTableColumn } from '@/components/erp/DataTable';
 import { DateTime } from '@/components/erp/DateTime';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';

@@ -42,7 +42,7 @@ import {
 import { searchService } from '@/services/search';
 import type { NavGroupKey, NavIconName } from '@/types/navigation';
 import type { SearchResultResponse } from '@/types/shared';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +50,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@/components/ui/DropdownMenu';
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 
 function NavIcon({ name, className }: { name: NavIconName; className?: string }) {
   const props = { className: cn('h-4 w-4 shrink-0', className), 'aria-hidden': true as const };
@@ -163,7 +164,7 @@ function GlobalQuickSearch() {
         className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-600"
         aria-hidden="true"
       />
-      <input
+      <Input
         type="search"
         value={query}
         onFocus={() => results.length > 0 && setOpen(true)}
@@ -178,7 +179,7 @@ function GlobalQuickSearch() {
         }}
         placeholder="Search learners or enquiries…"
         aria-label="School-wide quick search"
-        className="h-9 w-full rounded-md border border-slate-300 bg-slate-50 pr-3 pl-8 text-xs text-black placeholder:text-slate-600 focus:border-indigo-600 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
+        className="h-9 min-h-9 bg-muted/60 pr-3 pl-8 text-xs focus-visible:bg-card"
       />
       {open && (query.trim().length >= 2 || searching) && (
         <div
@@ -460,7 +461,7 @@ export function AppShell() {
                     <Badge tone="primary">{roleLabel}</Badge>
                   </div>
                 </DropdownMenuLabel>
-                <DropdownMenuSeparator className="my-1 h-px bg-slate-200" />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => navigate('/notifications')}>
                   <Bell className="h-4 w-4" aria-hidden="true" />
                   Notifications
@@ -470,7 +471,7 @@ export function AppShell() {
                     </Badge>
                   )}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className="my-1 h-px bg-slate-200" />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem destructive onSelect={() => void handleLogout()}>
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   Sign out

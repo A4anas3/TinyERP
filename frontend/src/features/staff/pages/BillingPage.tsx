@@ -19,11 +19,11 @@ import {
   type DataTableColumn,
 } from '@/components/erp';
 import { InvoiceView, ReceiptView } from '@/components/shared';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent } from '@/components/ui/Dialog';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
-import { Tabs } from '@/components/ui/Tabs';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Field, Input, Select, Textarea } from '@/components/ui/field';
+import { Tabs } from '@/components/ui/tabs';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
 import { PageSizeSelector, StatusBadge } from '../components/StaffShared';

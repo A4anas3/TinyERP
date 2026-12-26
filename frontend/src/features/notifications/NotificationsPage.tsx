@@ -3,8 +3,8 @@ import { AlertTriangle, Bell, Check, CheckCheck, RefreshCw } from 'lucide-react'
 import { useNotifications } from '@/context/NotificationContext';
 import { useToast } from '@/context/ToastContext';
 import { cn } from '@/lib/cn';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { DateTime } from '@/components/erp/DateTime';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/erp/States';

@@ -5,8 +5,8 @@ import { useAuth } from '@/context/AuthContext';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { getRoleHomePath } from '@/permissions/permissions';
 import { AppError } from '@/types/api';
-import { Button } from '@/components/ui/Button';
-import { Field, Input, Textarea } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Field, Input, Textarea } from '@/components/ui/field';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 export function LoginPage() {

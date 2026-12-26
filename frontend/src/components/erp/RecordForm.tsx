@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Edit3, Printer, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
-import { ConfirmDialog } from '@/components/ui/Dialog';
-import { Tabs, type TabItem } from '@/components/ui/Tabs';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { StatusPipeline, type PipelineStage } from './StatusPipeline';
 
 export interface SmartStat {

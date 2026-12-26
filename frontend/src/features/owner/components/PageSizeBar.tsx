@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Field';
+import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/field';
 
 export interface PageSizeBarProps {
   pageSize: number;

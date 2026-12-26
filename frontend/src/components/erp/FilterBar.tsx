@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { Select } from '@/components/ui/Field';
+import { Select } from '@/components/ui/field';
 import { SearchBar } from './SearchBar';
 
 export interface FilterChip {
