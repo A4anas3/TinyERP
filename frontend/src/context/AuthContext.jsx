@@ -13,6 +13,7 @@ import {
   clearTokens,
   getRefreshToken,
   getSessionEpoch,
+  refreshSessionOnce,
   registerSessionCallbacks,
   setDevAccessToken,
   setTokens,
@@ -24,7 +25,7 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState('anonymous');
+  const [status, setStatus] = useState(() => getRefreshToken() ? 'loading' : 'anonymous');
   const [user, setUser] = useState(null);
   const [authProfile, setAuthProfile] = useState(null);
   const [sessionNotice, setSessionNotice] = useState(null);
@@ -206,6 +207,18 @@ export function AuthProvider({ children }) {
         await loadSchoolIdentity({ skipAuthProfile: true, silent: true });
       },
     });
+  }, [loadSchoolIdentity, resetLocalSession]);
+
+  useEffect(() => {
+    if (!getRefreshToken()) return;
+    let active = true;
+    const epoch = getSessionEpoch();
+    void refreshSessionOnce({ recheckIdentity: false }).then((ok) => {
+      if (!active || epoch !== getSessionEpoch()) return;
+      if (ok) void loadSchoolIdentity();
+      else resetLocalSession('Unable to restore your session. Please sign in again.');
+    });
+    return () => { active = false; };
   }, [loadSchoolIdentity, resetLocalSession]);
 
   const value = useMemo(

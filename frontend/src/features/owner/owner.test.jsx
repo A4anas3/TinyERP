@@ -201,6 +201,25 @@ describe('WP9 Owner module', () => {
   });
 
   describe('UserRoleManager', () => {
+    it('creates a verified staff login and refreshes the list', async () => {
+      const list = vi.spyOn(ownerApi, 'listAuthUsers').mockResolvedValue({
+        items: [], page: 0, size: 20, totalElements: 0, totalPages: 0,
+      });
+      const create = vi.spyOn(ownerApi, 'createAuthUser').mockResolvedValue({ email: 'staff@example.test' });
+      renderWithProviders(<UserRoleManager />, '/owner/users');
+      fireEvent.click(await screen.findByRole('button', { name: 'Add User' }));
+      fireEvent.change(screen.getByLabelText(/Full name/), { target: { value: 'New Staff' } });
+      fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'staff@example.test' } });
+      fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'example-only' } });
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Create User' }));
+      await waitFor(() => expect(create).toHaveBeenCalledWith({
+        fullName: 'New Staff', email: 'staff@example.test', password: 'example-only',
+        role: 'STAFF', emailConfirmed: true,
+      }));
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    });
+
     it('lists auth users and grants selected school role', async () => {
       vi.spyOn(ownerApi, 'listAuthUsers').mockResolvedValue({
         items: [
@@ -248,6 +267,7 @@ describe('WP9 Owner module', () => {
       renderWithProviders(<UserRoleManager />, '/owner/users');
 
       expect(await screen.findByText('auth-service ADMIN role required')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add User' })).not.toBeInTheDocument();
     });
   });
 });

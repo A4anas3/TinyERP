@@ -3,9 +3,21 @@ import {
   AppError,
 } from '@/types/api';
 
+// Local development only. Access tokens and manually pasted JWTs stay in memory.
+const refreshKey = 'firstgear.dev.refresh';
+
+function readDevRefresh() {
+  if (!import.meta.env.DEV) return null;
+  try {
+    return sessionStorage.getItem(refreshKey);
+  } catch {
+    return null;
+  }
+}
+
 let tokenState = {
   accessToken: null,
-  refreshToken: null,
+  refreshToken: readDevRefresh(),
   expiresAtMs: null,
   isDevManualToken: false,
 };
@@ -85,6 +97,14 @@ export function registerSessionCallbacks(callbacks) {
 }
 
 function emitTokenState() {
+  if (import.meta.env.DEV) {
+    try {
+      if (tokenState.refreshToken) sessionStorage.setItem(refreshKey, tokenState.refreshToken);
+      else sessionStorage.removeItem(refreshKey);
+    } catch {
+      // Keep memory-only authentication when browser storage is blocked.
+    }
+  }
   const snapshot = { ...tokenState };
   for (const listener of listeners) {
     listener(snapshot);
@@ -229,7 +249,7 @@ async function normalizeError(
  * Single-flight token refresh shared across all concurrent protected requests.
  * Never runs for dev manual tokens, missing refresh tokens, login, or public routes.
  */
-export async function refreshSessionOnce() {
+export async function refreshSessionOnce({ recheckIdentity = true } = {}) {
   if (tokenState.isDevManualToken || !tokenState.refreshToken) {
     return false;
   }
@@ -260,13 +280,13 @@ export async function refreshSessionOnce() {
       }
 
       const nextTokens = (await response.json());
-      if (!nextTokens.accessToken || !nextTokens.refreshToken) {
+      if (epochAtStart !== sessionEpoch || !nextTokens.accessToken || !nextTokens.refreshToken) {
         return false;
       }
 
       setTokens(nextTokens, { isDevManualToken: false });
 
-      if (onIdentityRecheck) {
+      if (recheckIdentity && onIdentityRecheck) {
         try {
           await onIdentityRecheck();
         } catch {

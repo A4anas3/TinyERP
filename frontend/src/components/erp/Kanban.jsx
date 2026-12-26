@@ -38,7 +38,15 @@ export function Kanban({
       role="region"
       aria-label="Kanban board"
     >
-      {columns.map((column) => {
+      {columns.map((column, index) => {
+        const headerTone = {
+          warning: 'border-t-amber-500 bg-amber-50 text-amber-900',
+          success: 'border-t-emerald-600 bg-emerald-50 text-emerald-900',
+          danger: 'border-t-rose-500 bg-rose-50 text-rose-900',
+          neutral: 'border-t-slate-400 bg-slate-100 text-slate-800',
+        }[column.tone] ?? (index % 2
+          ? 'border-t-brand-600 bg-brand-100 text-brand-800'
+          : 'border-t-[#008f88] bg-teal-50 text-teal-900');
         const displayCount =
           typeof column.totalCount === 'number' ? column.totalCount : column.items.length;
         return (
@@ -47,9 +55,9 @@ export function Kanban({
             aria-label={`${column.label} stage`}
             className="flex w-72 shrink-0 flex-col rounded-lg border border-slate-200 bg-slate-100/80 sm:w-80"
           >
-            <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 rounded-t-lg">
+            <header className={cn('flex items-center justify-between gap-2 border-t-4 border-b border-b-slate-200 px-3 py-2.5 rounded-t-lg', headerTone)}>
               <div className="flex min-w-0 items-center gap-2">
-                <h2 className="truncate text-xs font-bold text-black uppercase tracking-wide">
+                <h2 className="truncate text-xs font-bold uppercase tracking-wide">
                   {column.label}
                 </h2>
                 <Badge tone={column.tone ?? 'neutral'}>
@@ -88,7 +96,8 @@ export function Kanban({
                       {card.badges && <div className="flex flex-wrap gap-1">{card.badges}</div>}
                       {card.meta && <div className="text-xs text-slate-800">{card.meta}</div>}
 
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-700">
+                      {(card.owner || card.dateLabel) && (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-700">
                         {card.owner && (
                           <span className="inline-flex items-center gap-1 truncate">
                             <User className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -98,7 +107,8 @@ export function Kanban({
                         {card.dateLabel && (
                           <span className="font-medium text-zinc-900">{card.dateLabel}</span>
                         )}
-                      </div>
+                        </div>
+                      )}
 
                       {card.nextAction && (
                         <div className="rounded bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-900">

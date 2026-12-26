@@ -86,11 +86,10 @@ function UsersRolesContent() {
       <div className="flex items-start gap-2.5 rounded-lg border border-sky-300 bg-sky-50 p-3 text-xs text-sky-950">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
         <div>
-          <p className="font-semibold">Separate auth-service administration</p>
+          <p className="font-semibold">Manage school logins</p>
           <p className="mt-0.5">
-            School <code>OWNER</code> does <strong>not</strong> grant <code>auth-service</code> <code>ADMIN</code> privileges.
-            Creating auth accounts, granting roles, deactivating logins, or hard-deleting users must be done with an{' '}
-            <code>ADMIN</code> token against <code>auth-service</code> (<code>/admin/users/**</code>).
+            To create users or change roles here, sign in with both OWNER and ADMIN access.
+            Learner and instructor records are managed separately.
           </p>
         </div>
       </div>

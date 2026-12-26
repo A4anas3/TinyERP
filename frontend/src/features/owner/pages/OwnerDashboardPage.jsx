@@ -137,7 +137,7 @@ function DashboardContent() {
           label: 'UPI',
           value: toDecimal(metrics.receivedUpi).toNumber(),
           displayValue: formatInr(metrics.receivedUpi),
-          color: '#4f46e5',
+          color: '#714b67',
           onClick: () => navigate('/owner/finance?tab=payments&mode=UPI'),
         },
         {

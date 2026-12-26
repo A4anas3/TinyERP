@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { AlertCircle, KeyRound } from 'lucide-react';
+import { AlertCircle, BriefcaseBusiness, Car, GraduationCap, KeyRound, ShieldCheck } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { AuthLayout } from '@/layouts/AuthLayout';
@@ -16,8 +16,12 @@ export function LoginPage() {
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState(
+    import.meta.env.DEV ? (import.meta.env.VITE_DEV_EMAIL ?? '') : '',
+  );
+  const [password, setPassword] = useState(
+    import.meta.env.DEV ? (import.meta.env.VITE_DEV_PASSWORD ?? '') : '',
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -42,8 +46,7 @@ export function LoginPage() {
     [location.state, navigate],
   );
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const signIn = async (email, password) => {
     clearSessionNotice();
     setError(null);
     const nextFieldErrors = {};
@@ -122,6 +125,38 @@ export function LoginPage() {
         </p>
       </div>
 
+      {import.meta.env.DEV && import.meta.env.VITE_DEV_PASSWORD && (
+        <fieldset className="mb-5" disabled={submitting}>
+          <legend className="mb-2 text-xs font-semibold text-slate-600">Local test profiles</legend>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              ['Owner', ShieldCheck],
+              ['Staff', BriefcaseBusiness],
+              ['Instructor', Car],
+              ['Learner', GraduationCap],
+            ].map(([role, Icon]) => (
+              <button
+                key={role}
+                type="button"
+                aria-label={`Sign in as ${role}`}
+                className="flex flex-col items-center gap-1.5 rounded-lg border border-brand-100 py-3 text-xs font-medium text-brand-700 hover:border-brand-500 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-50"
+                onClick={() => {
+                  const address = `test.${role.toLowerCase()}@firstgear.local`;
+                  setEmail(address);
+                  setPassword(import.meta.env.VITE_DEV_PASSWORD);
+                  void signIn(address, import.meta.env.VITE_DEV_PASSWORD);
+                }}
+              >
+                <span className="rounded-full bg-brand-600 p-2 text-white">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                {role}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
       {(error || sessionNotice) && (
         <div
           role="alert"
@@ -132,7 +167,10 @@ export function LoginPage() {
         </div>
       )}
 
-      <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3.5">
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        void signIn(email, password);
+      }} noValidate className="space-y-3.5">
         <Field label="Email address" htmlFor="login-email" required error={fieldErrors.email}>
           <Input
             ref={emailRef}

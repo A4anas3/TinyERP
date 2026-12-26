@@ -1,6 +1,10 @@
 package com.odoo.auth.admin.service;
 
 import com.odoo.auth.admin.dto.AdminUserPageResponse;
+import com.odoo.auth.admin.dto.CreateUserRequest;
+import com.odoo.auth.user.repository.RoleRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import java.util.Locale;
 import com.odoo.auth.admin.dto.UserRolesResponse;
 import com.odoo.auth.exception.BadRequestException;
 import com.odoo.auth.exception.ConflictException;
@@ -46,14 +50,34 @@ public class AdminUserService {
             .and(Sort.by(Sort.Direction.ASC, "id"));
 
     private final UserRepository userRepository;
+    private final RoleRepository roleRepository;
+    private final PasswordEncoder passwordEncoder;
     private final RefreshTokenRepository refreshTokenRepository;
 
     public AdminUserService(
             UserRepository userRepository,
+            RoleRepository roleRepository,
+            PasswordEncoder passwordEncoder,
             RefreshTokenRepository refreshTokenRepository
     ) {
         this.userRepository = userRepository;
+        this.roleRepository = roleRepository;
+        this.passwordEncoder = passwordEncoder;
         this.refreshTokenRepository = refreshTokenRepository;
+    }
+
+    @Transactional
+    public UserRolesResponse createUser(CreateUserRequest request) {
+        String email = request.email().trim().toLowerCase(Locale.ROOT);
+        if (userRepository.existsByEmail(email)) {
+            throw new ConflictException("A user with this email already exists.");
+        }
+        var role = roleRepository.findByName(request.role())
+                .orElseThrow(() -> new BadRequestException("Unknown school role."));
+        User user = new User(email, passwordEncoder.encode(request.password()), request.fullName().trim());
+        user.setEmailVerified(request.emailConfirmed());
+        user.addRole(role);
+        return UserRolesResponse.from(userRepository.saveAndFlush(user));
     }
 
     /**

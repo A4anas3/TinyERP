@@ -187,8 +187,12 @@ export function LicencePage() {
                   renderCard={(c) => ({
                     title: c.learnerName,
                     subtitle: `${enumLabel(c.vehicleType)} · ${c.courseName || 'Licence'}`,
-                    dateLabel: c.llExpiresOn ? `Exp: ${c.llExpiresOn}` : undefined,
-                    nextAction: c.missingDocuments.length ? `Missing: ${c.missingDocuments.join(', ')}` : undefined,
+                    dateLabel: c.stage === 'LL_TEST_BOOKED' && c.llTestAt
+                      ? <>LL test · <DateTime value={c.llTestAt} /></>
+                      : c.stage === 'DL_TEST_BOOKED' && c.dlTestAt
+                        ? <>DL test · <DateTime value={c.dlTestAt} /></>
+                        : c.llExpiresOn ? `LL expiry · ${c.llExpiresOn}` : undefined,
+                    nextAction: c.missingDocuments.length ? `Collect ${c.missingDocuments.map(enumLabel).join(', ')}` : undefined,
                   })}
                 />
               ) : (

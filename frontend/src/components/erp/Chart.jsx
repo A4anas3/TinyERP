@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/table';
 
 const DEFAULT_COLORS = [
-  '#4f46e5', // indigo-600
+  '#714b67', // indigo-600
   '#059669', // emerald-600
   '#0284c7', // sky-600
   '#d97706', // amber-600

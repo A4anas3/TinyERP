@@ -1,6 +1,8 @@
 package com.odoo.auth.admin.controller;
 
 import com.odoo.auth.admin.dto.AdminUserPageResponse;
+import com.odoo.auth.admin.dto.CreateUserRequest;
+import org.springframework.web.bind.annotation.PostMapping;
 import com.odoo.auth.admin.dto.UserRolesResponse;
 import com.odoo.auth.admin.dto.UserStatusRequest;
 import com.odoo.auth.admin.service.AdminUserService;
@@ -38,6 +40,11 @@ public class AdminUserController {
 
     public AdminUserController(AdminUserService adminUserService) {
         this.adminUserService = adminUserService;
+    }
+
+    @PostMapping
+    public ResponseEntity<UserRolesResponse> createUser(@Valid @RequestBody CreateUserRequest request) {
+        return ResponseEntity.status(201).body(adminUserService.createUser(request));
     }
 
     @GetMapping

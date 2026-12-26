@@ -5,12 +5,85 @@ import { DataTable } from '@/components/erp/DataTable';
 import { ErrorState } from '@/components/erp/States';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/field';
+import { Field, Input, Select } from '@/components/ui/field';
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/context/ToastContext';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 
-const ASSIGNABLE_ROLES = ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT', 'USER', 'ADMIN'];
+const SCHOOL_ROLES = ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'];
+const ASSIGNABLE_ROLES = [...SCHOOL_ROLES, 'USER', 'ADMIN'];
+
+function AddUser({ onCreated }) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    if (saving) return;
+    const data = new FormData(event.currentTarget);
+    const password = data.get('password');
+    if (new TextEncoder().encode(password).length > 72) {
+      setError('Password must fit within 72 UTF-8 bytes.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const user = await ownerApi.createAuthUser({
+        fullName: data.get('fullName').trim(),
+        email: data.get('email').trim(),
+        password,
+        role: data.get('role'),
+        emailConfirmed: data.has('emailConfirmed'),
+      });
+      setOpen(false);
+      onCreated(user);
+    } catch (err) {
+      setError(err.message || 'Could not create the login.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Button size="sm" onClick={() => { setError(''); setOpen(true); }}>
+        <UserPlus className="h-4 w-4" /> Add User
+      </Button>
+      <Dialog open={open} onOpenChange={(next) => { if (!saving) setOpen(next); }}>
+        <DialogContent title="Add User" description="Create a verified login with one school role. For an existing learner or instructor, use the email on their school record.">
+          <form className="space-y-4" onSubmit={submit}>
+            <Field label="Full name" htmlFor="new-name" required>
+              <Input id="new-name" name="fullName" required maxLength={150} autoComplete="off" />
+            </Field>
+            <Field label="Email" htmlFor="new-email" required>
+              <Input id="new-email" name="email" type="email" required maxLength={255} autoComplete="off" />
+            </Field>
+            <Field label="Password" htmlFor="new-password" required hint="At least 8 characters. No email is sent.">
+              <Input id="new-password" name="password" type="password" required minLength={8} autoComplete="new-password" />
+            </Field>
+            <Field label="School role" htmlFor="new-role" required>
+              <Select id="new-role" name="role" defaultValue="STAFF">
+                {SCHOOL_ROLES.map((role) => <option key={role}>{role}</option>)}
+              </Select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="emailConfirmed" required />
+              I have verified this user’s email address.
+            </label>
+            {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+            <DialogFooter>
+              <Button type="button" variant="secondary" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create User'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 function roleBadgeTone(role) {
   switch (role) {
@@ -182,13 +255,21 @@ export function UserRoleManager() {
     <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-bold text-black">Assign Roles to Auth Users</h2>
+          <h2 className="text-sm font-bold text-black">Users and roles</h2>
           <p className="text-xs text-slate-600">
             Grant or revoke school roles (<code>OWNER</code>, <code>STAFF</code>, <code>INSTRUCTOR</code>,{' '}
             <code>LEARNER</code>, <code>PARENT</code>) and auth roles (<code>USER</code>, <code>ADMIN</code>).
             Changes apply on the user&apos;s next login or token refresh.
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        {usersQuery.isSuccess && (
+          <AddUser onCreated={(user) => {
+            pushToast({ title: 'User created', description: user.email, tone: 'success' });
+            setPage(Math.floor(pageInfo.totalItems / size));
+            void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+          }} />
+        )}
         <Button
           type="button"
           variant="secondary"
@@ -199,6 +280,7 @@ export function UserRoleManager() {
           <RefreshCw className={usersQuery.isFetching ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
           Refresh
         </Button>
+        </div>
       </div>
 
       {isAuthAdminDenied ? (

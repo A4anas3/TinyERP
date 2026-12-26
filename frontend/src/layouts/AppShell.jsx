@@ -107,6 +107,8 @@ function GlobalQuickSearch() {
   const [results, setResults] = useState([]);
   const [open, setOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -124,14 +126,12 @@ function GlobalQuickSearch() {
     if (trimmed.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setSearching(true);
       try {
         const items = await searchService.search(trimmed, controller.signal);
-        setResults(items);
-        setOpen(true);
+        if (!controller.signal.aborted) setResults(items);
       } catch {
         if (!controller.signal.aborted) {
-          setResults([]);
+          setSearchFailed(true);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -157,7 +157,13 @@ function GlobalQuickSearch() {
   };
 
   return (
-    <div ref={containerRef} className="relative hidden w-full max-w-xs md:block lg:max-w-sm">
+    <div
+      ref={containerRef}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      className="relative hidden w-full max-w-xs md:block lg:max-w-sm"
+    >
       <Search
         className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-600"
         aria-hidden="true"
@@ -165,38 +171,67 @@ function GlobalQuickSearch() {
       <Input
         type="search"
         value={query}
-        onFocus={() => results.length > 0 && setOpen(true)}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={open ? 'school-results' : undefined}
+        aria-activedescendant={open && activeIndex >= 0 ? `school-result-${activeIndex}` : undefined}
+        onFocus={() => setOpen(query.trim().length >= 2)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            setOpen(false);
+          } else if (results.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            setOpen(true);
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            const next = activeIndex < 0 && step < 0
+              ? results.length - 1
+              : (activeIndex + step + results.length) % results.length;
+            setActiveIndex(next);
+            document.getElementById(`school-result-${next}`)?.scrollIntoView({ block: 'nearest' });
+          } else if (open && event.key === 'Enter' && results[activeIndex]) {
+            event.preventDefault();
+            openResult(results[activeIndex]);
+          }
+        }}
         onChange={(e) => {
           const next = e.target.value;
           setQuery(next);
-          if (next.trim().length < 2) {
+          if (next.trim() !== query.trim()) {
             setResults([]);
-            setSearching(false);
-            setOpen(false);
+            setActiveIndex(-1);
+            setSearchFailed(false);
+            setSearching(next.trim().length >= 2);
+            setOpen(next.trim().length >= 2);
           }
         }}
         placeholder="Search learners or enquiries…"
         aria-label="School-wide quick search"
-        className="h-9 min-h-9 bg-muted/60 pr-3 pl-8 text-xs focus-visible:bg-card"
+        className="h-9 min-h-9 bg-white pr-3 pl-8 text-xs focus-visible:bg-card"
       />
       {open && (query.trim().length >= 2 || searching) && (
         <div
           role="listbox"
+          id="school-results"
           aria-label="Search results"
           className="absolute top-full right-0 left-0 z-50 mt-1 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg"
         >
           {searching ? (
             <p className="px-3 py-3 text-xs text-slate-600">Searching…</p>
+          ) : searchFailed ? (
+            <p className="px-3 py-3 text-xs text-rose-700">Search failed. Try again.</p>
           ) : results.length === 0 ? (
             <p className="px-3 py-3 text-xs text-slate-600">No matches found.</p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {results.map((item) => (
+              {results.map((item, index) => (
                 <li key={`${item.type}-${item.id}`}>
                   <button
+                    id={`school-result-${index}`}
+                    role="option"
+                    aria-selected={activeIndex === index}
                     type="button"
                     onClick={() => openResult(item)}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50 cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50 aria-selected:bg-indigo-50 cursor-pointer"
                   >
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-black">{item.name}</p>
@@ -240,9 +275,37 @@ export function AppShell() {
   const navigate = useNavigate();
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(() =>
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 64rem)').matches);
+  const [desktopCollapsed, setCollapsed] = useState(() =>
     readViewPref('sidebar-collapsed', false),
   );
+  const collapsed = desktop && desktopCollapsed;
+  const menuButton = useRef(null);
+  const closeButton = useRef(null);
+
+  useEffect(() => {
+    const screen = window.matchMedia('(min-width: 64rem)');
+    const resize = () => {
+      setDesktop(screen.matches);
+      setMobileOpen(false);
+    };
+    screen.addEventListener('change', resize);
+    return () => screen.removeEventListener('change', resize);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const trigger = menuButton.current;
+    closeButton.current?.focus();
+    const onKey = (event) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      trigger?.focus({ preventScroll: true });
+    };
+  }, [mobileOpen]);
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -287,41 +350,44 @@ export function AppShell() {
 
       {/* Left collapsible Odoo-style sidebar */}
       <aside
+        inert={!desktop && !mobileOpen}
+        id="primary-modules"
         aria-label="Primary modules"
         className={cn(
-          'no-print fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-150 lg:static lg:z-auto lg:translate-x-0',
+          'no-print fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-150 lg:sticky lg:top-0 lg:bottom-auto lg:h-dvh lg:self-start lg:shrink-0 lg:z-auto lg:translate-x-0',
           collapsed ? 'lg:w-16' : 'lg:w-60',
           mobileOpen ? 'w-64 translate-x-0 shadow-xl' : 'w-64 -translate-x-full',
         )}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3">
-          <Link to={homePath} className="flex min-w-0 items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-brand-700 bg-brand-600 px-3">
+          <Link to={homePath} aria-label="FirstGear home" onClick={() => setMobileOpen(false)} className="flex min-w-0 items-center gap-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white">
               <Car className="h-4 w-4" aria-hidden="true" />
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold leading-tight text-black">FirstGear</p>
-                <p className="truncate text-[11px] text-slate-600">{roleLabel} workspace</p>
+                <p className="truncate text-sm font-bold leading-tight text-white">FirstGear</p>
+                <p className="truncate text-[11px] text-white/85">{roleLabel} workspace</p>
               </div>
             )}
           </Link>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 lg:hidden"
+            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-white hover:bg-white/15 lg:hidden"
             aria-label="Close navigation menu"
+            ref={closeButton}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <nav className="erp-scroll flex-1 overflow-y-auto px-2 py-3">
+        <nav className="erp-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3">
           <div className="space-y-4">
             {groupedMenu.map((section) => (
               <div key={section.group}>
                 {!collapsed && (
-                  <p className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <p className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-brand-600">
                     {section.label}
                   </p>
                 )}
@@ -330,14 +396,15 @@ export function AppShell() {
                     <li key={item.id}>
                       <NavLink
                         to={item.path}
+                        end={item.path === homePath}
                         onClick={() => setMobileOpen(false)}
                         title={collapsed ? item.label : undefined}
                         className={({ isActive }) =>
                           cn(
                             'flex min-h-11 lg:min-h-9 items-center gap-2.5 rounded-md px-2.5 text-xs sm:text-sm font-medium transition-colors',
                             isActive
-                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200/80'
-                              : 'text-zinc-900 border border-transparent hover:bg-slate-100',
+                              ? 'bg-brand-100 text-brand-800 border border-brand-200 shadow-[inset_3px_0_0_#714b67]'
+                              : 'text-zinc-900 border border-transparent hover:bg-brand-50 [&_svg]:text-[#007f79]',
                             collapsed && 'lg:justify-center lg:px-0',
                           )
                         }
@@ -378,18 +445,21 @@ export function AppShell() {
       </aside>
 
       {/* Main area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div inert={mobileOpen} className="flex min-w-0 flex-1 flex-col">
         {/* Top bar */}
         <header
           data-shell-topbar="true"
-          className="no-print sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4"
+          className="no-print sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-brand-700 bg-brand-600 px-3 sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-900 hover:bg-slate-100 lg:hidden"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-white hover:bg-white/15 lg:hidden"
               aria-label="Open navigation menu"
+              ref={menuButton}
+              aria-expanded={mobileOpen}
+              aria-controls="primary-modules"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -397,21 +467,21 @@ export function AppShell() {
             <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-xs sm:flex">
               {breadcrumbs.map((crumb, idx) => (
                 <span key={`${crumb.label}-${idx}`} className="flex min-w-0 items-center gap-1">
-                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/60" />}
                   {crumb.to ? (
                     <Link
                       to={crumb.to}
-                      className="truncate text-slate-700 hover:text-indigo-700 hover:underline"
+                      className="truncate text-white/85 hover:text-white hover:underline"
                     >
                       {crumb.label}
                     </Link>
                   ) : (
-                    <span className="truncate font-semibold text-black">{crumb.label}</span>
+                    <span className="truncate font-semibold text-white">{crumb.label}</span>
                   )}
                 </span>
               ))}
             </nav>
-            <span className="truncate text-sm font-bold text-black sm:hidden">
+            <span className="truncate text-sm font-bold text-white sm:hidden">
               {breadcrumbs[breadcrumbs.length - 1]?.label ?? 'FirstGear'}
             </span>
           </div>
@@ -428,7 +498,7 @@ export function AppShell() {
             <Link
               to="/notifications"
               aria-label={`Notifications (${unreadCount} unread)`}
-              className="relative inline-flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 items-center justify-center rounded-md text-zinc-900 hover:bg-slate-100"
+              className="relative inline-flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 items-center justify-center rounded-md text-white hover:bg-white/15"
             >
               <Bell className="h-5 w-5 sm:h-4 sm:w-4" aria-hidden="true" />
               {unreadCount > 0 && (
@@ -443,9 +513,9 @@ export function AppShell() {
                 <button
                   type="button"
                   aria-label="Account menu"
-                  className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-black hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-md border border-white/25 bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20 cursor-pointer"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white uppercase">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#007f79] text-[11px] font-bold text-white uppercase">
                     {displayName.slice(0, 1)}
                   </span>
                   <span className="hidden max-w-32 truncate sm:inline">{displayName}</span>
@@ -494,6 +564,7 @@ export function AppShell() {
               <NavLink
                 key={item.id}
                 to={item.path}
+                end={item.path === homePath}
                 className={({ isActive }) =>
                   cn(
                     'flex min-h-11 min-w-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-[10px] font-medium transition-colors',

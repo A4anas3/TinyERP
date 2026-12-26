@@ -231,6 +231,9 @@ export const ownerApi = {
     schoolApi.patch(`/api/v1/settings/${enc(key)}`, body),
 
   /* Auth-service Admin Role Assignment (requires auth-service ADMIN role) */
+  createAuthUser: (body) =>
+    request('/admin/users', { method: 'POST', mode: 'auth', body }),
+
   listAuthUsers: (params, signal) =>
     request('/admin/users', { method: 'GET', mode: 'auth', params, signal }),
 
