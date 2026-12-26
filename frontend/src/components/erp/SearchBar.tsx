@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { useDebounce } from '@/hooks/useDebounce';
 import { cn } from '@/lib/cn';
 
 export interface SearchBarProps {
@@ -21,6 +22,7 @@ export function SearchBar({
 }: SearchBarProps) {
   const [draft, setDraft] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
+  const debouncedDraft = useDebounce(draft, debounceMs);
 
   if (value !== prevValue) {
     setPrevValue(value);
@@ -28,10 +30,10 @@ export function SearchBar({
   }
 
   useEffect(() => {
-    if (draft === value) return;
-    const handle = window.setTimeout(() => onChange(draft), debounceMs);
-    return () => window.clearTimeout(handle);
-  }, [draft, value, debounceMs, onChange]);
+    if (debouncedDraft === draft && debouncedDraft !== value) {
+      onChange(debouncedDraft);
+    }
+  }, [debouncedDraft, draft, value, onChange]);
 
   return (
     <div className={cn('relative flex-1 min-w-44', className)}>

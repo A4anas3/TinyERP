@@ -9,6 +9,7 @@ export * from './Kanban';
 export * from './KpiCard';
 export * from './ModuleHeader';
 export * from './Money';
+export * from './Pagination';
 export * from './RecordForm';
 export * from './SearchBar';
 export * from './States';

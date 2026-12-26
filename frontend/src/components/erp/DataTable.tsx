@@ -1,8 +1,8 @@
 import { Fragment, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { PageResponse } from '@/types/api';
-import { Button } from '@/components/ui/Button';
+import { Pagination } from './Pagination';
 import { EmptyState, FilteredEmptyState, LoadingSkeleton } from './States';
 
 export interface DataTableColumn<T> {
@@ -91,9 +91,6 @@ export function DataTable<T>({
     }
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
   })();
-
-  const fromIdx = pageInfo ? pageInfo.page * pageInfo.size + 1 : 1;
-  const toIdx = pageInfo ? Math.min(pageInfo.totalItems, fromIdx + data.length - 1) : data.length;
 
   return (
     <div className={cn('rounded-lg border border-slate-200 bg-white shadow-xs', className)}>
@@ -270,43 +267,15 @@ export function DataTable<T>({
       </div>
 
       {/* Pagination bar */}
-      {pageInfo && pageInfo.totalItems > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-800">
-          <span className="tabular-nums">
-            Showing <strong className="text-black">{fromIdx}</strong>–
-            <strong className="text-black">{toIdx}</strong> of{' '}
-            <strong className="text-black">{pageInfo.totalItems.toLocaleString('en-IN')}</strong>
-          </span>
-          {onPageChange && pageInfo.totalPages > 1 && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={pageInfo.page <= 0}
-                onClick={() => onPageChange(pageInfo.page - 1)}
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Prev
-              </Button>
-              <span className="px-2 font-medium text-black tabular-nums">
-                Page {pageInfo.page + 1} / {pageInfo.totalPages}
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={pageInfo.page + 1 >= pageInfo.totalPages}
-                onClick={() => onPageChange(pageInfo.page + 1)}
-                aria-label="Next page"
-              >
-                Next
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          )}
-        </div>
+      {pageInfo && (
+        <Pagination
+          page={pageInfo.page}
+          pageSize={pageInfo.size}
+          totalItems={pageInfo.totalItems}
+          totalPages={pageInfo.totalPages}
+          itemCount={data.length}
+          onPageChange={onPageChange}
+        />
       )}
     </div>
   );

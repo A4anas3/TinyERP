@@ -69,10 +69,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const loadSchoolIdentity = useCallback(
-    async (options?: { skipAuthProfile?: boolean }): Promise<CurrentUser | null> => {
+    async (options?: { skipAuthProfile?: boolean; silent?: boolean }): Promise<CurrentUser | null> => {
       const epoch = getSessionEpoch();
-      setStatus('loading');
-      setSessionNotice(null);
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setStatus('loading');
+        setSessionNotice(null);
+      }
 
       try {
         const identity = await authService.schoolIdentity();
@@ -131,6 +134,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSessionNotice(
             err.message || 'Your account does not have an assigned FirstGear school role yet.',
           );
+          return null;
+        }
+
+        if (silent) {
           return null;
         }
 
@@ -219,7 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return registerSessionCallbacks({
       onForceLogout: (reason) => resetLocalSession(reason),
       onIdentityRecheck: async () => {
-        await loadSchoolIdentity({ skipAuthProfile: true });
+        await loadSchoolIdentity({ skipAuthProfile: true, silent: true });
       },
     });
   }, [loadSchoolIdentity, resetLocalSession]);

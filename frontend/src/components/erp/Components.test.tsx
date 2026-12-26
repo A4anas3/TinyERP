@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { Calendar } from './Calendar';
 import { DataTable } from './DataTable';
+import { Pagination } from './Pagination';
 import { RecordForm } from './RecordForm';
 import { StatusPipeline } from './StatusPipeline';
 
@@ -73,5 +75,57 @@ describe('ERP base components', () => {
       />,
     );
     expect(screen.getByText('Active')).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('renders standalone Pagination with zero-based page navigation', async () => {
+    const user = userEvent.setup();
+    const onPageChange = vi.fn();
+
+    render(
+      <Pagination
+        page={1}
+        pageSize={10}
+        totalItems={35}
+        totalPages={4}
+        onPageChange={onPageChange}
+      />,
+    );
+
+    expect(screen.getByText('Page 2 / 4')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /previous page/i }));
+    expect(onPageChange).toHaveBeenCalledWith(0);
+    await user.click(screen.getByRole('button', { name: /next page/i }));
+    expect(onPageChange).toHaveBeenCalledWith(2);
+  });
+
+  it('supports keyboard activation on clickable Calendar agenda items', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+
+    render(
+      <Calendar
+        date="2026-12-26"
+        onDateChange={() => {}}
+        view="agenda"
+        events={[
+          {
+            id: 'ev-1',
+            title: 'Aarav Patel',
+            lane: 'Instructor A',
+            fromAt: '2026-12-26T09:00:00+05:30',
+            toAt: '2026-12-26T10:00:00+05:30',
+            kind: 'lesson',
+            onClick,
+          },
+        ]}
+      />,
+    );
+
+    const item = screen.getByRole('button', { name: /aarav patel/i });
+    item.focus();
+    await user.keyboard('{Enter}');
+    expect(onClick).toHaveBeenCalledTimes(1);
+    await user.keyboard(' ');
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 });
