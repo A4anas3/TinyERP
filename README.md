@@ -9,7 +9,7 @@ One plan for the whole project: what it is, what works, every known flaw with it
 | **Compared with** | the problem PDF, plans 00, 01, 02 and 04, `REMAINING_FLOWS.md`, and all module README files |
 | **Not available** | plan 03 (Training). It was never provided, so section 8 is a new plan made from the PDF and the other plans |
 
-> **Looking for the login service guide?** This file used to hold the full `auth-service` reference (endpoints, token refresh, Google login). It is safe in git. To read it: `git show f305c04:README.md`. Package WP11 puts it back as `docs/AUTH_SERVICE.md`.
+> **Looking for the login service guide?** The full `auth-service` reference (endpoints, token refresh, Google login) is preserved at [docs/AUTH_SERVICE.md](docs/AUTH_SERVICE.md) (restored from `git show f305c04:README.md`).
 
 ## Contents
 
@@ -257,19 +257,10 @@ java -jar target/driving-school-0.1.0-SNAPSHOT.jar
 
 **Step 3. Make a token for any role**
 
+Use [`scripts/dev-token.py`](scripts/dev-token.py) (reads `/tmp/fg-secret` by default, or `AUTH_HMAC_SECRET` / `--secret-file`):
+
 ```bash
-cat > /tmp/fgtoken.py <<'PY'
-import base64, hashlib, hmac, json, sys, time
-role, email = sys.argv[1], sys.argv[2]
-key = open("/tmp/fg-secret").read().strip().encode()
-enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
-now = int(time.time())
-head = enc(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-body = enc(json.dumps({"iss": "http://firstgear.local", "sub": "11111111-1111-1111-1111-111111111111",
-                       "email": email, "roles": [role], "iat": now, "exp": now + 28800}).encode())
-print((head + b"." + body + b"." + enc(hmac.new(key, head + b"." + body, hashlib.sha256).digest())).decode())
-PY
-TOKEN=$(python3 /tmp/fgtoken.py OWNER owner@example.test)
+TOKEN=$(./scripts/dev-token.py OWNER owner@example.test)
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/v1/courses
 ```
 
@@ -280,37 +271,54 @@ Roles: `OWNER`, `STAFF`, `INSTRUCTOR`, `LEARNER`, `PARENT`. A learner token must
 - Health: `http://100.85.230.18:8090/actuator/health`
 - Swagger: `http://100.85.230.18:8090/swagger-ui.html`
 
-## 5.3 Full start with `auth-service`
+## 5.3 Full start with Docker Compose or `auth-service`
 
-This path was not run in this review. The steps come from the existing docs.
+### Docker Compose (one-command setup)
 
 ```bash
-# from merge-work/
-cp .env.example .env                       # then fill it in. Never commit it
-mkdir -p keys
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out keys/private.pem
-openssl pkey -in keys/private.pem -pubout -out keys/public.pem
+# from repo root
+cp .env.example .env                       # set DB_USERNAME, DB_PASSWORD, STORAGE_SIGNING_SECRET
+./scripts/make-keys.sh                     # creates keys/private.pem and keys/public.pem (gitignored)
+docker compose up -d                       # starts postgres, auth-service, driving-school, frontend
+```
 
-docker compose --profile dev up -d         # PostgreSQL + Mailpit. Needs port 5432 free
-docker compose exec postgres psql -U "<DB_USERNAME>" -d auth_db -c "CREATE DATABASE driving_school"
+- `docker/init-db.sh` creates both `auth_db` and `driving_school` automatically when the PostgreSQL volume is empty (D1).
+- Each service receives its own `DB_URL` pointing to `postgres:5432` (D2). Host runs use `AUTH_DB_URL` and `APP_DB_URL` from `.env`.
+- Uploaded files are persisted in the named Docker volume `driving_school_files` (`/app/data/private-storage`).
+- Every published port is configurable in `.env` (`DB_PORT`, `AUTH_PORT`, `APP_PORT`, `FRONTEND_PORT`, `MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT`). On a shared server where default ports are busy, uncomment the `8211`-range block in `.env.example` (e.g. `APP_PORT=8211`, `AUTH_PORT=8212`, `FRONTEND_PORT=8213`, `DB_PORT=5434`).
+- Add `--profile dev` to include Mailpit (if sending mail from Compose, set `BREVO_SMTP_HOST=mailpit`, `BREVO_SMTP_PORT=1025`).
+- **Assumption (frontend):** `docker/frontend.Dockerfile` targets the React + Vite layout in [section 9](#9-frontend-plan). Until WP7 merges `frontend/`, run `docker compose up -d postgres auth-service driving-school`.
+- Dockerfiles live under `docker/` (`auth-service.Dockerfile`, `driving-school.Dockerfile`, `frontend.Dockerfile`). `auth-service/` is not modified.
+- Note: on this shared host, leftover container `fgtest-pg` (port `55432`) was reported running (D10) — ask its owner before removing it.
 
-# auth-service. Use full paths for the keys
+### Running both backends directly on the host
+
+```bash
+# from repo root
+cp .env.example .env                       # set DB_USERNAME, DB_PASSWORD, STORAGE_SIGNING_SECRET
+./scripts/make-keys.sh
+
+docker compose --profile dev up -d postgres mailpit
+
+# auth-service (uses AUTH_DB_URL, not a shared DB_URL). Use full paths for the keys.
 set -a; source .env; set +a
-export JWT_PRIVATE_KEY_PATH=$(pwd)/keys/private.pem JWT_PUBLIC_KEY_PATH=$(pwd)/keys/public.pem
-(cd auth-service && SERVER_PORT=8081 ./mvnw spring-boot:run)
+export JWT_PRIVATE_KEY_PATH="$(pwd)/keys/private.pem"
+export JWT_PUBLIC_KEY_PATH="$(pwd)/keys/public.pem"
+(cd auth-service && SERVER_PORT="${AUTH_PORT:-8081}" DB_URL="${AUTH_DB_URL}" ./mvnw spring-boot:run)
 
-# driving-school, in a second terminal. It must NOT use the DB_URL from .env
-SERVER_PORT=8082 \
-DB_URL=jdbc:postgresql://localhost:5432/driving_school \
-DB_USERNAME="<DB_USERNAME>" DB_PASSWORD="<DB_PASSWORD>" \
-AUTH_JWK_SET_URI=http://localhost:8081/.well-known/jwks.json \
-AUTH_ISSUER=http://localhost:8081 \
-STORAGE_SIGNING_SECRET=$(openssl rand -hex 32) \
+# driving-school, in a second terminal (uses APP_DB_URL)
+SERVER_PORT="${APP_PORT:-8082}" \
+DB_URL="${APP_DB_URL}" \
+DB_USERNAME="${DB_USERNAME}" DB_PASSWORD="${DB_PASSWORD}" \
+AUTH_JWK_SET_URI="${AUTH_JWK_SET_URI}" \
+AUTH_ISSUER="${AUTH_ISSUER}" \
+STORAGE_SIGNING_SECRET="${STORAGE_SIGNING_SECRET}" \
 mvn -f driving-school/pom.xml spring-boot:run
 ```
 
 - `AUTH_ISSUER` must be exactly the same text as `JWT_ISSUER`.
 - Until the five roles are in the roles table, a normal login token gets 401 from `driving-school`. That is expected. Use test tokens (5.2) until then.
+- Run automated validation (shell/Python syntax, Compose config, both Maven builds/tests, and frontend lint/build when present) with `./scripts/check.sh` (or `./scripts/check.sh --fast` for static checks only).
 
 ## 5.4 Settings of `driving-school`
 

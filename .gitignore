@@ -1,5 +1,17 @@
 # Build output
 target/
+dist/
+frontend/dist/
+node_modules/
+frontend/node_modules/
+__pycache__/
+*.pyc
+
+# Local runtime storage & temp files
+data/
+tmp/
+/fg-secret
+/tmp-keys/
 
 # Environment & secrets
 .env
@@ -11,6 +23,7 @@ keys/
 
 # Logs & build runner state
 logs/
+*.log
 .done/
 
 # IDE & OS files
