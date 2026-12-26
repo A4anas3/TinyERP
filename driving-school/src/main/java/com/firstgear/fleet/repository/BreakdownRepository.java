@@ -10,8 +10,10 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -23,6 +25,16 @@ public interface BreakdownRepository extends JpaRepository<Breakdown, UUID> {
     Optional<Breakdown> findFirstByVehicleIdAndStatusNot(UUID vehicleId, BreakdownStatus status);
 
     boolean existsByVehicleIdAndStatusNot(UUID vehicleId, BreakdownStatus status);
+
+    @Query("""
+        SELECT DISTINCT b.vehicleId FROM Breakdown b
+        WHERE b.vehicleId IN :vehicleIds
+          AND b.status <> :resolvedStatus
+        """)
+    Set<UUID> findVehicleIdsWithUnresolvedBreakdown(
+        @Param("vehicleIds") Collection<UUID> vehicleIds,
+        @Param("resolvedStatus") BreakdownStatus resolvedStatus
+    );
 
     long countByStatusNot(BreakdownStatus status);
 

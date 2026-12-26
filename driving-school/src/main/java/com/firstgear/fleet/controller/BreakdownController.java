@@ -2,6 +2,7 @@ package com.firstgear.fleet.controller;
 
 import com.firstgear.fleet.dto.request.ReportBreakdownRequest;
 import com.firstgear.fleet.dto.request.ResolveBreakdownRequest;
+import com.firstgear.fleet.dto.request.UpdateBreakdownRepairCostRequest;
 import com.firstgear.fleet.dto.response.BreakdownResponse;
 import com.firstgear.fleet.entity.BreakdownStatus;
 import com.firstgear.fleet.service.BreakdownService;
@@ -14,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -71,5 +73,14 @@ public class BreakdownController {
         @Valid @RequestBody ResolveBreakdownRequest request
     ) {
         return ResponseEntity.ok(breakdownService.resolveBreakdown(id, request));
+    }
+
+    @PatchMapping("/{id}/repair-cost")
+    @PreAuthorize("hasAnyRole('OWNER', 'STAFF')")
+    public ResponseEntity<BreakdownResponse> updateRepairCost(
+        @PathVariable UUID id,
+        @Valid @RequestBody UpdateBreakdownRepairCostRequest request
+    ) {
+        return ResponseEntity.ok(breakdownService.updateRepairCost(id, request));
     }
 }

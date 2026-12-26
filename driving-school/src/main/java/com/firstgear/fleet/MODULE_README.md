@@ -11,7 +11,11 @@ Complete backend implementation of the **Fleet module** for **FirstGear Driving 
 - **Java record DTOs** split into `dto.request` and `dto.response` with Bean Validation and optimistic locking `version` checks (409 `STALE_VERSION`).
 - **Atomic PostgreSQL cost aggregation** (`INSERT ... ON CONFLICT DO UPDATE`) in `fleet.vehicle_monthly_cost` so concurrent fuel fills and bill edits/deletes never lose updates.
 - **Idempotent breakdown reporting & evening auto-extension** (`19:00 Asia/Kolkata`).
-- **Daily compliance & reminder scheduler** (`06:05 Asia/Kolkata`) for expired insurance blocking and deduplicated paper/service reminders.
+- **V9 migration (`V9__fleet_fixes.sql`)**: Adds `fleet.breakdown.resolve_note` (F10) and `ex_vehicle_usage_log_manual_no_overlap` exclusion constraint (`btree_gist`) preventing overlapping manual trips (F26).
+- **Daily compliance & reminder scheduler** (`00:05 Asia/Kolkata` + startup via `FleetStartupInitializer`) for missing/expired insurance blocking (F3) and catch-up paper reminders keyed by paper ID (F28, F29).
+- **Startup event replay (`FleetStartupInitializer`)**: Publishes `VehicleSaved` for every vehicle on startup so consumers learn about V3 seeded rows (F20).
+- **Signed file links (`FleetFileUrls`)**: No fleet response DTO exposes raw storage paths; all return short-lived signed URLs + expiry timestamps (F19).
+- **Shared base reuse (S23)**: All fleet entities extend `com.firstgear.shared.entity.BaseEntity` (`FleetBaseEntity` removed), and `FleetTimeUtils` delegates timezone/date helpers to `com.firstgear.shared.util.BusinessTime`.
 - **Same-transaction Spring `@EventListener` integration** for `LessonStarted`, `LessonClosed`, and `LessonsReassigned`.
 
 > **Note:** No tests, builds, apps, or Docker commands were executed per hackathon rules. Integration and verification are handled centrally after merging with Foundation and the other modules.
@@ -138,6 +142,7 @@ Sequence: `fleet.breakdown_no_seq` (for `BD-YYYY-NNNN` numbers).
 
 | Method & Path | Roles | Notes |
 |---|---|---|
+| `GET /api/v1/vehicles/options` | `OWNER`, `STAFF`, `INSTRUCTOR` | Minimal dropdown list (`id`, `code`, `registrationNo`) excluding retired vehicles (F6) |
 | `POST /api/v1/vehicles` | `OWNER`, `STAFF` | Registers vehicle; publishes `VehicleSaved` |
 | `GET /api/v1/vehicles` | `OWNER`, `STAFF` | Paged/sorted/filtered summary list (no chassis/engine no) |
 | `GET /api/v1/vehicles/dashboard` | `OWNER`, `STAFF` | Status/type counts, open breakdowns, due papers/services, unpaid fines, top 20 urgent reminders |
@@ -148,9 +153,11 @@ Sequence: `fleet.breakdown_no_seq` (for `BD-YYYY-NNNN` numbers).
 | `POST /api/v1/vehicles/{vehicleId}/documents` | `OWNER`, `STAFF` | Renews paper, keeps old as history, updates expiry copies, clears insurance block, records paper cost |
 | `GET /api/v1/vehicles/{vehicleId}/documents` | `OWNER`, `STAFF` | Paged documents (`docType`, `currentOnly`) |
 | `PATCH /api/v1/vehicles/{vehicleId}/documents/{docId}` | `OWNER`, `STAFF` | Updates metadata/cost (atomic cost delta); re-syncs vehicle expiry if current |
+| `DELETE /api/v1/vehicles/{vehicleId}/documents/{docId}` | `OWNER`, `STAFF` | Deletes paper, promotes previous paper if current, re-syncs insurance, publishes cost=0 (F17) |
 | `POST /api/v1/vehicles/{vehicleId}/services` | `OWNER`, `STAFF` | Plans service; publishes `VehicleUnavailable` (`SERVICE:{id}`) |
 | `GET /api/v1/vehicles/{vehicleId}/services` | `OWNER`, `STAFF` | Paged services (`status`, `serviceType`) |
-| `PATCH /api/v1/services/{id}` | `OWNER`, `STAFF` | Marks `IN_GARAGE`/`DONE`/`CANCELLED`, updates cost atomically, releases block when finished |
+| `PATCH /api/v1/services/{id}` | `OWNER`, `STAFF` | Keeps old status if omitted (F22), enforces lifecycle transitions & allows editing planned dates (F23), updates cost atomically |
+| `DELETE /api/v1/services/{id}` | `OWNER`, `STAFF` | Deletes service, releases active block if needed, publishes cost=0 (F17) |
 | `POST /api/v1/vehicles/{vehicleId}/fuel` | `OWNER`, `STAFF`, `INSTRUCTOR` | Adds fuel entry, enforces odometer monotonicity, atomic monthly cost + km |
 | `GET /api/v1/vehicles/{vehicleId}/fuel` | `OWNER`, `STAFF`, `INSTRUCTOR` | Paged fuel logs (`from`, `to`) |
 | `PATCH /api/v1/vehicles/{vehicleId}/fuel/{fuelId}` | `OWNER`, `STAFF` | Corrects fuel bill with atomic delta (cross-month safe) |
@@ -159,8 +166,12 @@ Sequence: `fleet.breakdown_no_seq` (for `BD-YYYY-NNNN` numbers).
 | `GET /api/v1/breakdowns` | `OWNER`, `STAFF` | Paged breakdowns (`vehicleId`, `status`) |
 | `POST /api/v1/breakdowns/{id}/acknowledge` | `OWNER`, `STAFF` | Marks `ACKNOWLEDGED` |
 | `POST /api/v1/breakdowns/{id}/in-repair` | `OWNER`, `STAFF` | Marks `IN_REPAIR` |
-| `POST /api/v1/breakdowns/{id}/resolve` | `OWNER`, `STAFF` | Resolves, computes downtime, releases `BREAKDOWN:{id}` block while preserving other active blocks |
-| `POST /api/v1/fines` | `OWNER`, `STAFF` | Strict usage-log trace (`MATCHED`/`NOT_FOUND` with nearby trips); atomic fine cost |
+| `POST /api/v1/breakdowns/{id}/resolve` | `OWNER`, `STAFF` | Resolves, persists `resolveNote` (F10), computes downtime, releases `BREAKDOWN:{id}` block while preserving other active blocks |
+| `PATCH /api/v1/breakdowns/{id}/repair-cost` | `OWNER`, `STAFF` | Corrects breakdown repair cost and publishes `VehicleCostRecorded` delta (F17) |
+| `POST /api/v1/fines` | `OWNER`, `STAFF` | Strict usage-log trace (`MATCHED`, or `NOT_FOUND` with `BEFORE`/`AFTER` or ambiguous `MATCH` candidates, F26); atomic fine cost |
+| `PATCH /api/v1/fines/{id}` | `OWNER`, `STAFF` | Updates fine, retraces if `offenceAt` changed, publishes cost delta (F17) |
+| `DELETE /api/v1/fines/{id}` | `OWNER`, `STAFF` | Deletes fine and publishes cost=0 (F17) |
+| `POST /api/v1/fines/{id}/retrace` | `OWNER`, `STAFF` | Retraces an unconfirmed fine against current usage logs including open trips (F14) |
 | `GET /api/v1/fines` | `OWNER`, `STAFF` | Paged fines (`vehicleId`, `traceStatus`, `paymentStatus`) |
 | `GET /api/v1/fines/{id}` | `OWNER`, `STAFF` | Fine detail with nearby trips if `NOT_FOUND` |
 | `POST /api/v1/fines/{id}/confirm-driver` | `OWNER`, `STAFF` | Confirms driver name (`CONFIRMED`), records confirmer email & note |
@@ -218,7 +229,7 @@ Because Foundation is built in parallel in another clone, these exact `com.first
 
 - **No extra block table**: Active block reasons (`BREAKDOWN`, `IN_SERVICE`, `INSURANCE_EXPIRED`, `NO_DUAL_CONTROL`, `RETIRED`) are derived directly from existing `fleet` tables so we stick strictly to the 8 specified tables while still supporting overlapping blocks (Test 7).
 - **Non-dual-control cars**: Can be recorded in the fleet, but `VehicleSaved.bookable` is published as `false` for `CAR` rows where `dualControl = false` so `training` will never assign lessons to them.
-- **Retirement check**: Checks local `fleet.breakdown`, `fleet.service_record`, and open/future `LESSON`/`TEST_DAY` rows in `fleet.vehicle_usage_log`. Prompt 0's `TrainingApi` does not expose `hasFutureLessons(vehicleId)`; **recommend adding `TrainingApi.hasFutureLessons(UUID vehicleId)` when `training` is built** so scheduled-but-not-yet-started future lessons also block retirement.
+- **Retirement check**: Checks `TrainingApi.hasFutureLessons(vehicleId)` (F1) in addition to local `fleet.breakdown`, `fleet.service_record`, and open/future `LESSON`/`TEST_DAY` rows in `fleet.vehicle_usage_log`.
 - **Fuel/Cost corrections**: Added `PATCH`/`DELETE` endpoints for fuel logs and `PATCH` for documents (beyond the minimum table) to fulfill Rule 11 and Test 8 ("editing or deleting a cost corrects both").
 - **Odometer corrections**: Added `PATCH /api/v1/vehicles/{id}/odometer` (`OWNER` only) to fulfill Rule 12.
 - **Concurrent fuel entries**: `VehicleMonthlyCostRepository.addAtomicDelta` uses PostgreSQL `INSERT ... ON CONFLICT (vehicle_id, month) DO UPDATE SET col = col + EXCLUDED.col` with `flushAutomatically = true, clearAutomatically = false` so concurrent transactions both add accurately (Test 9).

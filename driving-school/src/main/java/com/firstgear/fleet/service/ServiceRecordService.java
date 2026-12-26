@@ -81,10 +81,10 @@ public class ServiceRecordService {
             .plannedFrom(request.plannedFrom())
             .plannedTo(request.plannedTo())
             .odometerKm(request.odometerKm())
-            .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
+        record.setCreatedByEmail(currentUserProvider.currentEmailOrNull());
 
-        ServiceRecord saved = serviceRecordRepository.save(record);
+        ServiceRecord saved = serviceRecordRepository.saveAndFlush(record);
 
         eventPublisher.publishEvent(new VehicleUnavailable(
             vehicle.getId(),
@@ -114,11 +114,30 @@ public class ServiceRecordService {
 
         Vehicle vehicle = vehicleService.lockEntity(record.getVehicleId());
         ServiceStatus previousStatus = record.getStatus();
-        ServiceStatus targetStatus = request.status() == null ? ServiceStatus.DONE : request.status();
+        // F22: keep old status when none is sent
+        ServiceStatus targetStatus = request.status() == null ? previousStatus : request.status();
+        // F23: enforce allowed lifecycle transitions (PLANNED -> IN_GARAGE -> DONE, or CANCELLED)
+        assertValidTransition(previousStatus, targetStatus);
 
         FleetCostService.CostLine costBefore = costLine(record);
         if (request.cost() != null) {
             assertRepairNotBilledTwice(record);
+        }
+
+        boolean plannedWindowChanged = false;
+        if (request.plannedFrom() != null || request.plannedTo() != null) {
+            if (previousStatus != ServiceStatus.PLANNED) {
+                throw new ConflictException("INVALID_SERVICE_TRANSITION",
+                    "Planned dates can only be changed while a service is PLANNED");
+            }
+            Instant newFrom = request.plannedFrom() != null ? request.plannedFrom() : record.getPlannedFrom();
+            Instant newTo = request.plannedTo() != null ? request.plannedTo() : record.getPlannedTo();
+            if (!newTo.isAfter(newFrom)) {
+                throw new BadRequestException("INVALID_TIME_RANGE", "Planned end time must be after start time");
+            }
+            plannedWindowChanged = !newFrom.equals(record.getPlannedFrom()) || !newTo.equals(record.getPlannedTo());
+            record.setPlannedFrom(newFrom);
+            record.setPlannedTo(newTo);
         }
 
         if (request.actualInAt() != null) {
@@ -155,10 +174,20 @@ public class ServiceRecordService {
             record.setActualOutAt(Instant.now());
         }
 
-        ServiceRecord saved = serviceRecordRepository.save(record);
+        ServiceRecord saved = serviceRecordRepository.saveAndFlush(record);
 
         // Sync vehicle status and service schedule copies
-        if (targetStatus == ServiceStatus.IN_GARAGE) {
+        if (targetStatus == ServiceStatus.PLANNED && plannedWindowChanged) {
+            eventPublisher.publishEvent(new VehicleUnavailable(
+                vehicle.getId(),
+                vehicle.getCode(),
+                SERVICE_SOURCE_PREFIX + saved.getId(),
+                "Planned " + saved.getServiceType().name().toLowerCase() + " service"
+                    + (saved.getGarageName() != null ? " at " + saved.getGarageName() : ""),
+                saved.getPlannedFrom(),
+                saved.getPlannedTo()
+            ));
+        } else if (targetStatus == ServiceStatus.IN_GARAGE) {
             if (vehicle.getStatus() != VehicleStatus.BREAKDOWN && vehicle.getStatus() != VehicleStatus.RETIRED) {
                 vehicle.setStatus(VehicleStatus.IN_SERVICE);
                 vehicleRepository.save(vehicle);
@@ -217,6 +246,59 @@ public class ServiceRecordService {
         return serviceRecordMapper.toResponse(saved);
     }
 
+    @Transactional
+    public void deleteService(UUID serviceId) {
+        ServiceRecord record = serviceRecordRepository.findById(serviceId)
+            .orElseThrow(() -> new ResourceNotFoundException(
+                "SERVICE_RECORD_NOT_FOUND", "Service record not found: " + serviceId));
+        Vehicle vehicle = vehicleService.lockEntity(record.getVehicleId());
+        FleetCostService.CostLine costBefore = costLine(record);
+        ServiceStatus previousStatus = record.getStatus();
+        UUID breakdownId = record.getBreakdownId();
+        ServiceType serviceType = record.getServiceType();
+
+        serviceRecordRepository.delete(record);
+        serviceRecordRepository.flush();
+
+        if (previousStatus == ServiceStatus.PLANNED || previousStatus == ServiceStatus.IN_GARAGE) {
+            eventPublisher.publishEvent(new VehicleAvailableAgain(
+                vehicle.getId(),
+                vehicle.getCode(),
+                SERVICE_SOURCE_PREFIX + serviceId,
+                Instant.now()
+            ));
+        }
+        if (previousStatus == ServiceStatus.IN_GARAGE) {
+            boolean hasUnresolvedBreakdown = breakdownRepository
+                .existsByVehicleIdAndStatusNot(vehicle.getId(), BreakdownStatus.RESOLVED);
+            boolean hasOtherInGarage = serviceRecordRepository
+                .existsByVehicleIdAndStatus(vehicle.getId(), ServiceStatus.IN_GARAGE);
+            if (!hasUnresolvedBreakdown && !hasOtherInGarage && vehicle.getStatus() == VehicleStatus.IN_SERVICE) {
+                vehicle.setStatus(VehicleStatus.AVAILABLE);
+                vehicleRepository.save(vehicle);
+            }
+        }
+
+        if (breakdownId != null) {
+            breakdownRepository.findById(breakdownId).ifPresent(breakdown -> {
+                BigDecimal remaining = serviceRecordRepository.sumCostByBreakdownId(breakdownId);
+                breakdown.setRepairCost(remaining.signum() == 0 ? null : remaining);
+                breakdownRepository.save(breakdown);
+            });
+        }
+
+        fleetCostService.recordCost(
+            vehicle,
+            FleetCostService.CATEGORY_SERVICE,
+            serviceId,
+            costBefore,
+            null,
+            String.format("Deleted %s service record for %s", serviceType, vehicle.getCode()),
+            currentUserProvider.currentEmailOrNull()
+        );
+        log.info("Deleted service id={} vehicle={} previousStatus={}", serviceId, vehicle.getCode(), previousStatus);
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<ServiceResponse> listServices(
         UUID vehicleId,
@@ -231,6 +313,21 @@ public class ServiceRecordService {
             .findFiltered(vehicleId, status, serviceType, pageable)
             .map(serviceRecordMapper::toResponse);
         return PageResponse.from(page);
+    }
+
+    private static void assertValidTransition(ServiceStatus from, ServiceStatus to) {
+        if (from == to) {
+            return;
+        }
+        boolean allowed = switch (from) {
+            case PLANNED -> to == ServiceStatus.IN_GARAGE || to == ServiceStatus.CANCELLED;
+            case IN_GARAGE -> to == ServiceStatus.DONE || to == ServiceStatus.CANCELLED;
+            case DONE, CANCELLED -> false;
+        };
+        if (!allowed) {
+            throw new ConflictException("INVALID_SERVICE_TRANSITION",
+                String.format("Cannot move service from %s to %s", from, to));
+        }
     }
 
     private static FleetCostService.CostLine costLine(ServiceRecord record) {

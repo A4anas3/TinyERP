@@ -3,12 +3,16 @@ package com.firstgear.fleet.mapper;
 import com.firstgear.fleet.dto.response.FineResponse;
 import com.firstgear.fleet.dto.response.NearbyTripResponse;
 import com.firstgear.fleet.entity.TrafficFine;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 @Component
+@RequiredArgsConstructor
 public class TrafficFineMapper {
+
+    private final FleetFileUrls fileUrls;
 
     public FineResponse toResponse(
         TrafficFine fine,
@@ -16,6 +20,7 @@ public class TrafficFineMapper {
         List<NearbyTripResponse> nearbyTrips
     ) {
         List<NearbyTripResponse> trips = nearbyTrips == null ? List.of() : List.copyOf(nearbyTrips);
+        FleetFileUrls.SignedLink file = fileUrls.sign(fine.getFilePath());
         return new FineResponse(
             fine.getId(),
             fine.getChallanNo(),
@@ -40,7 +45,8 @@ public class TrafficFineMapper {
             fine.getConfirmNote(),
             fine.getPaymentStatus(),
             fine.getPaidOn(),
-            fine.getFilePath(),
+            file.url(),
+            file.expiresAt(),
             trips,
             fine.getCreatedAt(),
             fine.getUpdatedAt(),

@@ -11,6 +11,7 @@ import com.firstgear.fleet.repository.VehicleRepository;
 import com.firstgear.fleet.repository.VehicleUsageLogRepository;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.exception.BadRequestException;
+import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
 import com.firstgear.shared.security.CurrentUserProvider;
 import lombok.RequiredArgsConstructor;
@@ -31,9 +32,12 @@ import java.util.UUID;
 @Slf4j
 public class VehicleUsageLogService {
 
+    private static final Instant OPEN_END_BOUND = Instant.parse("9999-12-31T23:59:59Z");
+
     private final VehicleUsageLogRepository usageLogRepository;
     private final VehicleRepository vehicleRepository;
     private final VehicleService vehicleService;
+    private final TrafficFineService trafficFineService;
     private final VehicleUsageLogMapper usageLogMapper;
     private final CurrentUserProvider currentUserProvider;
 
@@ -46,6 +50,13 @@ public class VehicleUsageLogService {
         if (request.startKm() != null && request.endKm() != null && request.endKm() < request.startKm()) {
             throw new BadRequestException("INVALID_ODOMETER", "End odometer cannot be less than start odometer");
         }
+        // F26: refuse overlapping hand-typed trips (DB exclusion constraint in V9 also guards concurrency)
+        Instant endBound = request.toAt() != null ? request.toAt() : OPEN_END_BOUND;
+        if (endBound.isAfter(request.fromAt())
+            && usageLogRepository.existsOverlappingManualTrip(vehicleId, request.fromAt(), endBound)) {
+            throw new ConflictException("TRIP_OVERLAP",
+                "This manual trip overlaps with another manual trip for the same vehicle");
+        }
 
         VehicleUsageLog usageLog = VehicleUsageLog.builder()
             .vehicleId(vehicle.getId())
@@ -57,14 +68,22 @@ public class VehicleUsageLogService {
             .otherDriverName(FleetTimeUtils.blankToNull(request.otherDriverName()))
             .startKm(request.startKm())
             .endKm(request.endKm())
-            .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
+        usageLog.setCreatedByEmail(currentUserProvider.currentEmailOrNull());
 
         VehicleUsageLog saved = usageLogRepository.save(usageLog);
 
         // Advance vehicle odometer only if higher (never goes down)
         Integer highestKm = request.endKm() != null ? request.endKm() : request.startKm();
         vehicleService.raiseOdometer(vehicle, highestKm, FleetTimeUtils.toBusinessDate(request.fromAt()));
+
+        // F14: retrace unmatched fines that fall inside this newly added trip window
+        int retraced = trafficFineService.retraceUnmatchedFinesInWindow(
+            vehicle.getId(), saved.getFromAt(), saved.getToAt());
+        if (retraced > 0) {
+            log.info("Auto-retraced {} unmatched fine(s) for vehicle={} after adding usage trip",
+                retraced, vehicle.getCode());
+        }
 
         log.info("Added manual usage log id={} vehicle={} purpose={}", saved.getId(), vehicle.getCode(), saved.getPurpose());
         return usageLogMapper.toResponse(saved);
@@ -89,7 +108,7 @@ public class VehicleUsageLogService {
 
     @Transactional(readOnly = true)
     public List<VehicleUsageLog> findMatchingTrips(UUID vehicleId, Instant offenceAt) {
-        return usageLogRepository.findMatchingByTimeWindow(vehicleId, offenceAt);
+        return usageLogRepository.findMatchingByTimeWindow(vehicleId, offenceAt, Instant.now());
     }
 
     @Transactional(readOnly = true)

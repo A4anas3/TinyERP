@@ -6,11 +6,13 @@ import com.firstgear.fleet.dto.request.RetireVehicleRequest;
 import com.firstgear.fleet.dto.request.UpdateVehicleRequest;
 import com.firstgear.fleet.dto.response.FleetDashboardResponse;
 import com.firstgear.fleet.dto.response.VehicleDetailResponse;
+import com.firstgear.fleet.dto.response.VehicleOptionResponse;
 import com.firstgear.fleet.dto.response.VehicleSummaryResponse;
 import com.firstgear.fleet.entity.VehicleStatus;
 import com.firstgear.fleet.entity.VehicleType;
 import com.firstgear.fleet.service.VehicleService;
 import com.firstgear.shared.dto.response.PageResponse;
+import com.firstgear.shared.exception.BadRequestException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -28,6 +30,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -36,6 +40,11 @@ import java.util.UUID;
 public class VehicleController {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+        "code", "registrationNo", "vehicleType", "make", "model",
+        "manufactureYear", "odometerKm", "status", "nextPaperExpiryOn",
+        "nextServiceOn", "breakdownCount", "createdAt", "updatedAt"
+    );
 
     private final VehicleService vehicleService;
 
@@ -60,11 +69,20 @@ public class VehicleController {
         @RequestParam(defaultValue = "asc") String sortDir
     ) {
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        if (!ALLOWED_SORT_FIELDS.contains(sortBy)) {
+            throw new BadRequestException("INVALID_SORT_FIELD", "Unsupported sort field: " + sortBy);
+        }
         Sort sort = "desc".equalsIgnoreCase(sortDir)
             ? Sort.by(sortBy).descending()
             : Sort.by(sortBy).ascending();
         Pageable pageable = PageRequest.of(Math.max(page, 0), safeSize, sort);
         return ResponseEntity.ok(vehicleService.listVehicles(vehicleType, status, dualControl, search, pageable));
+    }
+
+    @GetMapping("/options")
+    @PreAuthorize("hasAnyRole('OWNER', 'STAFF', 'INSTRUCTOR')")
+    public ResponseEntity<List<VehicleOptionResponse>> listVehicleOptions() {
+        return ResponseEntity.ok(vehicleService.listVehicleOptions());
     }
 
     @GetMapping("/dashboard")

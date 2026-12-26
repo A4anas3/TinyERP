@@ -13,6 +13,10 @@ import java.time.LocalDate;
 public record CompleteServiceRequest(
     ServiceStatus status,
 
+    Instant plannedFrom,
+
+    Instant plannedTo,
+
     Instant actualInAt,
 
     Instant actualOutAt,

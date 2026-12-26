@@ -101,7 +101,7 @@ class FleetWaitingFixesTest extends IntegrationTestBase {
 
     private Vehicle createTestVehicle(int odometerKm) {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
-        return vehicleRepository.save(Vehicle.builder()
+        Vehicle vehicle = Vehicle.builder()
                 .code("T-" + suffix)
                 .registrationNo("MH12T" + suffix)
                 .make("TestMake")
@@ -113,8 +113,9 @@ class FleetWaitingFixesTest extends IntegrationTestBase {
                 .status(VehicleStatus.AVAILABLE)
                 .odometerKm(odometerKm)
                 .breakdownCount(0)
-                .createdByEmail("test@firstgear.local")
-                .build());
+                .build();
+        vehicle.setCreatedByEmail("test@firstgear.local");
+        return vehicleRepository.save(vehicle);
     }
 
     @Test

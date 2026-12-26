@@ -78,53 +78,70 @@ public class FleetScheduler {
     }
 
     /**
-     * Rules 3 & 4: Daily morning check (06:05 IST) for:
-     * 1) Expired insurance -> publish VehicleUnavailable with no end time (sourceRef INSURANCE:{vehicleId})
-     * 2) Paper reminders at 30, 15, 7, 1, 0 days before expiry and daily after expiry
+     * Rules 3 & 4 (F3): Daily check at 00:05 IST (before 06:00 school open) and once at startup for:
+     * 1) Missing or expired insurance -> publish VehicleUnavailable with no end time (sourceRef INSURANCE:{vehicleId})
+     * 2) Paper reminders at 30, 15, 7, 1, 0 days (latest due step, F29) and daily after expiry; keyed by paper id (F28)
      * 3) Service reminders at 7 days or 300 km before due
      */
-    @Scheduled(cron = "0 5 6 * * *", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 5 0 * * *", zone = "Asia/Kolkata")
     @Transactional
     public void runDailyComplianceAndReminderCheck() {
         runDailyComplianceAndReminderCheck(FleetTimeUtils.today());
     }
 
     @Transactional
-    public void runDailyComplianceAndReminderCheck(LocalDate today) {
-        // Expired insurance blocking
+    public int runInsuranceExpiryCheck(LocalDate today) {
         List<Vehicle> expiredInsuranceVehicles = vehicleRepository
             .findVehiclesWithExpiredInsurance(VehicleStatus.RETIRED, today);
         for (Vehicle vehicle : expiredInsuranceVehicles) {
             vehicleDocumentService.publishInsuranceExpired(vehicle, today);
 
+            String note = vehicle.getInsuranceExpiresOn() == null
+                ? "Insurance missing"
+                : "Insurance expired on " + vehicle.getInsuranceExpiresOn();
             if (vehicle.getStatus() == VehicleStatus.AVAILABLE
-                && (vehicle.getStatusNote() == null || !vehicle.getStatusNote().contains("Insurance expired"))) {
-                vehicle.setStatusNote("Insurance expired on " + vehicle.getInsuranceExpiresOn());
+                && (vehicle.getStatusNote() == null
+                    || (!vehicle.getStatusNote().contains("Insurance expired")
+                        && !vehicle.getStatusNote().contains("Insurance missing")))) {
+                vehicle.setStatusNote(note);
                 vehicleRepository.save(vehicle);
             }
-            log.warn("Published expired-insurance block for vehicle={} expiredOn={}",
+            log.warn("Published expired/missing-insurance block for vehicle={} expiredOn={}",
                 vehicle.getCode(), vehicle.getInsuranceExpiresOn());
         }
+        return expiredInsuranceVehicles.size();
+    }
+
+    @Transactional
+    public void runDailyComplianceAndReminderCheck(LocalDate today) {
+        runInsuranceExpiryCheck(today);
 
         // Paper & service reminders with deduplication keys
         List<FleetReminderResponse> reminders = reminderService.getActiveReminders(today);
 
         for (FleetReminderResponse reminder : reminders) {
-            boolean shouldNotify = false;
+            String dedupeKey;
             if ("PAPER".equals(reminder.category())) {
                 Long days = reminder.daysRemaining();
-                if (days != null && (days < 0 || FleetReminderService.PAPER_ALERT_DAYS.contains(days))) {
-                    shouldNotify = true;
+                if (days == null) {
+                    continue;
                 }
+                // F28: include documentId so two OTHER papers on one vehicle never share a reminder key
+                String refKey = reminder.documentId() != null
+                    ? reminder.documentId().toString()
+                    : reminder.referenceType();
+                String period = paperReminderPeriod(days, reminder.dueOn(), today);
+                if (period == null) {
+                    continue;
+                }
+                dedupeKey = String.format("FLEET_REMINDER:PAPER:%s:%s:%s",
+                    refKey, reminder.vehicleId(), period);
             } else if ("SERVICE".equals(reminder.category())) {
-                shouldNotify = true;
-            }
-            if (!shouldNotify) {
+                dedupeKey = String.format("FLEET_REMINDER:%s:%s:%s:%s",
+                    reminder.category(), reminder.referenceType(), reminder.vehicleId(), reminderPeriod(reminder, today));
+            } else {
                 continue;
             }
-
-            String dedupeKey = String.format("FLEET_REMINDER:%s:%s:%s:%s",
-                reminder.category(), reminder.referenceType(), reminder.vehicleId(), reminderPeriod(reminder, today));
             String title = reminder.category() + " reminder: " + reminder.vehicleCode();
 
             if ("CRITICAL".equals(reminder.severity())) {
@@ -161,6 +178,21 @@ public class FleetScheduler {
                 ));
             }
         }
+    }
+
+    /**
+     * F29: Returns the latest due reminder step (30, 15, 7, 1, 0) so missed days are caught up once.
+     * Overdue papers use today's date so they alert once per day until renewed.
+     */
+    private static String paperReminderPeriod(long daysRemaining, LocalDate dueOn, LocalDate today) {
+        if (daysRemaining < 0) {
+            return today.toString();
+        }
+        Long dueStep = FleetReminderService.PAPER_ALERT_DAYS.stream()
+            .filter(step -> step >= daysRemaining)
+            .min(Long::compareTo)
+            .orElse(null);
+        return dueStep == null ? null : dueOn + ":STEP_" + dueStep;
     }
 
     /**

@@ -38,6 +38,12 @@ public interface VehicleDocumentRepository extends JpaRepository<VehicleDocument
 
     Optional<VehicleDocument> findFirstByVehicleIdAndDocTypeAndIsCurrentTrue(UUID vehicleId, VehicleDocType docType);
 
+    Optional<VehicleDocument> findFirstByVehicleIdAndDocTypeAndIdNotOrderByExpiresOnDescCreatedAtDesc(
+        UUID vehicleId,
+        VehicleDocType docType,
+        UUID excludedId
+    );
+
     @Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query("""
         UPDATE VehicleDocument d

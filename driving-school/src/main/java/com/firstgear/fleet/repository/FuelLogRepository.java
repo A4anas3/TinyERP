@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,8 +19,8 @@ public interface FuelLogRepository extends JpaRepository<FuelLog, UUID> {
     @Query("""
         SELECT f FROM FuelLog f
         WHERE f.vehicleId = :vehicleId
-          AND (:fromAt IS NULL OR f.filledAt >= :fromAt)
-          AND (:toAt IS NULL OR f.filledAt <= :toAt)
+          AND f.filledAt >= COALESCE(:fromAt, f.filledAt)
+          AND f.filledAt <= COALESCE(:toAt, f.filledAt)
         ORDER BY f.filledAt DESC
         """)
     Page<FuelLog> findFiltered(
@@ -50,5 +51,20 @@ public interface FuelLogRepository extends JpaRepository<FuelLog, UUID> {
         UUID vehicleId,
         UUID excludedId,
         Instant filledAt
+    );
+
+    @Query("""
+        SELECT f FROM FuelLog f
+        WHERE f.vehicleId = :vehicleId
+          AND f.id <> :excludedId
+          AND (f.filledAt > :filledAt OR (f.filledAt = :filledAt AND f.createdAt > :createdAt))
+        ORDER BY f.filledAt ASC, f.createdAt ASC
+        """)
+    List<FuelLog> findNextAfter(
+        @Param("vehicleId") UUID vehicleId,
+        @Param("excludedId") UUID excludedId,
+        @Param("filledAt") Instant filledAt,
+        @Param("createdAt") Instant createdAt,
+        Pageable pageable
     );
 }

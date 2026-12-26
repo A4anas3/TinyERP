@@ -30,6 +30,7 @@ public record VehicleSummaryResponse(
     LocalDate nextServiceOn,
     Integer nextServiceKm,
     Integer breakdownCount,
+    String blockedReason,
     Long version
 ) {
 }

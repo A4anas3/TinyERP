@@ -7,6 +7,7 @@ import com.firstgear.fleet.dto.request.UpdateVehicleRequest;
 import com.firstgear.fleet.dto.response.FleetDashboardResponse;
 import com.firstgear.fleet.dto.response.FleetReminderResponse;
 import com.firstgear.fleet.dto.response.VehicleDetailResponse;
+import com.firstgear.fleet.dto.response.VehicleOptionResponse;
 import com.firstgear.fleet.dto.response.VehicleSummaryResponse;
 import com.firstgear.fleet.entity.BreakdownStatus;
 import com.firstgear.fleet.entity.FinePaymentStatus;
@@ -23,6 +24,7 @@ import com.firstgear.fleet.repository.TrafficFineRepository;
 import com.firstgear.fleet.repository.VehicleDocumentRepository;
 import com.firstgear.fleet.repository.VehicleRepository;
 import com.firstgear.fleet.repository.VehicleUsageLogRepository;
+import com.firstgear.shared.api.TrainingApi;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.event.VehicleSaved;
 import com.firstgear.shared.exception.BadRequestException;
@@ -42,6 +44,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -55,6 +58,7 @@ public class VehicleService {
     private final ServiceRecordRepository serviceRecordRepository;
     private final TrafficFineRepository trafficFineRepository;
     private final VehicleUsageLogRepository usageLogRepository;
+    private final TrainingApi trainingApi;
     private final FleetReminderService reminderService;
     private final FleetCostService fleetCostService;
     private final VehicleMapper vehicleMapper;
@@ -92,10 +96,10 @@ public class VehicleService {
             .nextServiceKm(request.nextServiceKm())
             .breakdownCount(0)
             .photoPath(FleetTimeUtils.blankToNull(request.photoPath()))
-            .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
+        vehicle.setCreatedByEmail(currentUserProvider.currentEmailOrNull());
 
-        Vehicle saved = vehicleRepository.save(vehicle);
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
         publishVehicleSaved(saved);
         log.info("Registered vehicle id={} code={} regNo={}", saved.getId(), saved.getCode(), saved.getRegistrationNo());
         return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
@@ -109,14 +113,36 @@ public class VehicleService {
         String search,
         Pageable pageable
     ) {
-        Page<VehicleSummaryResponse> page = vehicleRepository.findSummaries(
+        Page<Vehicle> page = vehicleRepository.findFiltered(
             vehicleType,
             status,
             dualControl,
-            FleetTimeUtils.blankToNull(search),
+            FleetTimeUtils.escapeLike(search),
             pageable
         );
-        return PageResponse.from(page);
+        List<UUID> vehicleIds = page.getContent().stream().map(Vehicle::getId).toList();
+        Set<UUID> breakdownIds = vehicleIds.isEmpty()
+            ? Set.of()
+            : breakdownRepository.findVehicleIdsWithUnresolvedBreakdown(vehicleIds, BreakdownStatus.RESOLVED);
+        Set<UUID> inGarageIds = vehicleIds.isEmpty()
+            ? Set.of()
+            : serviceRecordRepository.findVehicleIdsByStatus(vehicleIds, ServiceStatus.IN_GARAGE);
+        Set<UUID> plannedServiceIds = vehicleIds.isEmpty()
+            ? Set.of()
+            : serviceRecordRepository.findVehicleIdsWithActivePlannedService(vehicleIds, Instant.now());
+        LocalDate today = FleetTimeUtils.today();
+
+        Page<VehicleSummaryResponse> mapped = page.map(v -> {
+            List<String> reasons = computeActiveBlockReasons(v, today, breakdownIds, inGarageIds, plannedServiceIds);
+            String blockedReason = reasons.isEmpty() ? null : String.join(",", reasons);
+            return vehicleMapper.toSummary(v, blockedReason);
+        });
+        return PageResponse.from(mapped);
+    }
+
+    @Transactional(readOnly = true)
+    public List<VehicleOptionResponse> listVehicleOptions() {
+        return vehicleRepository.findOptions(VehicleStatus.RETIRED);
     }
 
     @Transactional(readOnly = true)
@@ -147,7 +173,7 @@ public class VehicleService {
         vehicle.setNextServiceKm(request.nextServiceKm());
         vehicle.setPhotoPath(FleetTimeUtils.blankToNull(request.photoPath()));
 
-        Vehicle saved = vehicleRepository.save(vehicle);
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
         publishVehicleSaved(saved);
         log.info("Updated vehicle id={} code={}", saved.getId(), saved.getCode());
         return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
@@ -167,7 +193,7 @@ public class VehicleService {
             previousKm, request.odometerKm(), currentUserProvider.currentEmailOrNull(), request.reason().trim());
         vehicle.setStatusNote(correctionNote);
 
-        Vehicle saved = vehicleRepository.save(vehicle);
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
         log.info("Owner odometer correction vehicle={} from={} to={} by={}",
             saved.getCode(), previousKm, request.odometerKm(), currentUserProvider.currentEmailOrNull());
         return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
@@ -189,7 +215,8 @@ public class VehicleService {
             throw new ConflictException("ACTIVE_SERVICE_EXISTS",
                 "Cannot retire vehicle while it is currently in the garage");
         }
-        if (usageLogRepository.existsOpenOrFutureLessonUsage(vehicleId, Instant.now())) {
+        if (trainingApi.hasFutureLessons(vehicleId)
+            || usageLogRepository.existsOpenOrFutureLessonUsage(vehicleId, Instant.now())) {
             throw new ConflictException("FUTURE_LESSONS_EXIST",
                 "Cannot retire vehicle while open or future lessons exist");
         }
@@ -197,7 +224,7 @@ public class VehicleService {
         vehicle.setStatus(VehicleStatus.RETIRED);
         vehicle.setStatusNote(FleetTimeUtils.blankToNull(request.reason()));
 
-        Vehicle saved = vehicleRepository.save(vehicle);
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
         publishVehicleSaved(saved);
         log.info("Retired vehicle id={} code={} by={}", saved.getId(), saved.getCode(), currentUserProvider.currentEmailOrNull());
         return vehicleMapper.toDetail(saved, computeActiveBlockReasons(saved));
@@ -212,7 +239,7 @@ public class VehicleService {
         long totalCars = vehicleRepository.countByVehicleType(VehicleType.CAR);
         long totalScooters = vehicleRepository.countByVehicleType(VehicleType.SCOOTER);
         long insuranceExpired = vehicleRepository
-            .countByStatusAndInsuranceExpiresOnBefore(VehicleStatus.AVAILABLE, today);
+            .countByStatusWithMissingOrExpiredInsurance(VehicleStatus.AVAILABLE, today);
         long available = vehicleRepository.countByStatus(VehicleStatus.AVAILABLE) - insuranceExpired;
         long inService = vehicleRepository.countByStatus(VehicleStatus.IN_SERVICE);
         long breakdown = vehicleRepository.countByStatus(VehicleStatus.BREAKDOWN);
@@ -285,6 +312,7 @@ public class VehicleService {
     public List<String> computeActiveBlockReasons(Vehicle vehicle) {
         List<String> reasons = new ArrayList<>();
         LocalDate today = FleetTimeUtils.today();
+        Instant now = Instant.now();
 
         if (vehicle.getStatus() == VehicleStatus.RETIRED) {
             reasons.add("RETIRED");
@@ -298,10 +326,46 @@ public class VehicleService {
         if (serviceRecordRepository.existsByVehicleIdAndStatus(vehicle.getId(), ServiceStatus.IN_GARAGE)) {
             reasons.add("IN_SERVICE");
         }
-        if (vehicle.getInsuranceExpiresOn() != null && vehicle.getInsuranceExpiresOn().isBefore(today)) {
+        if (serviceRecordRepository.existsActivePlannedService(vehicle.getId(), now)) {
+            reasons.add("PLANNED_SERVICE");
+        }
+        if (isInsuranceMissingOrExpired(vehicle, today)) {
             reasons.add("INSURANCE_EXPIRED");
         }
         return reasons;
+    }
+
+    private List<String> computeActiveBlockReasons(
+        Vehicle vehicle,
+        LocalDate today,
+        Set<UUID> breakdownIds,
+        Set<UUID> inGarageIds,
+        Set<UUID> plannedServiceIds
+    ) {
+        List<String> reasons = new ArrayList<>();
+        if (vehicle.getStatus() == VehicleStatus.RETIRED) {
+            reasons.add("RETIRED");
+        }
+        if (vehicle.getVehicleType() == VehicleType.CAR && !Boolean.TRUE.equals(vehicle.getDualControl())) {
+            reasons.add("NO_DUAL_CONTROL");
+        }
+        if (breakdownIds.contains(vehicle.getId())) {
+            reasons.add("BREAKDOWN");
+        }
+        if (inGarageIds.contains(vehicle.getId())) {
+            reasons.add("IN_SERVICE");
+        }
+        if (plannedServiceIds.contains(vehicle.getId())) {
+            reasons.add("PLANNED_SERVICE");
+        }
+        if (isInsuranceMissingOrExpired(vehicle, today)) {
+            reasons.add("INSURANCE_EXPIRED");
+        }
+        return reasons;
+    }
+
+    public static boolean isInsuranceMissingOrExpired(Vehicle vehicle, LocalDate today) {
+        return vehicle.getInsuranceExpiresOn() == null || vehicle.getInsuranceExpiresOn().isBefore(today);
     }
 
     @Transactional

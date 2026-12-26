@@ -2,16 +2,19 @@ package com.firstgear.fleet.service;
 
 import com.firstgear.fleet.dto.request.ReportBreakdownRequest;
 import com.firstgear.fleet.dto.request.ResolveBreakdownRequest;
+import com.firstgear.fleet.dto.request.UpdateBreakdownRepairCostRequest;
 import com.firstgear.fleet.dto.response.BreakdownResponse;
 import com.firstgear.fleet.entity.Breakdown;
 import com.firstgear.fleet.entity.BreakdownStatus;
 import com.firstgear.fleet.entity.ServiceStatus;
 import com.firstgear.fleet.entity.Vehicle;
 import com.firstgear.fleet.entity.VehicleStatus;
+import com.firstgear.fleet.entity.VehicleUsageLog;
 import com.firstgear.fleet.mapper.BreakdownMapper;
 import com.firstgear.fleet.repository.BreakdownRepository;
 import com.firstgear.fleet.repository.ServiceRecordRepository;
 import com.firstgear.fleet.repository.VehicleRepository;
+import com.firstgear.fleet.repository.VehicleUsageLogRepository;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.entity.NotificationChannel;
 import com.firstgear.shared.entity.NotificationPriority;
@@ -21,6 +24,7 @@ import com.firstgear.shared.event.VehicleUnavailable;
 import com.firstgear.shared.exception.BadRequestException;
 import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.exception.ResourceNotFoundException;
+import com.firstgear.shared.security.CurrentUser;
 import com.firstgear.shared.security.CurrentUserProvider;
 import com.firstgear.shared.service.NotificationService;
 import com.firstgear.shared.service.SettingService;
@@ -29,6 +33,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +59,7 @@ public class BreakdownService {
     private final BreakdownRepository breakdownRepository;
     private final VehicleRepository vehicleRepository;
     private final ServiceRecordRepository serviceRecordRepository;
+    private final VehicleUsageLogRepository usageLogRepository;
     private final VehicleService vehicleService;
     private final FleetCostService fleetCostService;
     private final SettingService settingService;
@@ -83,13 +91,35 @@ public class BreakdownService {
             settingService.getString("close_time", "20:00"),
             FleetTimeUtils.DEFAULT_CLOSE_TIME
         );
-        Instant blockedUntil = request.blockedUntil() != null
-            && currentUserProvider.require().isStaffOrOwner()
+        CurrentUser actor = currentUserProvider.require();
+        // F9: breakdowns reported at or after 19:00 IST immediately block until the next day's closing time
+        Instant blockedUntil = request.blockedUntil() != null && actor.isStaffOrOwner()
             ? request.blockedUntil()
-            : FleetTimeUtils.closingTimeOn(today, closeTime);
+            : defaultBlockedUntil(now, closeTime);
 
         if (!blockedUntil.isAfter(now)) {
             blockedUntil = FleetTimeUtils.closingTimeOn(today.plusDays(1), closeTime);
+        }
+
+        // F30: verify lessonId against known usage logs for this vehicle; ignore if unknown
+        UUID verifiedLessonId = verifyLessonForVehicle(request.lessonId(), vehicle.getId());
+
+        // F8: take reporter name/email from login; keep typed values only for STAFF/OWNER
+        String jwtName = FleetTimeUtils.blankToNull(currentJwtClaim("name"));
+        String jwtPhone = FleetTimeUtils.blankToNull(currentJwtClaim("phone_number"));
+        String reporterEmail = actor.email();
+        String reporterName;
+        String reporterPhone;
+        if (actor.isStaffOrOwner()) {
+            reporterName = FleetTimeUtils.blankToNull(request.reportedByName());
+            if (reporterName == null) {
+                reporterName = jwtName != null ? jwtName : reporterEmail;
+            }
+            reporterPhone = FleetTimeUtils.blankToNull(request.reportedByPhone());
+        } else {
+            reporterName = jwtName != null ? jwtName : reporterEmail;
+            // Instructor phone lookup from Training is requested in wp3-report.md; fallback to JWT claim if present
+            reporterPhone = jwtPhone;
         }
 
         String breakdownNo = String.format("BD-%d-%04d", today.getYear(), breakdownRepository.nextBreakdownSequence());
@@ -98,11 +128,11 @@ public class BreakdownService {
             .breakdownNo(breakdownNo)
             .vehicleId(vehicle.getId())
             .vehicleCode(vehicle.getCode())
-            .lessonId(request.lessonId())
+            .lessonId(verifiedLessonId)
             .reportedAt(now)
-            .reportedByName(FleetTimeUtils.blankToNull(request.reportedByName()))
-            .reportedByPhone(FleetTimeUtils.blankToNull(request.reportedByPhone()))
-            .reportedByEmail(currentUserProvider.currentEmailOrNull())
+            .reportedByName(reporterName)
+            .reportedByPhone(reporterPhone)
+            .reportedByEmail(reporterEmail)
             .location(FleetTimeUtils.blankToNull(request.location()))
             .problem(request.problem().trim())
             .photoPath(FleetTimeUtils.blankToNull(request.photoPath()))
@@ -111,8 +141,8 @@ public class BreakdownService {
             .lessonsAffected(0)
             .lessonsMoved(0)
             .lessonsPending(0)
-            .createdByEmail(currentUserProvider.currentEmailOrNull())
             .build();
+        breakdown.setCreatedByEmail(reporterEmail);
 
         Breakdown saved = breakdownRepository.saveAndFlush(breakdown);
 
@@ -229,10 +259,11 @@ public class BreakdownService {
         breakdown.setStatus(BreakdownStatus.RESOLVED);
         breakdown.setResolvedAt(resolvedAt);
         breakdown.setDowntimeMinutes(downtimeMinutes);
+        breakdown.setResolveNote(FleetTimeUtils.blankToNull(request.note()));
         if (request.repairCost() != null) {
             breakdown.setRepairCost(request.repairCost());
         }
-        Breakdown saved = breakdownRepository.save(breakdown);
+        Breakdown saved = breakdownRepository.saveAndFlush(breakdown);
 
         LocalDate resolvedDate = FleetTimeUtils.toBusinessDate(resolvedAt);
         fleetCostService.recordBreakdownDowntime(vehicle, resolvedDate, downtimeMinutes, currentUserProvider.currentEmailOrNull());
@@ -258,8 +289,7 @@ public class BreakdownService {
         ));
 
         LocalDate today = FleetTimeUtils.today();
-        boolean insuranceExpired = vehicle.getInsuranceExpiresOn() != null
-            && vehicle.getInsuranceExpiresOn().isBefore(today);
+        boolean insuranceExpired = VehicleService.isInsuranceMissingOrExpired(vehicle, today);
         boolean inGarage = serviceRecordRepository.existsByVehicleIdAndStatus(vehicle.getId(), ServiceStatus.IN_GARAGE);
 
         if (inGarage) {
@@ -267,9 +297,13 @@ public class BreakdownService {
             vehicle.setStatusNote("Still in garage for service after breakdown " + saved.getBreakdownNo());
         } else {
             vehicle.setStatus(VehicleStatus.AVAILABLE);
-            vehicle.setStatusNote(insuranceExpired
-                ? "Insurance expired on " + vehicle.getInsuranceExpiresOn() + " (vehicle remains blocked)"
-                : null);
+            if (insuranceExpired) {
+                vehicle.setStatusNote(vehicle.getInsuranceExpiresOn() == null
+                    ? "Insurance missing (vehicle remains blocked)"
+                    : "Insurance expired on " + vehicle.getInsuranceExpiresOn() + " (vehicle remains blocked)");
+            } else {
+                vehicle.setStatusNote(null);
+            }
         }
         vehicleRepository.save(vehicle);
 
@@ -282,11 +316,51 @@ public class BreakdownService {
             remainingReason = "INSURANCE_EXPIRED";
         }
 
-        // VehicleAvailableAgain carries no reason and fleet.breakdown has no note column, so keep the note in the log.
         log.info("Resolved breakdown no={} vehicle={} downtimeMin={} remainingBlock={} note={}",
             saved.getBreakdownNo(), vehicle.getCode(), downtimeMinutes, remainingReason,
-            FleetTimeUtils.blankToNull(request.note()));
+            saved.getResolveNote());
         return breakdownMapper.toResponse(saved, remainingReason != null, remainingReason);
+    }
+
+    /**
+     * F17: Allows OWNER and STAFF to correct a breakdown repair cost and publishes VehicleCostRecorded.
+     */
+    @Transactional
+    public BreakdownResponse updateRepairCost(UUID breakdownId, UpdateBreakdownRepairCostRequest request) {
+        Breakdown breakdown = findEntity(breakdownId);
+        if (!Objects.equals(breakdown.getVersion(), request.version())) {
+            throw new ConflictException("STALE_VERSION",
+                "Breakdown was modified by another user. Please refresh and retry.");
+        }
+        if (serviceRecordRepository.sumCostByBreakdownId(breakdownId).signum() > 0) {
+            throw new ConflictException("REPAIR_COST_ALREADY_RECORDED",
+                "The repair is already billed on a service record; correct the cost on that service record");
+        }
+
+        Vehicle vehicle = vehicleService.lockEntity(breakdown.getVehicleId());
+        Instant costAt = breakdown.getResolvedAt() != null ? breakdown.getResolvedAt() : breakdown.getReportedAt();
+        LocalDate costDate = FleetTimeUtils.toBusinessDate(costAt);
+        BigDecimal oldCost = breakdown.getRepairCost();
+        BigDecimal newCost = request.repairCost();
+
+        breakdown.setRepairCost(newCost);
+        if (request.note() != null) {
+            breakdown.setResolveNote(FleetTimeUtils.blankToNull(request.note()));
+        }
+        Breakdown saved = breakdownRepository.saveAndFlush(breakdown);
+
+        fleetCostService.recordCost(
+            vehicle,
+            FleetCostService.CATEGORY_SERVICE,
+            saved.getId(),
+            oldCost == null ? null : new FleetCostService.CostLine(costDate, oldCost),
+            newCost == null ? null : new FleetCostService.CostLine(costDate, newCost),
+            "Corrected breakdown repair cost for " + saved.getBreakdownNo() + " (" + vehicle.getCode() + ")",
+            currentUserProvider.currentEmailOrNull()
+        );
+        log.info("Updated repair cost for breakdown no={} vehicle={} {} -> {}",
+            saved.getBreakdownNo(), vehicle.getCode(), oldCost, newCost);
+        return toResponseWithBlockState(saved, vehicle);
     }
 
     @Transactional
@@ -375,5 +449,36 @@ public class BreakdownService {
     private Breakdown findEntity(UUID breakdownId) {
         return breakdownRepository.findById(breakdownId)
             .orElseThrow(() -> new ResourceNotFoundException("BREAKDOWN_NOT_FOUND", "Breakdown not found: " + breakdownId));
+    }
+
+    public static Instant defaultBlockedUntil(Instant reportedAt, LocalTime closeTime) {
+        LocalDate date = FleetTimeUtils.toBusinessDate(reportedAt);
+        LocalTime localTime = reportedAt.atZone(FleetTimeUtils.BUSINESS_ZONE).toLocalTime();
+        LocalDate blockDate = !localTime.isBefore(LocalTime.of(19, 0)) ? date.plusDays(1) : date;
+        return FleetTimeUtils.closingTimeOn(blockDate, closeTime);
+    }
+
+    private UUID verifyLessonForVehicle(UUID lessonId, UUID vehicleId) {
+        if (lessonId == null) {
+            return null;
+        }
+        Optional<VehicleUsageLog> usageOpt = usageLogRepository.findByLessonId(lessonId);
+        if (usageOpt.isEmpty()) {
+            log.warn("Ignoring unverified lessonId={} on breakdown report for vehicleId={}", lessonId, vehicleId);
+            return null;
+        }
+        if (!usageOpt.get().getVehicleId().equals(vehicleId)) {
+            throw new BadRequestException("LESSON_VEHICLE_MISMATCH",
+                "The specified lesson does not belong to this vehicle");
+        }
+        return lessonId;
+    }
+
+    private String currentJwtClaim(String claimName) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) {
+            return null;
+        }
+        return jwt.getClaimAsString(claimName);
     }
 }
