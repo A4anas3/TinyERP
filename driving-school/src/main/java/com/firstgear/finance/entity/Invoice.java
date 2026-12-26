@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -22,7 +23,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class Invoice extends BaseFinanceEntity {
+public class Invoice extends BaseEntity {
 
     @Column(name = "invoice_no", unique = true)
     private String invoiceNo;
@@ -102,8 +103,15 @@ public class Invoice extends BaseFinanceEntity {
     @Column(name = "cancel_reason")
     private String cancelReason;
 
-    @Column(name = "source_ref", nullable = false, unique = true)
+    @Column(name = "source_ref", nullable = false)
     private String sourceRef;
+
+    @Column(name = "replaces_invoice_id")
+    private UUID replacesInvoiceId;
+
+    @Builder.Default
+    @Column(name = "credited_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal creditedAmount = BigDecimal.ZERO;
 
     @Column(name = "pdf_path")
     private String pdfPath;

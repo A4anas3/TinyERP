@@ -6,7 +6,9 @@ import com.firstgear.finance.dto.response.ExpenseResponse;
 import com.firstgear.finance.entity.Expense;
 import com.firstgear.finance.entity.ExpenseCategory;
 import com.firstgear.finance.entity.ExpenseMode;
+import com.firstgear.finance.exception.FinanceBadRequestException;
 import com.firstgear.finance.exception.FinanceConflictException;
+import com.firstgear.finance.exception.FinanceForbiddenException;
 import com.firstgear.finance.exception.FinanceNotFoundException;
 import com.firstgear.finance.mapper.ExpenseMapper;
 import com.firstgear.finance.repository.ExpenseRepository;
@@ -37,6 +39,13 @@ public class ExpenseService {
     @Transactional
     public ExpenseResponse createExpense(CreateExpenseRequest request) {
         accessService.requireStaffOrOwner();
+        // M5: STAFF may never create SALARY expenses
+        if (request.category() == ExpenseCategory.SALARY && !accessService.isOwner()) {
+            throw new FinanceForbiddenException("Only OWNER may manage salary expenses");
+        }
+        // M17: require vehicleCode when vehicleId is provided
+        validateVehicleFields(request.vehicleId(), request.vehicleCode());
+
         BigDecimal amount = FinanceConstants.money(request.amount());
 
         Expense expense = Expense.builder()
@@ -45,7 +54,8 @@ public class ExpenseService {
                 .description(request.description())
                 .amount(amount)
                 .vehicleId(request.vehicleId())
-                .vehicleCode(request.vehicleCode())
+                .vehicleCode(request.vehicleCode() == null || request.vehicleCode().isBlank()
+                        ? null : request.vehicleCode().trim())
                 .mode(request.mode())
                 .billPath(request.billPath())
                 .build();
@@ -65,7 +75,14 @@ public class ExpenseService {
             Pageable pageable
     ) {
         accessService.requireStaffOrOwner();
-        Page<ExpenseResponse> page = expenseRepository.searchExpenses(category, vehicleId, from, to, pageable);
+        boolean includeSalary = accessService.isOwner();
+        // M5: even if STAFF explicitly filters category=SALARY, never return SALARY rows
+        if (!includeSalary && category == ExpenseCategory.SALARY) {
+            return new PageResponse<>(java.util.List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0, 0);
+        }
+        Page<ExpenseResponse> page = expenseRepository.searchExpenses(
+                includeSalary, category, vehicleId, from, to, pageable
+        );
         return new PageResponse<>(
                 page.getContent(),
                 page.getNumber(),
@@ -81,9 +98,27 @@ public class ExpenseService {
         Expense expense = expenseRepository.findById(id)
                 .orElseThrow(() -> new FinanceNotFoundException("Expense not found: " + id));
 
+        // M5: STAFF may never modify SALARY expenses (check BEFORE disclosing other conflicts)
+        if (!accessService.isOwner()
+                && (expense.getCategory() == ExpenseCategory.SALARY || request.category() == ExpenseCategory.SALARY)) {
+            throw new FinanceForbiddenException("Only OWNER may manage salary expenses");
+        }
+
+        // M5 / M12: refuse edits to system-generated rows that carry a source_ref
+        if (expense.getSourceRef() != null && !expense.getSourceRef().isBlank()) {
+            String message = expense.getSourceRef().startsWith("PAYROLL:")
+                    ? "This salary expense was generated from Payroll and cannot be edited here."
+                    : "This expense came from Fleet; correct it in Fleet.";
+            throw new FinanceConflictException("MANAGED_EXPENSE", message);
+        }
+
         if (!Objects.equals(expense.getVersion(), request.version())) {
             throw new FinanceConflictException("OPTIMISTIC_LOCK", "Expense was modified by another user. Please refresh.");
         }
+
+        UUID effectiveVehicleId = request.vehicleId() != null ? request.vehicleId() : expense.getVehicleId();
+        String effectiveVehicleCode = request.vehicleCode() != null ? request.vehicleCode() : expense.getVehicleCode();
+        validateVehicleFields(effectiveVehicleId, effectiveVehicleCode);
 
         LocalDate oldDate = expense.getExpenseOn();
         BigDecimal oldAmount = FinanceConstants.money(expense.getAmount());
@@ -104,7 +139,7 @@ public class ExpenseService {
             expense.setVehicleId(request.vehicleId());
         }
         if (request.vehicleCode() != null) {
-            expense.setVehicleCode(request.vehicleCode());
+            expense.setVehicleCode(request.vehicleCode().isBlank() ? null : request.vehicleCode().trim());
         }
         if (request.mode() != null) {
             expense.setMode(request.mode());
@@ -191,6 +226,12 @@ public class ExpenseService {
         expense = expenseRepository.saveAndFlush(expense);
         summaryService.recordExpenseDelta(paidOn, expense.getAmount());
         return expense;
+    }
+
+    private void validateVehicleFields(UUID vehicleId, String vehicleCode) {
+        if (vehicleId != null && (vehicleCode == null || vehicleCode.isBlank())) {
+            throw new FinanceBadRequestException("vehicleCode is required when vehicleId is provided");
+        }
     }
 
     private void applyExpenseSummaryAdjustment(

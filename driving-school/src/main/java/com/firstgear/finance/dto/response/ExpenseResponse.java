@@ -4,8 +4,8 @@ import com.firstgear.finance.entity.ExpenseCategory;
 import com.firstgear.finance.entity.ExpenseMode;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record ExpenseResponse(
@@ -20,6 +20,6 @@ public record ExpenseResponse(
         String sourceRef,
         String billPath,
         Long version,
-        OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        Instant createdAt,
+        Instant updatedAt
 ) {}

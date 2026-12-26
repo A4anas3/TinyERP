@@ -4,13 +4,20 @@ import com.firstgear.finance.dto.request.CreateReportShareRequest;
 import com.firstgear.finance.dto.response.DashboardResponse;
 import com.firstgear.finance.dto.response.ReportResponse;
 import com.firstgear.finance.dto.response.ReportShareCreatedResponse;
+import com.firstgear.finance.dto.response.ReportShareSummaryResponse;
 import com.firstgear.finance.dto.response.SharedReportResponse;
 import com.firstgear.finance.entity.ReportType;
+import com.firstgear.finance.exception.FinanceBadRequestException;
 import com.firstgear.finance.service.DashboardService;
+import com.firstgear.finance.service.FinanceAccessService;
 import com.firstgear.finance.service.ReportService;
 import com.firstgear.finance.service.ReportShareService;
+import com.firstgear.finance.service.SummaryReconciliationService;
+import com.firstgear.shared.dto.response.PageResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -41,6 +49,8 @@ public class DashboardAndReportController {
     private final DashboardService dashboardService;
     private final ReportService reportService;
     private final ReportShareService reportShareService;
+    private final SummaryReconciliationService reconciliationService;
+    private final FinanceAccessService accessService;
 
     @GetMapping("/dashboard")
     public DashboardResponse getDashboard(
@@ -86,6 +96,25 @@ public class DashboardAndReportController {
             }
             default -> ResponseEntity.ok(report);
         };
+    }
+
+    @PostMapping("/reports/reconcile")
+    public Map<String, Object> reconcileSummaries(
+            @RequestParam(defaultValue = "35") int days
+    ) {
+        accessService.requireOwner();
+        if (days < 1 || days > 3660) {
+            throw new FinanceBadRequestException("days must be between 1 and 3660");
+        }
+        int correctedDays = reconciliationService.reconcileLastNDays(days);
+        return Map.of("days", days, "correctedDays", correctedDays);
+    }
+
+    @GetMapping("/report-shares")
+    public PageResponse<ReportShareSummaryResponse> listReportShares(
+            @PageableDefault(size = 20) Pageable pageable
+    ) {
+        return reportShareService.listShares(pageable);
     }
 
     @PostMapping("/report-shares")

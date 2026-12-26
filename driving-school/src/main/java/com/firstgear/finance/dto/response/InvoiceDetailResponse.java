@@ -3,8 +3,8 @@ package com.firstgear.finance.dto.response;
 import com.firstgear.finance.entity.InvoiceStatus;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,11 +34,13 @@ public record InvoiceDetailResponse(
         InvoiceStatus status,
         String cancelReason,
         String sourceRef,
+        UUID replacesInvoiceId,
+        BigDecimal creditedAmount,
         String pdfPath,
         List<InvoiceLineResponse> lines,
         List<InvoiceLineResponse> governmentFeeLines,
         List<InstalmentResponse> instalments,
         Long version,
-        OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        Instant createdAt,
+        Instant updatedAt
 ) {}

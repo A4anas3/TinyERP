@@ -1,6 +1,7 @@
 package com.firstgear.finance.service;
 
 import com.firstgear.finance.entity.DailySummary;
+import com.firstgear.finance.repository.CreditNoteRepository;
 import com.firstgear.finance.repository.DailyCourseSummaryRepository;
 import com.firstgear.finance.repository.DailySummaryRepository;
 import com.firstgear.finance.repository.ExpenseRepository;
@@ -32,6 +33,7 @@ public class SummaryReconciliationService {
     private final DailyCourseSummaryRepository dailyCourseSummaryRepository;
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository invoiceLineRepository;
+    private final CreditNoteRepository creditNoteRepository;
     private final PaymentRepository paymentRepository;
     private final ExpenseRepository expenseRepository;
 
@@ -43,6 +45,11 @@ public class SummaryReconciliationService {
         Map<LocalDate, InvoiceRepository.DailyInvoiceAggregate> invoicesByDate = new HashMap<>();
         for (var row : invoiceRepository.aggregateDailyInvoices(fromDate, toDate)) {
             invoicesByDate.put(row.getSummary_on(), row);
+        }
+
+        Map<LocalDate, CreditNoteRepository.DailyCreditNoteAggregate> creditNotesByDate = new HashMap<>();
+        for (var row : creditNoteRepository.aggregateDailyCreditNotes(fromDate, toDate)) {
+            creditNotesByDate.put(row.getSummary_on(), row);
         }
 
         Map<LocalDate, PaymentRepository.DailyPaymentAggregate> paymentsByDate = new HashMap<>();
@@ -59,17 +66,21 @@ public class SummaryReconciliationService {
         for (LocalDate cursor = fromDate; !cursor.isAfter(toDate); cursor = cursor.plusDays(1)) {
             LocalDate day = cursor;
             var inv = invoicesByDate.get(day);
+            var cn = creditNotesByDate.get(day);
             var pay = paymentsByDate.get(day);
             var exp = expensesByDate.get(day);
 
             var existingOpt = dailySummaryRepository.findBySummaryOn(day);
-            if (existingOpt.isEmpty() && inv == null && pay == null && exp == null) {
+            if (existingOpt.isEmpty() && inv == null && cn == null && pay == null && exp == null) {
                 continue;
             }
 
-            BigDecimal expectedBilledNet = inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getBilled_net());
-            BigDecimal expectedGst = inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getGst_billed());
-            BigDecimal expectedGovFee = inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getGovernment_fees_billed());
+            BigDecimal expectedBilledNet = (inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getBilled_net()))
+                    .subtract(cn == null ? FinanceConstants.ZERO : FinanceConstants.money(cn.getTaxable_amount()));
+            BigDecimal expectedGst = (inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getGst_billed()))
+                    .subtract(cn == null ? FinanceConstants.ZERO : FinanceConstants.money(cn.getGst_amount()));
+            BigDecimal expectedGovFee = (inv == null ? FinanceConstants.ZERO : FinanceConstants.money(inv.getGovernment_fees_billed()))
+                    .subtract(cn == null ? FinanceConstants.ZERO : FinanceConstants.money(cn.getGovernment_fee_amount()));
             int expectedEnrolments = inv == null || inv.getEnrolments() == null ? 0 : inv.getEnrolments();
 
             BigDecimal expectedCash = pay == null ? FinanceConstants.ZERO : FinanceConstants.money(pay.getReceived_cash());

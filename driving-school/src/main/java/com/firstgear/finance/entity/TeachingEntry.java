@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -20,7 +21,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class TeachingEntry extends BaseFinanceEntity {
+public class TeachingEntry extends BaseEntity {
 
     @Column(name = "lesson_id", nullable = false, unique = true)
     private UUID lessonId;

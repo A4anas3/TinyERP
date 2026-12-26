@@ -85,6 +85,8 @@ public class InvoiceMapper {
                 invoice.getStatus(),
                 invoice.getCancelReason(),
                 invoice.getSourceRef(),
+                invoice.getReplacesInvoiceId(),
+                invoice.getCreditedAmount(),
                 invoice.getPdfPath(),
                 schoolLines,
                 governmentFeeLines,

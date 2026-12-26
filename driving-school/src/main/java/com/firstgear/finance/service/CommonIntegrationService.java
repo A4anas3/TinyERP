@@ -1,53 +1,52 @@
 package com.firstgear.finance.service;
 
+import com.firstgear.shared.entity.NotificationChannel;
+import com.firstgear.shared.entity.NotificationPriority;
+import com.firstgear.shared.service.NotificationService;
+import com.firstgear.shared.service.SettingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 /**
- * Adapter to the `common` schema (owned by shared/Foundation).
- * Reads runtime settings from `common.setting` and inserts outbox notifications
- * into `common.notification` inside the caller's transaction with dedupe protection.
+ * Adapter to shared/Foundation services (`SettingService` and `NotificationService`) (M28).
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class CommonIntegrationService {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final SettingService settingService;
+    private final NotificationService notificationService;
 
     public record SchoolDetails(String name, String address, String gstin) {}
 
     public record GstSettings(BigDecimal ratePercent, boolean priceIncludesGst) {}
 
     public String getSetting(String key, String defaultValue) {
-        List<String> values = jdbcTemplate.query(
-                "SELECT setting_value FROM common.setting WHERE setting_key = ?",
-                (rs, rowNum) -> rs.getString("setting_value"),
-                key
-        );
-        if (values.isEmpty() || values.getFirst() == null || values.getFirst().isBlank()) {
+        String value = settingService.getString(key, defaultValue);
+        if (value == null || value.isBlank()) {
             return defaultValue;
         }
-        return values.getFirst().trim();
+        return value.trim();
     }
 
     public GstSettings getGstSettings() {
         BigDecimal rate;
         try {
-            rate = new BigDecimal(getSetting("gst_rate_percent", "18"));
+            rate = settingService.getBigDecimal("gst_rate_percent", new BigDecimal("18"));
+            if (rate == null) {
+                rate = new BigDecimal("18");
+            }
         } catch (NumberFormatException ex) {
             log.warn("Invalid gst_rate_percent setting; defaulting to 18");
             rate = new BigDecimal("18");
         }
-        boolean includesGst = Boolean.parseBoolean(getSetting("price_includes_gst", "true"));
+        boolean includesGst = settingService.getBoolean("price_includes_gst", true);
         return new GstSettings(rate, includesGst);
     }
 
@@ -58,7 +57,7 @@ public class CommonIntegrationService {
         return new SchoolDetails(name, address.isBlank() ? null : address, gstin.isBlank() ? null : gstin);
     }
 
-    public void enqueueNotification(
+    public boolean enqueueNotification(
             String channel,
             String recipientRole,
             String recipientName,
@@ -73,23 +72,10 @@ public class CommonIntegrationService {
             String dedupeKey,
             Instant scheduledFor
     ) {
-        jdbcTemplate.update(
-                """
-                INSERT INTO common.notification (
-                    id, created_at, updated_at, created_by_email, version,
-                    channel, recipient_role, recipient_name, recipient_phone, recipient_email,
-                    template_code, title, body, priority,
-                    ref_type, ref_id, dedupe_key, scheduled_for, status, attempts
-                )
-                VALUES (
-                    gen_random_uuid(), now(), now(), 'system', 0,
-                    ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?, 'PENDING', 0
-                )
-                ON CONFLICT (dedupe_key) DO NOTHING
-                """,
-                channel,
+        NotificationChannel ch = parseChannel(channel);
+        NotificationPriority pr = parsePriority(priority);
+        NotificationService.EnqueueCommand cmd = new NotificationService.EnqueueCommand(
+                ch,
                 recipientRole,
                 recipientName,
                 recipientPhone,
@@ -97,11 +83,34 @@ public class CommonIntegrationService {
                 templateCode,
                 title,
                 body,
-                priority,
+                pr,
                 refType,
                 refId,
                 dedupeKey,
-                Timestamp.from(scheduledFor)
+                scheduledFor
         );
+        return notificationService.enqueue(cmd).isPresent();
+    }
+
+    private NotificationChannel parseChannel(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return NotificationChannel.WHATSAPP;
+        }
+        try {
+            return NotificationChannel.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return NotificationChannel.WHATSAPP;
+        }
+    }
+
+    private NotificationPriority parsePriority(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return NotificationPriority.NORMAL;
+        }
+        try {
+            return NotificationPriority.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return NotificationPriority.NORMAL;
+        }
     }
 }

@@ -45,19 +45,26 @@ public interface TeachingEntryRepository extends JpaRepository<TeachingEntry, UU
             """)
     List<TeachingEntry> findAnyByInstructorEmail(@Param("email") String email);
 
+    @Query("""
+            SELECT t FROM TeachingEntry t
+            WHERE t.taughtOn <= :monthEnd
+              AND t.payrollId IS NULL
+            ORDER BY t.taughtOn ASC, t.createdAt ASC
+            """)
+    List<TeachingEntry> findUnpaidUpTo(@Param("monthEnd") LocalDate monthEnd);
+
     @Modifying
     @Query("""
             UPDATE TeachingEntry t
             SET t.payrollId = :payrollId,
                 t.updatedAt = CURRENT_TIMESTAMP
             WHERE t.instructorId = :instructorId
-              AND t.taughtOn BETWEEN :fromDate AND :toDate
+              AND t.taughtOn <= :monthEnd
               AND t.payrollId IS NULL
             """)
-    int assignPayrollId(
+    int assignPayrollIdUpTo(
             @Param("instructorId") UUID instructorId,
-            @Param("fromDate") LocalDate fromDate,
-            @Param("toDate") LocalDate toDate,
+            @Param("monthEnd") LocalDate monthEnd,
             @Param("payrollId") UUID payrollId
     );
 

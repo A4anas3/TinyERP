@@ -23,9 +23,9 @@ public interface InvoiceLineRepository extends JpaRepository<InvoiceLine, UUID> 
     @Query(value = """
             SELECT l.issued_on AS summary_on,
                    COALESCE(l.course_code, 'GENERAL') AS course_code,
-                   COALESCE(MAX(l.course_name), COALESCE(l.course_code, 'General')) AS course_name,
+                   COALESCE(MAX(l.course_name), COALESCE(l.course_code, 'GENERAL')) AS course_name,
                    l.income_type AS income_type,
-                   COUNT(*) FILTER (WHERE l.income_type = 'COURSE_FEE')::int AS enrolments,
+                   COUNT(*) FILTER (WHERE l.income_type IN ('COURSE_FEE', 'REFRESHER'))::int AS enrolments,
                    COALESCE(SUM(CASE WHEN l.income_type = 'GOVERNMENT_FEE' THEN 0 ELSE l.taxable_amount END), 0) AS billed_net
             FROM finance.invoice_line l
             WHERE l.invoice_status NOT IN ('DRAFT', 'CANCELLED')
@@ -40,6 +40,8 @@ public interface InvoiceLineRepository extends JpaRepository<InvoiceLine, UUID> 
     @Query(value = """
             SELECT l.income_type AS income_type,
                    COALESCE(SUM(l.taxable_amount), 0) AS taxable_amount,
+                   COALESCE(SUM(l.cgst_amount), 0) AS cgst_amount,
+                   COALESCE(SUM(l.sgst_amount), 0) AS sgst_amount,
                    COALESCE(SUM(l.gst_amount), 0) AS gst_amount,
                    COALESCE(SUM(l.line_total), 0) AS line_total
             FROM finance.invoice_line l
@@ -65,6 +67,8 @@ public interface InvoiceLineRepository extends JpaRepository<InvoiceLine, UUID> 
     interface GstLineAggregate {
         String getIncome_type();
         BigDecimal getTaxable_amount();
+        BigDecimal getCgst_amount();
+        BigDecimal getSgst_amount();
         BigDecimal getGst_amount();
         BigDecimal getLine_total();
     }

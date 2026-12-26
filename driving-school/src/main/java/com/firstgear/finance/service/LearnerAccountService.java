@@ -1,25 +1,36 @@
 package com.firstgear.finance.service;
 
+import com.firstgear.finance.dto.request.SettleAccountRequest;
+import com.firstgear.finance.dto.response.CreditNoteResponse;
 import com.firstgear.finance.dto.response.DueResponse;
 import com.firstgear.finance.dto.response.InstalmentResponse;
 import com.firstgear.finance.dto.response.InvoiceSummaryResponse;
 import com.firstgear.finance.dto.response.MyAccountResponse;
 import com.firstgear.finance.dto.response.PaymentResponse;
+import com.firstgear.finance.dto.response.SettlementResponse;
+import com.firstgear.finance.entity.CreditNote;
 import com.firstgear.finance.entity.Instalment;
 import com.firstgear.finance.entity.InstalmentStatus;
+import com.firstgear.finance.entity.Invoice;
+import com.firstgear.finance.entity.InvoiceStatus;
 import com.firstgear.finance.entity.LearnerAccount;
+import com.firstgear.finance.exception.FinanceBadRequestException;
+import com.firstgear.finance.exception.FinanceConflictException;
 import com.firstgear.finance.exception.FinanceForbiddenException;
 import com.firstgear.finance.exception.FinanceNotFoundException;
 import com.firstgear.finance.mapper.InstalmentMapper;
 import com.firstgear.finance.mapper.LearnerAccountMapper;
 import com.firstgear.finance.mapper.PaymentMapper;
+import com.firstgear.finance.repository.CreditNoteRepository;
 import com.firstgear.finance.repository.InstalmentRepository;
+import com.firstgear.finance.repository.InvoiceLineRepository;
 import com.firstgear.finance.repository.InvoiceRepository;
 import com.firstgear.finance.repository.LearnerAccountRepository;
 import com.firstgear.finance.repository.PaymentRepository;
 import com.firstgear.shared.dto.response.PageResponse;
 import com.firstgear.shared.event.LearnerBalanceChanged;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,23 +39,32 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class LearnerAccountService {
 
     private static final List<InstalmentStatus> OPEN_INSTALMENTS =
             List.of(InstalmentStatus.PENDING, InstalmentStatus.PART_PAID);
+    private static final List<InvoiceStatus> ACTIVE_INVOICE_STATUSES =
+            List.of(InvoiceStatus.ISSUED, InvoiceStatus.PART_PAID, InvoiceStatus.PAID);
 
     private final LearnerAccountRepository learnerAccountRepository;
     private final InvoiceRepository invoiceRepository;
+    private final InvoiceLineRepository invoiceLineRepository;
     private final InstalmentRepository instalmentRepository;
     private final PaymentRepository paymentRepository;
+    private final CreditNoteRepository creditNoteRepository;
+    private final NumberSeriesService numberSeriesService;
+    private final SummaryService summaryService;
     private final LearnerAccountMapper learnerAccountMapper;
     private final InstalmentMapper instalmentMapper;
     private final PaymentMapper paymentMapper;
@@ -67,8 +87,8 @@ public class LearnerAccountService {
                     .learnerId(learnerId)
                     .learnerName(learnerName)
                     .learnerPhone(learnerPhone)
-                    .learnerEmail(learnerEmail == null ? null : learnerEmail.trim().toLowerCase())
-                    .parentEmail(parentEmail == null ? null : parentEmail.trim().toLowerCase())
+                    .learnerEmail(FinanceConstants.normalizeEmailOrNull(learnerEmail))
+                    .parentEmail(FinanceConstants.normalizeEmailOrNull(parentEmail))
                     .parentCanView(Boolean.TRUE.equals(parentCanView))
                     .courseName(courseName)
                     .totalBilled(FinanceConstants.ZERO)
@@ -88,12 +108,9 @@ public class LearnerAccountService {
             if (learnerPhone != null) {
                 account.setLearnerPhone(learnerPhone);
             }
-            if (learnerEmail != null) {
-                account.setLearnerEmail(learnerEmail.trim().toLowerCase());
-            }
-            if (parentEmail != null) {
-                account.setParentEmail(parentEmail.trim().toLowerCase());
-            }
+            // M23: copy empty/removed email values as NULL
+            account.setLearnerEmail(FinanceConstants.normalizeEmailOrNull(learnerEmail));
+            account.setParentEmail(FinanceConstants.normalizeEmailOrNull(parentEmail));
             if (parentCanView != null) {
                 account.setParentCanView(parentCanView);
             }
@@ -161,6 +178,170 @@ public class LearnerAccountService {
         return account;
     }
 
+    /**
+     * M8: Single SQL recalculation of overdue amounts and next due dates across all accounts.
+     */
+    @Transactional
+    public int recalculateOverdueAmounts(LocalDate today) {
+        int updated = learnerAccountRepository.recalculateAllOverdueAmounts(today);
+        log.info("Recalculated overdue amounts for {} learner account(s) as of {}", updated, today);
+        return updated;
+    }
+
+    /**
+     * M24 & M11: Settles a learner's account after course cancellation (OWNER only).
+     * Keeps the paid/used part, issues a credit note for the remaining due amount on each open invoice,
+     * cancels open instalments, sets due to 0, and clears needs_settlement.
+     */
+    @Transactional
+    public SettlementResponse settleAccount(UUID learnerId, SettleAccountRequest request) {
+        accessService.requireOwner();
+
+        LearnerAccount account = learnerAccountRepository.findByLearnerIdForUpdate(learnerId)
+                .orElseThrow(() -> new FinanceNotFoundException("Learner account not found for learner: " + learnerId));
+
+        List<Invoice> activeInvoices = invoiceRepository.findByLearnerIdAndStatusInForUpdate(
+                learnerId, ACTIVE_INVOICE_STATUSES
+        );
+
+        BigDecimal totalPaid = activeInvoices.stream()
+                .map(inv -> FinanceConstants.money(inv.getPaidAmount()))
+                .reduce(FinanceConstants.ZERO, BigDecimal::add);
+
+        BigDecimal keepAmount = (request != null && request.keepAmount() != null)
+                ? FinanceConstants.money(request.keepAmount())
+                : totalPaid;
+
+        if (keepAmount.signum() < 0) {
+            throw new FinanceBadRequestException("keepAmount cannot be negative");
+        }
+        if (keepAmount.compareTo(totalPaid) < 0) {
+            BigDecimal excess = totalPaid.subtract(keepAmount);
+            throw new FinanceConflictException(
+                    "REFUND_REQUIRED",
+                    "Learner has paid Rs. " + totalPaid.toPlainString()
+                            + ", which exceeds keepAmount Rs. " + keepAmount.toPlainString()
+                            + ". Refund Rs. " + excess.toPlainString() + " first before settling."
+            );
+        }
+        if (keepAmount.compareTo(totalPaid) > 0) {
+            BigDecimal shortfall = keepAmount.subtract(totalPaid);
+            throw new FinanceConflictException(
+                    "PAYMENT_SHORTFALL",
+                    "Cannot settle with due = 0 when keepAmount Rs. " + keepAmount.toPlainString()
+                            + " exceeds totalPaid Rs. " + totalPaid.toPlainString()
+                            + ". Collect Rs. " + shortfall.toPlainString() + " or lower keepAmount."
+            );
+        }
+
+        String reason = (request != null && request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Course cancellation settlement";
+        LocalDate today = FinanceConstants.todayIst();
+        String actor = accessService.emailLower();
+
+        List<CreditNoteResponse> issuedNotes = new ArrayList<>();
+        BigDecimal totalCredited = FinanceConstants.ZERO;
+
+        for (Invoice invoice : activeInvoices) {
+            BigDecimal openDue = FinanceConstants.money(invoice.getDueAmount());
+            if (openDue.signum() > 0) {
+                BigDecimal grandTotal = FinanceConstants.money(invoice.getGrandTotal());
+                BigDecimal govPart = FinanceConstants.ZERO;
+                BigDecimal schoolPart = openDue;
+                BigDecimal taxablePart = FinanceConstants.ZERO;
+                BigDecimal cgstPart = FinanceConstants.ZERO;
+                BigDecimal sgstPart = FinanceConstants.ZERO;
+
+                if (grandTotal.signum() > 0 && invoice.getGovernmentFeeTotal().signum() > 0) {
+                    govPart = invoice.getGovernmentFeeTotal().multiply(openDue)
+                            .divide(grandTotal, 2, RoundingMode.HALF_UP)
+                            .min(openDue);
+                    schoolPart = openDue.subtract(govPart);
+                }
+
+                BigDecimal schoolTotal = FinanceConstants.money(invoice.getSchoolFeeTotal());
+                if (schoolTotal.signum() > 0 && schoolPart.signum() > 0) {
+                    BigDecimal totalGstOnInv = FinanceConstants.money(invoice.getCgstAmount())
+                            .add(FinanceConstants.money(invoice.getSgstAmount()));
+                    cgstPart = invoice.getCgstAmount().multiply(schoolPart)
+                            .divide(schoolTotal, 2, RoundingMode.HALF_UP);
+                    sgstPart = invoice.getSgstAmount().multiply(schoolPart)
+                            .divide(schoolTotal, 2, RoundingMode.HALF_UP);
+                    BigDecimal gstPart = cgstPart.add(sgstPart);
+                    if (gstPart.compareTo(totalGstOnInv) > 0) {
+                        gstPart = totalGstOnInv;
+                        cgstPart = gstPart.divide(FinanceConstants.TWO, 2, RoundingMode.HALF_UP);
+                        sgstPart = gstPart.subtract(cgstPart);
+                    }
+                    taxablePart = schoolPart.subtract(gstPart).max(FinanceConstants.ZERO);
+                }
+
+                String creditNoteNo = numberSeriesService.nextCreditNoteNo(today);
+                CreditNote note = CreditNote.builder()
+                        .creditNoteNo(creditNoteNo)
+                        .learnerId(learnerId)
+                        .invoiceId(invoice.getId())
+                        .invoiceNo(invoice.getInvoiceNo())
+                        .issuedOn(today)
+                        .amount(openDue)
+                        .taxableAmount(taxablePart)
+                        .cgstAmount(cgstPart)
+                        .sgstAmount(sgstPart)
+                        .governmentFeeAmount(govPart)
+                        .reason(reason)
+                        .build();
+                note.setCreatedByEmail(actor);
+                note = creditNoteRepository.saveAndFlush(note);
+
+                invoice.setCreditedAmount(FinanceConstants.money(invoice.getCreditedAmount()).add(openDue));
+                invoice.setDueAmount(FinanceConstants.ZERO);
+                // Keep status PAID (even if paidAmount == 0) so original invoice + credit note reconcile cleanly
+                // without double-subtracting in SummaryReconciliationService.
+                invoice.setStatus(InvoiceStatus.PAID);
+                invoiceLineRepository.updateStatusByInvoiceId(invoice.getId(), InvoiceStatus.PAID);
+                invoiceRepository.saveAndFlush(invoice);
+
+                // Reflect credit note in daily_summary on settlement date
+                summaryService.recordInvoiceCancelled(
+                        today,
+                        false,
+                        taxablePart,
+                        cgstPart.add(sgstPart),
+                        govPart
+                );
+
+                issuedNotes.add(toCreditNoteResponse(note));
+                totalCredited = totalCredited.add(openDue);
+            }
+
+            instalmentRepository.cancelAllOpenByInvoiceId(invoice.getId());
+        }
+
+        account.setNeedsSettlement(Boolean.FALSE);
+        learnerAccountRepository.saveAndFlush(account);
+
+        LearnerAccount refreshed = refreshBalancesAndPublish(learnerId, null);
+
+        return new SettlementResponse(
+                learnerId,
+                keepAmount,
+                totalCredited,
+                issuedNotes,
+                refreshed.getTotalDue(),
+                Boolean.TRUE.equals(refreshed.getNeedsSettlement())
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<CreditNoteResponse> getCreditNotes(UUID learnerId) {
+        verifyCanViewLearner(learnerId);
+        return creditNoteRepository.findByLearnerIdOrderByIssuedOnDescCreatedAtDesc(learnerId)
+                .stream()
+                .map(this::toCreditNoteResponse)
+                .toList();
+    }
+
     @Transactional
     public void updateContactCopies(
             UUID learnerId,
@@ -174,25 +355,20 @@ public class LearnerAccountService {
             if (learnerName != null && !learnerName.isBlank()) {
                 account.setLearnerName(learnerName);
             }
-            if (learnerPhone != null) {
-                account.setLearnerPhone(learnerPhone);
-            }
-            if (learnerEmail != null) {
-                account.setLearnerEmail(learnerEmail.trim().toLowerCase());
-            }
-            if (parentEmail != null) {
-                account.setParentEmail(parentEmail.trim().toLowerCase());
-            }
+            account.setLearnerPhone(learnerPhone);
+            // M23: copy empty/removed email values as NULL so old email immediately loses access
+            account.setLearnerEmail(FinanceConstants.normalizeEmailOrNull(learnerEmail));
+            account.setParentEmail(FinanceConstants.normalizeEmailOrNull(parentEmail));
             if (parentCanView != null) {
                 account.setParentCanView(parentCanView);
             }
-            learnerAccountRepository.save(account);
+            learnerAccountRepository.saveAndFlush(account);
         });
 
         // Update live copies on open instalments ONLY. Never modifies invoices or receipts.
         instalmentRepository.updateContactOnOpenInstalments(
                 learnerId,
-                learnerName,
+                (learnerName == null || learnerName.isBlank()) ? null : learnerName,
                 learnerPhone,
                 OPEN_INSTALMENTS
         );
@@ -216,7 +392,8 @@ public class LearnerAccountService {
     @Transactional(readOnly = true)
     public PageResponse<DueResponse> getDues(String query, Pageable pageable) {
         accessService.requireStaffOrOwner();
-        String pattern = (query == null || query.isBlank()) ? "%" : "%" + query.trim().toLowerCase() + "%";
+        // L38: escape %, _, and \ in search query
+        String pattern = FinanceConstants.likePattern(query);
         Page<DueResponse> page = learnerAccountRepository.findDues(pattern, pageable);
         return new PageResponse<>(
                 page.getContent(),
@@ -302,5 +479,23 @@ public class LearnerAccountService {
                 .toList();
 
         return learnerAccountMapper.toMyAccountResponse(account, invoices, openInstalments, recentPayments);
+    }
+
+    private CreditNoteResponse toCreditNoteResponse(CreditNote note) {
+        return new CreditNoteResponse(
+                note.getId(),
+                note.getCreditNoteNo(),
+                note.getLearnerId(),
+                note.getInvoiceId(),
+                note.getInvoiceNo(),
+                note.getIssuedOn(),
+                note.getAmount(),
+                note.getTaxableAmount(),
+                note.getCgstAmount(),
+                note.getSgstAmount(),
+                note.getGovernmentFeeAmount(),
+                note.getReason(),
+                note.getCreatedAt()
+        );
     }
 }
