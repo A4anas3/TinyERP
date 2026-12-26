@@ -100,9 +100,8 @@ public class PayrollService {
         LocalDate monthStart = FinanceConstants.firstDayOfMonth(request.month());
         LocalDate monthEnd = monthStart.plusMonths(1).minusDays(1);
 
-        List<TeachingEntry> entries = teachingEntryRepository.findByTaughtOnBetweenOrderByTaughtOnAsc(
-                monthStart, monthEnd
-        );
+        // M6: include every unpaid entry up to end of the month, not only entries dated in this month
+        List<TeachingEntry> entries = teachingEntryRepository.findUnpaidUpTo(monthEnd);
 
         Map<UUID, List<TeachingEntry>> byInstructor = new LinkedHashMap<>();
         for (TeachingEntry entry : entries) {
@@ -194,6 +193,10 @@ public class PayrollService {
 
         payroll.setStatus(PayrollStatus.APPROVED);
         payroll = payrollRepository.saveAndFlush(payroll);
+
+        // M7: lock unpaid entries up to end of this payroll month to this payroll on approval
+        LocalDate monthEnd = payroll.getMonth().plusMonths(1).minusDays(1);
+        teachingEntryRepository.assignPayrollIdUpTo(payroll.getInstructorId(), monthEnd, payroll.getId());
         return payrollMapper.toResponse(payroll);
     }
 
@@ -216,10 +219,7 @@ public class PayrollService {
         payroll.setPaymentRef(request.paymentRef() == null ? null : request.paymentRef().trim());
         payroll = payrollRepository.saveAndFlush(payroll);
 
-        // Mark all teaching entries in that month as paid under this payroll
-        LocalDate monthStart = payroll.getMonth();
-        LocalDate monthEnd = monthStart.plusMonths(1).minusDays(1);
-        teachingEntryRepository.assignPayrollId(payroll.getInstructorId(), monthStart, monthEnd, payroll.getId());
+        // M7: entries were already linked on approve; do NOT touch entries added after approval.
 
         // Create SALARY expense automatically
         expenseService.createSalaryExpense(

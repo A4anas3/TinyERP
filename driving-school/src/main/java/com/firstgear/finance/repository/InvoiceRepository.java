@@ -22,9 +22,20 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     @Query("SELECT i FROM Invoice i WHERE i.id = :id")
     Optional<Invoice> findByIdForUpdate(@Param("id") UUID id);
 
-    Optional<Invoice> findBySourceRef(String sourceRef);
+    @Query("SELECT i FROM Invoice i WHERE i.sourceRef = :sourceRef AND i.status <> com.firstgear.finance.entity.InvoiceStatus.CANCELLED")
+    Optional<Invoice> findActiveBySourceRef(@Param("sourceRef") String sourceRef);
 
-    boolean existsBySourceRef(String sourceRef);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT i FROM Invoice i
+            WHERE i.learnerId = :learnerId
+              AND i.status IN :statuses
+            ORDER BY i.issuedOn ASC, i.createdAt ASC
+            """)
+    List<Invoice> findByLearnerIdAndStatusInForUpdate(
+            @Param("learnerId") UUID learnerId,
+            @Param("statuses") List<InvoiceStatus> statuses
+    );
 
     List<Invoice> findByLearnerIdOrderByIssuedOnDescCreatedAtDesc(UUID learnerId);
 
@@ -51,8 +62,8 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
               AND (:learnerId IS NULL OR i.learnerId = :learnerId)
               AND i.issuedOn >= COALESCE(:fromDate, i.issuedOn)
               AND i.issuedOn <= COALESCE(:toDate, i.issuedOn)
-              AND (LOWER(COALESCE(i.invoiceNo, '')) LIKE :pattern
-                   OR LOWER(i.learnerName) LIKE :pattern)
+              AND (LOWER(COALESCE(i.invoiceNo, '')) LIKE :pattern ESCAPE '\\'
+                   OR LOWER(i.learnerName) LIKE :pattern ESCAPE '\\')
             """)
     Page<InvoiceSummaryResponse> searchSummaries(
             @Param("status") InvoiceStatus status,
@@ -92,7 +103,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     );
 
     @Query("""
-            SELECT COALESCE(SUM(i.grandTotal), 0), COALESCE(SUM(i.paidAmount), 0), COALESCE(SUM(i.dueAmount), 0)
+            SELECT COALESCE(SUM(i.grandTotal - i.creditedAmount), 0), COALESCE(SUM(i.paidAmount), 0), COALESCE(SUM(i.dueAmount), 0)
             FROM Invoice i
             WHERE i.learnerId = :learnerId
               AND i.status <> com.firstgear.finance.entity.InvoiceStatus.CANCELLED

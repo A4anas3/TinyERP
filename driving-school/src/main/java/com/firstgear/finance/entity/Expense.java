@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -22,7 +23,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class Expense extends BaseFinanceEntity {
+public class Expense extends BaseEntity {
 
     @Column(name = "expense_on", nullable = false)
     private LocalDate expenseOn;

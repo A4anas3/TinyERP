@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -21,7 +22,7 @@ import java.time.OffsetDateTime;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class ReportShare extends BaseFinanceEntity {
+public class ReportShare extends BaseEntity {
 
     @Column(name = "title", nullable = false)
     private String title;

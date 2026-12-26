@@ -5,6 +5,7 @@ import com.firstgear.finance.dto.response.ReportResponse;
 import com.firstgear.finance.entity.DailyCourseSummary;
 import com.firstgear.finance.entity.DailySummary;
 import com.firstgear.finance.entity.Expense;
+import com.firstgear.finance.entity.LearnerAccount;
 import com.firstgear.finance.entity.Payroll;
 import com.firstgear.finance.entity.ReportType;
 import com.firstgear.finance.exception.FinanceBadRequestException;
@@ -216,27 +217,30 @@ public class ReportService {
     private ReportResponse buildGstReport(LocalDate from, LocalDate to) {
         var rowsAgg = invoiceLineRepository.aggregateByIncomeTypeForGst(from, to);
         BigDecimal schoolTaxable = FinanceConstants.ZERO;
+        BigDecimal totalCgst = FinanceConstants.ZERO;
+        BigDecimal totalSgst = FinanceConstants.ZERO;
         BigDecimal totalGst = FinanceConstants.ZERO;
         BigDecimal govTotal = FinanceConstants.ZERO;
 
         List<List<String>> rows = new ArrayList<>();
         for (var r : rowsAgg) {
             BigDecimal tax = FinanceConstants.money(r.getTaxable_amount());
+            BigDecimal cgst = FinanceConstants.money(r.getCgst_amount());
+            BigDecimal sgst = FinanceConstants.money(r.getSgst_amount());
             BigDecimal gst = FinanceConstants.money(r.getGst_amount());
             BigDecimal lineTot = FinanceConstants.money(r.getLine_total());
             if ("GOVERNMENT_FEE".equals(r.getIncome_type())) {
                 govTotal = govTotal.add(lineTot);
             } else {
+                // M32: sum saved line-level CGST and SGST directly
                 schoolTaxable = schoolTaxable.add(tax);
+                totalCgst = totalCgst.add(cgst);
+                totalSgst = totalSgst.add(sgst);
                 totalGst = totalGst.add(gst);
             }
-            BigDecimal cgst = gst.divide(FinanceConstants.TWO, 2, RoundingMode.HALF_UP);
-            BigDecimal sgst = gst.subtract(cgst);
             rows.add(List.of(r.getIncome_type(), tax.toPlainString(), cgst.toPlainString(),
                     sgst.toPlainString(), gst.toPlainString(), lineTot.toPlainString()));
         }
-        BigDecimal totalCgst = totalGst.divide(FinanceConstants.TWO, 2, RoundingMode.HALF_UP);
-        BigDecimal totalSgst = totalGst.subtract(totalCgst);
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("taxableSchoolIncome", schoolTaxable);
@@ -299,6 +303,7 @@ public class ReportService {
             totalNet = totalNet.add(FinanceConstants.money(p.getNetAmount()));
             rows.add(List.of(
                     p.getMonth().toString(),
+                    p.getInstructorName() == null ? "" : p.getInstructorName(),
                     String.valueOf(p.getLessonsCount()),
                     String.valueOf(p.getTotalMinutes()),
                     p.getGrossAmount().toPlainString(),
@@ -313,21 +318,36 @@ public class ReportService {
         summary.put("totalNet", totalNet);
         summary.put("recordsCount", payrolls.size());
         return new ReportResponse(ReportType.PAYROLL.name(), "Payroll Summary Report", from, to, nowUtc(),
-                summary, List.of("Month", "Lessons", "Minutes", "Gross", "Additions", "Deductions", "Net", "Status"), rows);
+                summary, List.of("Month", "Instructor", "Lessons", "Minutes", "Gross", "Additions", "Deductions", "Net", "Status"), rows);
     }
 
     private ReportResponse buildDuesAggregateReport(LocalDate from, LocalDate to) {
         BigDecimal totalDue = FinanceConstants.money(learnerAccountRepository.sumTotalDue());
         BigDecimal overdue = FinanceConstants.money(learnerAccountRepository.sumOverdueAmount());
+        List<LearnerAccount> dueAccounts = learnerAccountRepository.findAllWithPositiveDue();
+
+        // M20: include learner names in the OWNER report; buildShareableSnapshot strips rows/columns for DUES
+        List<List<String>> rows = new ArrayList<>();
+        for (LearnerAccount a : dueAccounts) {
+            rows.add(List.of(
+                    a.getLearnerName() == null ? "" : a.getLearnerName(),
+                    a.getLearnerPhone() == null ? "" : a.getLearnerPhone(),
+                    a.getCourseName() == null ? "" : a.getCourseName(),
+                    FinanceConstants.money(a.getTotalBilled()).toPlainString(),
+                    FinanceConstants.money(a.getTotalPaid()).toPlainString(),
+                    FinanceConstants.money(a.getTotalDue()).toPlainString(),
+                    FinanceConstants.money(a.getOverdueAmount()).toPlainString(),
+                    a.getNextDueOn() == null ? "" : a.getNextDueOn().toString()
+            ));
+        }
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("totalDue", totalDue);
         summary.put("overdueAmount", overdue);
-        List<List<String>> rows = List.of(
-                List.of("Total Due", totalDue.toPlainString()),
-                List.of("Overdue Amount", overdue.toPlainString())
-        );
-        return new ReportResponse(ReportType.DUES.name(), "Dues Summary (Aggregate)", from, to, nowUtc(),
-                summary, List.of("Metric", "Amount"), rows);
+        summary.put("learnersWithDueCount", dueAccounts.size());
+        return new ReportResponse(ReportType.DUES.name(), "Dues Report", from, to, nowUtc(),
+                summary,
+                List.of("Learner Name", "Phone", "Course", "Total Billed", "Total Paid", "Total Due", "Overdue", "Next Due"),
+                rows);
     }
 
     private BigDecimal pct(int num, int den) {

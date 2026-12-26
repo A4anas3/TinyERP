@@ -2,30 +2,32 @@
 
 Complete backend implementation of **Prompt 4: Finance and Reports module** for **FirstGear Driving School, Pune**, inside the `finance` PostgreSQL schema (`V5__finance.sql`).
 
-> **Note:** Per hackathon instructions, no tests or builds were executed in this workspace. This README documents every file, table, endpoint, event contract, integration assumption, and verification checklist so the integrator and tester can wire and verify everything directly.
+> **Status:** Updated by WP4 (all WP4 flaws fixed and covered by integration tests in `src/test/java/com/firstgear/finance/`).
 
 ---
 
 ## 1. What Was Built
 
-- **GST Billing & Numbering:** Sequential gapless invoice (`FG/YYYY-YY/XXXX`) and receipt (`RCP/YYYY-YY/XXXX`) numbering per Indian financial year (April–March) with `PESSIMISTIC_WRITE` row locking in `finance.number_series`. Exact paise-level GST calculation (inclusive or exclusive via `common.setting`), CGST/SGST equal split guaranteeing `taxable + cgst + sgst == lineTotal`. Separate `LICENCE_SERVICE` and `COURSE_FEE` lines (discounts deducted from course fee). Separate non-GST `GOVERNMENT_FEE` lines never counted as school income. Issued invoices are immutable (cancel with reason only after full refund).
-- **Instalments & Payments:** Default 50/50 split on enrolment (`On joining`, `Before test`), editable before first payment. Part payments allowed; overpayment rejected; oldest instalment settled first. Idempotent via `request_key`. Concurrent payments serialized via `PESSIMISTIC_WRITE` lock on `finance.invoice` and `finance.learner_account`. Refunds are always new `REFUND` rows (OWNER only); payments are never deleted.
-- **Learner Accounts & Dues:** Denormalized single-table `finance.learner_account` answering "who owes us?" (`GET /api/v1/dues`), learner self-service (`GET /api/v1/me/account`), and parent read-only view gated by `parent_can_view` (`GET /api/v1/me/children/{learnerId}/account`). Publishes `LearnerBalanceChanged` on every invoice issue, cancel, payment, or refund.
-- **Expenses:** Manual staff expense CRUD (`POST/GET/PATCH /api/v1/expenses`) with optimistic locking (`version`), automatic `SALARY` expense creation when payroll is paid, and idempotent upsert/correction from Fleet's `VehicleCostRecorded` event using `source_ref`.
-- **Instructor Teaching Entries & Payroll:** `LessonClosed` creates an immutable-rate snapshot row in `finance.teaching_entry` (`minutes / 60 * hourly_rate`). OWNER generates monthly `DRAFT` payrolls, applies adjustments (note required), approves, and marks paid (which links `teaching_entry.payroll_id` and creates a `SALARY` expense). Instructors see only their own hours/pay via `GET /api/v1/me/earnings?month=`.
-- **Dashboard, Reports & Sharing:** Single-call OWNER dashboard (`GET /api/v1/dashboard`) with zero cross-table joins, clearly separating **billed ("earned")** and **received ("cash in")**. Reports (`GET /api/v1/reports/{type}?from=&to=&format=`) support `json`, `csv`, `xlsx` (pure-Java OOXML writer), and `pdf` (pure-Java PDF 1.4 writer). Read-only share links (`POST /api/v1/report-shares`, `DELETE /api/v1/report-shares/{id}`, public `GET /api/v1/shared-reports/{token}`) store only the SHA-256 hash of the token, default to 7 days expiry, and contain aggregate figures only (no PII).
-- **Atomic Summaries, Nightly Reconciliation & Reminders:** `daily_summary` and `daily_course_summary` update atomically in the originating transaction (`INSERT ... ON CONFLICT DO UPDATE`). `FinanceScheduler` runs daily dues reminders at **08:30 IST** (3 days before, on due date, weekly overdue; plus helper `DueReminderService.scheduleTestDueReminder` for 7 days before a booked driving test) and reconciles the last **35 days** of money figures nightly at **02:00 IST**.
+- **GST Billing & Numbering:** Sequential gapless invoice (`FG/YYYY-YY/XXXX`), receipt (`RCP/YYYY-YY/XXXX`), and credit note (`CN/YYYY-YY/XXXX`) numbering per Indian financial year (April–March) with `PESSIMISTIC_WRITE` row locking in `finance.number_series`. Exact paise-level GST calculation (inclusive or exclusive via `common.setting`), computed **once** on the taxable bill total and allocated across lines with the last line taking rounding remainders (M1, M2, M32). For ₹10,500 inclusive @ 18%: taxable **8,898.31**, GST **1,601.69** (CGST **800.85**, SGST **800.84**). Separate `LICENCE_SERVICE` and `COURSE_FEE` / `REFRESHER` lines (discounts deducted from course fee first, then licence service — M3). A 100% discount (₹0 bill) is marked `PAID` immediately (M30). Separate non-GST `GOVERNMENT_FEE` lines never counted as school income. Extra-lesson and government-fee bills use today's IST date with the lesson/payment date in the line description (M27). Cancelled invoices can be reissued with a new number and `replaces_invoice_id` link (M4, DB4).
+- **Instalments, Payments & Settlement:** Default 50/50 split on enrolment (`On joining`, `Before test`), editable before first payment. Part payments allowed; overpayment rejected; oldest instalment settled first. Payments lock the invoice **before** checking idempotency (M21), reject reusing `requestKey` for a different bill/amount/type with 409 `REQUEST_KEY_CONFLICT` (M25), refuse future `paidAt` (400), and limit STAFF backdating to 7 days (403) while OWNER may record any past date (M26). Refunds are always new `REFUND` rows (OWNER only); payments are never deleted. Cancelled courses can be settled via `POST /api/v1/accounts/{learnerId}/settle` (OWNER), which issues a credit note for the unpaid balance, cancels open instalments, sets due to 0, and clears `needs_settlement` (M24, M11).
+- **Learner Accounts & Dues:** Denormalized single-table `finance.learner_account` answering "who owes us?" (`GET /api/v1/dues`), learner self-service (`GET /api/v1/me/account`), and parent read-only view gated by `parent_can_view` (`GET /api/v1/me/children/{learnerId}/account`). Publishes `LearnerBalanceChanged` on every invoice issue, cancel, reissue, payment, refund, or settlement. Contact updates copy cleared/empty emails as `NULL` so old emails immediately lose access; `lower(learner_email)` is uniquely indexed (M23). Overdue amounts are recalculated nightly at **00:10 IST** in one SQL update (M8).
+- **Expenses:** Manual staff expense CRUD (`POST/GET/PATCH /api/v1/expenses`) with optimistic locking (`version`), automatic `SALARY` expense creation when payroll is paid, and idempotent upsert/correction from Fleet's `VehicleCostRecorded` event using `source_ref`. `SALARY` expenses are hidden from STAFF in queries and blocked with 403 on create/update (M5). Any expense carrying a `source_ref` (Fleet or Payroll) is refused on edit with 409 for everyone (M12). `vehicleCode` is required when `vehicleId` is provided (M17).
+- **Instructor Teaching Entries & Payroll:** `LessonClosed` is deduplicated in `finance.processed_lesson` so repeated events never double-count daily lesson stats (M33), creates an immutable-rate snapshot row in `finance.teaching_entry` (`minutes / 60 * hourly_rate`), and skips invoice creation for free trial lessons (`learnerId == null` or charge 0 — M15, Decision 3). OWNER generates monthly `DRAFT` payrolls including **all unpaid entries up to month end** (M6), applies adjustments (note required), approves (**linking `teaching_entry.payroll_id` on approval so late lessons wait for next month** — M7), and marks paid (creating a `SALARY` expense). Accepts `YYYY-MM` and `YYYY-MM-DD` for `month` (M18). Instructors see only their own hours/pay via `GET /api/v1/me/earnings?month=`.
+- **Dashboard, Reports & Sharing:** Single-call OWNER dashboard (`GET /api/v1/dashboard`) with zero cross-table joins, clearly separating **billed ("earned")** and **received ("cash in")**. Reports (`GET /api/v1/reports/{type}?from=&to=&format=`) support `json`, `csv`, `xlsx`, and `pdf`. Owner `PAYROLL` and `DUES` reports include instructor/learner names; shared report snapshots omit row details for PII-bearing types (M20). `GET /api/v1/report-shares` lists shares without token hashes (M19). `POST /api/v1/reports/reconcile?days=35` lets OWNER trigger reconciliation manually (M34).
+- **Atomic Summaries, Nightly Reconciliation & Reminders:** `daily_summary` and `daily_course_summary` update atomically in the originating transaction (`INSERT ... ON CONFLICT DO UPDATE`). `REFRESHER` enrolments are counted as enrolments in `daily_course_summary` and `INCOME_BY_COURSE` (M16). `CommonIntegrationService` delegates to shared `SettingService` and `NotificationService` (M28). `FinanceScheduler` runs overdue recalculation at **00:10 IST** (M8), reconciles the last **35 days** of **money totals only** (not enquiries, lessons, breakdowns, or RTO tests — M34) at **02:00 IST** (accounting for credit notes), and queues daily dues reminders at **08:30 IST** using a single joined paged query skipping `needs_settlement = true` accounts and catching up missed days (M9, M29). Unused `DueReminderService.scheduleTestDueReminder` was removed (M10, M31).
+- **Shared Conventions:** All entities extend `com.firstgear.shared.entity.BaseEntity` (S23), business dates use `com.firstgear.shared.util.BusinessTime`, and LIKE searches escape `\`, `%`, and `_` (L38).
 
 ---
 
 ## 2. File Inventory & Purpose
 
-### Database Migration
-- `driving-school/src/main/resources/db/migration/V5__finance.sql` — Creates all 12 tables in schema `finance`, all CHECK/UNIQUE constraints, FKs (same schema only), indexes (including partial unique/filter indexes), and seeds `finance.number_series` for FY `2026-27`.
+### Database Migrations
+- `driving-school/src/main/resources/db/migration/V5__finance.sql` — Base 12 tables in schema `finance` (do not edit).
+- `driving-school/src/main/resources/db/migration/V10__finance_fixes.sql` — WP4 fixes: `replaces_invoice_id`, `credited_amount`, partial unique `source_ref` (where `status <> 'CANCELLED'`), line-level `cgst_amount`/`sgst_amount`, `finance.credit_note` + `CREDIT_NOTE:2026-27` series, `finance.processed_lesson`, and unique partial index on `lower(learner_email)`.
 
 ### Entities & Enums (`com.firstgear.finance.entity`)
-- `BaseFinanceEntity.java` — `@MappedSuperclass` with `id`, `created_at`, `updated_at`, `created_by_email`, `version` (`@Version`).
-- `Invoice.java`, `InvoiceLine.java`, `Instalment.java`, `Payment.java`, `LearnerAccount.java`, `Expense.java`, `TeachingEntry.java`, `Payroll.java`, `DailySummary.java`, `DailyCourseSummary.java`, `ReportShare.java`, `NumberSeries.java` — Plain `UUID` columns only (NO JPA relationship annotations, NO `@Data`).
+- All entities extend `com.firstgear.shared.entity.BaseEntity` (`BaseFinanceEntity` removed — S23).
+- `Invoice.java`, `InvoiceLine.java`, `Instalment.java`, `Payment.java`, `LearnerAccount.java`, `Expense.java`, `TeachingEntry.java`, `Payroll.java`, `DailySummary.java`, `DailyCourseSummary.java`, `ReportShare.java`, `NumberSeries.java`, `CreditNote.java` — Plain `UUID` columns only (NO JPA relationship annotations, NO `@Data`).
 - `InvoiceStatus.java`, `IncomeType.java`, `InstalmentStatus.java`, `PaymentEntryType.java`, `PaymentMode.java`, `ExpenseCategory.java`, `ExpenseMode.java`, `PayrollStatus.java`, `ReportType.java` — Java enums matching DB CHECK constraints.
 
 ### Repositories (`com.firstgear.finance.repository`)
@@ -121,25 +123,30 @@ Complete backend implementation of **Prompt 4: Finance and Reports module** for 
 | `GET /invoices/{id}` | STAFF, OWNER, own LEARNER, allowed PARENT | Separate `lines` & `governmentFeeLines` |
 | `GET /invoices/{id}/pdf` | STAFF, OWNER, own LEARNER, allowed PARENT | Returns `application/pdf` |
 | `POST /invoices/{id}/cancel` | OWNER | 409 if any net paid amount > 0 |
+| `POST /invoices/{id}/reissue` | OWNER | Reissues a `CANCELLED` invoice with new number & `replacesInvoiceId` (M4) |
 | `PUT /invoices/{id}/instalments` | STAFF, OWNER | Allowed before first payment; sum must equal `grandTotal` |
-| `POST /payments` | STAFF, OWNER | Idempotent via `requestKey`; locks invoice |
+| `POST /payments` | STAFF, OWNER | Locks invoice before idempotency check (M21); 409 on mismatched `requestKey` (M25); validates `paidAt` (M26) |
 | `GET /payments` | STAFF, OWNER, own LEARNER, allowed PARENT | Filters: `invoiceId`, `learnerId`, `entryType`, `mode`, `from`, `to` |
 | `GET /payments/{id}/receipt` | STAFF, OWNER, own LEARNER, allowed PARENT | JSON by default; PDF with `?format=pdf` |
 | `POST /payments/{id}/refund` | OWNER | Creates new `REFUND` row |
 | `GET /dues` | STAFF, OWNER | Single-table query from `learner_account` (`total_due > 0`) |
+| `POST /accounts/{learnerId}/settle` | OWNER | Issues credit note, cancels open instalments, sets due to 0, clears `needs_settlement` (M24, M11) |
+| `GET /accounts/{learnerId}/credit-notes` | STAFF, OWNER, own LEARNER, allowed PARENT | Credit notes issued on settlement |
 | `GET /me/account` | LEARNER | Matched by `learner_email` (lower-case) |
 | `GET /me/children/{learnerId}/account` | PARENT | Matched by `parent_email` AND `parent_can_view=true` |
-| `POST /expenses` | STAFF, OWNER | Atomic `daily_summary` update |
-| `GET /expenses` | STAFF, OWNER | Filters: `category`, `vehicleId`, `from`, `to` |
-| `PATCH /expenses/{id}` | STAFF, OWNER | Optimistic lock `version` + summary delta |
-| `GET /payroll?month=` | OWNER | 403 for STAFF |
-| `POST /payroll/generate` | OWNER | Builds/refreshes `DRAFT` payroll rows |
+| `POST /expenses` | STAFF, OWNER | 403 for STAFF on `SALARY` (M5); `vehicleCode` required if `vehicleId` set (M17) |
+| `GET /expenses` | STAFF, OWNER | Excludes `SALARY` for STAFF (M5); filters: `category`, `vehicleId`, `from`, `to` |
+| `PATCH /expenses/{id}` | STAFF, OWNER | 403 for STAFF on `SALARY`; 409 for any row with `source_ref` (M12); optimistic lock `version` |
+| `GET /payroll?month=` | OWNER | 403 for STAFF; accepts `YYYY-MM` or `YYYY-MM-DD` (M18) |
+| `POST /payroll/generate` | OWNER | Builds/refreshes `DRAFT` payroll rows from all unpaid entries up to month end (M6) |
 | `POST /payroll/{id}/adjust` | OWNER | Additions/deductions (note required if non-zero) |
-| `POST /payroll/{id}/approve` | OWNER | `DRAFT` -> `APPROVED` |
-| `POST /payroll/{id}/pay` | OWNER | `APPROVED` -> `PAID`; links entries & creates `SALARY` expense |
-| `GET /me/earnings?month=` | INSTRUCTOR | Own hours & pay only |
+| `POST /payroll/{id}/approve` | OWNER | `DRAFT` -> `APPROVED`; assigns `teaching_entry.payroll_id` (M7) |
+| `POST /payroll/{id}/pay` | OWNER | `APPROVED` -> `PAID`; creates `SALARY` expense (does not alter `payroll_id`) |
+| `GET /me/earnings?month=` | INSTRUCTOR | Own hours & pay only; accepts `YYYY-MM` or `YYYY-MM-DD` (M18) |
 | `GET /dashboard?from=&to=` | OWNER | 403 for STAFF; single call, no joins |
 | `GET /reports/{type}?from=&to=&format=` | OWNER | Types: `SUMMARY`, `INCOME_BY_COURSE`, `INCOME_BY_TYPE`, `GST`, `EXPENSES`, `VEHICLE_COST`, `PAYROLL`, `DUES`; formats: `json`, `csv`, `xlsx`, `pdf` |
+| `POST /reports/reconcile?days=35` | OWNER | Manual reconciliation for 1..3660 days (M34) |
+| `GET /report-shares` | OWNER | Lists share links without `tokenHash` (M19) |
 | `POST /report-shares` | OWNER | Returns raw `token` once; default 7 days valid |
 | `DELETE /report-shares/{id}` | OWNER | Revokes share link |
 | `GET /shared-reports/{token}` | **Public (no login)** | 404 if unknown, expired, or revoked; figures only |

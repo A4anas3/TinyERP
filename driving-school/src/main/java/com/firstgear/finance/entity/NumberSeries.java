@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -16,7 +17,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class NumberSeries extends BaseFinanceEntity {
+public class NumberSeries extends BaseEntity {
 
     @Column(name = "series_key", nullable = false, unique = true)
     private String seriesKey;

@@ -26,12 +26,14 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
                 e.version, e.createdAt, e.updatedAt
             )
             FROM Expense e
-            WHERE (:category IS NULL OR e.category = :category)
+            WHERE (:includeSalary = true OR e.category <> com.firstgear.finance.entity.ExpenseCategory.SALARY)
+              AND (:category IS NULL OR e.category = :category)
               AND (:vehicleId IS NULL OR e.vehicleId = :vehicleId)
               AND e.expenseOn >= COALESCE(:fromDate, e.expenseOn)
               AND e.expenseOn <= COALESCE(:toDate, e.expenseOn)
             """)
     Page<ExpenseResponse> searchExpenses(
+            @Param("includeSalary") boolean includeSalary,
             @Param("category") ExpenseCategory category,
             @Param("vehicleId") UUID vehicleId,
             @Param("fromDate") LocalDate fromDate,
@@ -40,12 +42,12 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     );
 
     @Query(value = """
-            SELECT COALESCE(e.vehicle_code, 'UNASSIGNED') AS vehicle_code,
+            SELECT COALESCE(NULLIF(btrim(e.vehicle_code), ''), CAST(e.vehicle_id AS text)) AS vehicle_code,
                    COALESCE(SUM(e.amount), 0) AS total_cost
             FROM finance.expense e
-            WHERE e.vehicle_code IS NOT NULL
+            WHERE (e.vehicle_code IS NOT NULL OR e.vehicle_id IS NOT NULL)
               AND e.expense_on BETWEEN :fromDate AND :toDate
-            GROUP BY e.vehicle_code
+            GROUP BY COALESCE(NULLIF(btrim(e.vehicle_code), ''), CAST(e.vehicle_id AS text))
             ORDER BY total_cost DESC
             """, nativeQuery = true)
     List<VehicleCostAggregate> aggregateCostByVehicle(

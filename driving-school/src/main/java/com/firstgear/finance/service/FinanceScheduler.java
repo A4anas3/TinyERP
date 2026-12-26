@@ -7,16 +7,27 @@ import org.springframework.stereotype.Component;
 
 /**
  * Scheduled jobs for the finance module (IST / Asia/Kolkata):
- *  - Daily dues reminder job at 08:30 IST
+ *  - Nightly overdue amount recalculation at 00:10 IST (M8)
  *  - Nightly 35-day summary reconciliation job at 02:00 IST
+ *  - Daily dues reminder job at 08:30 IST
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class FinanceScheduler {
 
+    private final LearnerAccountService learnerAccountService;
     private final DueReminderService dueReminderService;
     private final SummaryReconciliationService reconciliationService;
+
+    @Scheduled(cron = "0 10 0 * * *", zone = "Asia/Kolkata")
+    public void runNightlyOverdueRecalculation() {
+        try {
+            learnerAccountService.recalculateOverdueAmounts(FinanceConstants.todayIst());
+        } catch (Exception ex) {
+            log.error("Nightly overdue recalculation job failed", ex);
+        }
+    }
 
     @Scheduled(cron = "0 30 8 * * *", zone = "Asia/Kolkata")
     public void runDailyDueReminders() {

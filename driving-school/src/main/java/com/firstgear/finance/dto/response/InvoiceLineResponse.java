@@ -15,6 +15,8 @@ public record InvoiceLineResponse(
         BigDecimal taxableAmount,
         BigDecimal gstRatePercent,
         BigDecimal gstAmount,
+        BigDecimal cgstAmount,
+        BigDecimal sgstAmount,
         BigDecimal lineTotal,
         UUID lessonId
 ) {}

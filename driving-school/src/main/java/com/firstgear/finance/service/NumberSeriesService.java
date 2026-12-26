@@ -32,6 +32,12 @@ public class NumberSeriesService {
         return nextNumber("RECEIPT:" + fy, "RCP/" + fy + "/");
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String nextCreditNoteNo(LocalDate issueDate) {
+        String fy = FinanceConstants.financialYear(issueDate);
+        return nextNumber("CREDIT_NOTE:" + fy, "CN/" + fy + "/");
+    }
+
     private String nextNumber(String seriesKey, String prefix) {
         numberSeriesRepository.ensureSeries(seriesKey, prefix);
         NumberSeries series = numberSeriesRepository.findBySeriesKeyForUpdate(seriesKey)

@@ -20,8 +20,10 @@ import com.firstgear.shared.util.BusinessTime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.sql.Date;
 import java.time.LocalDate;
 
 /**
@@ -50,6 +52,7 @@ public class FinanceEventListener {
     private final LearnerAccountService learnerAccountService;
     private final ExpenseService expenseService;
     private final PayrollService payrollService;
+    private final JdbcTemplate jdbcTemplate;
 
     @EventListener
     public void onEnquiryCreated(EnquiryCreated event) {
@@ -120,17 +123,33 @@ public class FinanceEventListener {
         LocalDate lessonDate = event.taughtOn() != null ? event.taughtOn() : FinanceConstants.todayIst();
         String outcome = event.outcome() == null ? "" : event.outcome().trim().toUpperCase();
 
-        int completed = 0;
-        int lateCancelled = 0;
-        int noShow = 0;
-        switch (outcome) {
-            case "COMPLETED" -> completed = 1;
-            case "LATE_CANCELLED", "LATE_CANCEL" -> lateCancelled = 1;
-            case "NO_SHOW" -> noShow = 1;
-            default -> { }
-        }
-        if (completed + lateCancelled + noShow > 0) {
-            summaryService.recordLessonOutcome(lessonDate, completed, lateCancelled, noShow);
+        // M33: record lessonId once so repeated LessonClosed events never double-count daily lesson stats
+        int inserted = jdbcTemplate.update(
+                """
+                INSERT INTO finance.processed_lesson (lesson_id, outcome, taught_on, processed_at)
+                VALUES (?, ?, ?, now())
+                ON CONFLICT (lesson_id) DO NOTHING
+                """,
+                event.lessonId(),
+                outcome.isEmpty() ? "UNKNOWN" : outcome,
+                Date.valueOf(lessonDate)
+        );
+
+        if (inserted > 0) {
+            int completed = 0;
+            int lateCancelled = 0;
+            int noShow = 0;
+            switch (outcome) {
+                case "COMPLETED" -> completed = 1;
+                case "LATE_CANCELLED", "LATE_CANCEL" -> lateCancelled = 1;
+                case "NO_SHOW" -> noShow = 1;
+                default -> { }
+            }
+            if (completed + lateCancelled + noShow > 0) {
+                summaryService.recordLessonOutcome(lessonDate, completed, lateCancelled, noShow);
+            }
+        } else {
+            log.info("Skipping duplicate daily summary count for LessonClosed lessonId={}", event.lessonId());
         }
 
         // Instructor teaching pay entry (idempotent by lessonId)
@@ -148,7 +167,8 @@ public class FinanceEventListener {
         }
 
         // Chargeable extra/late-cancelled/no-show lesson bill (idempotent by sourceRef LESSON:{id})
-        if (event.extraChargeAmount() != null && event.extraChargeAmount().signum() > 0) {
+        // M15: trial lessons have learnerId == null / charge 0 and stay free
+        if (event.learnerId() != null && event.extraChargeAmount() != null && event.extraChargeAmount().signum() > 0) {
             String reason = switch (outcome) {
                 case "LATE_CANCELLED", "LATE_CANCEL" -> "Late cancellation charge";
                 case "NO_SHOW" -> "No-show lesson charge";

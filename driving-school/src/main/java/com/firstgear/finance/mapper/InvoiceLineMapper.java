@@ -18,6 +18,8 @@ public class InvoiceLineMapper {
                 line.getTaxableAmount(),
                 line.getGstRatePercent(),
                 line.getGstAmount(),
+                line.getCgstAmount(),
+                line.getSgstAmount(),
                 line.getLineTotal(),
                 line.getLessonId()
         );

@@ -13,6 +13,7 @@ import com.firstgear.finance.entity.PaymentEntryType;
 import com.firstgear.finance.entity.PaymentMode;
 import com.firstgear.finance.exception.FinanceBadRequestException;
 import com.firstgear.finance.exception.FinanceConflictException;
+import com.firstgear.finance.exception.FinanceForbiddenException;
 import com.firstgear.finance.exception.FinanceNotFoundException;
 import com.firstgear.finance.mapper.PaymentMapper;
 import com.firstgear.finance.repository.InstalmentRepository;
@@ -42,6 +43,8 @@ import java.util.UUID;
 @Slf4j
 public class PaymentService {
 
+    private static final int MAX_STAFF_BACKDATE_DAYS = 7;
+
     private final PaymentRepository paymentRepository;
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository invoiceLineRepository;
@@ -57,11 +60,30 @@ public class PaymentService {
     public PaymentResponse recordPayment(RecordPaymentRequest request) {
         accessService.requireStaffOrOwner();
 
-        // Idempotency check: same requestKey returns the original payment without double-charging
-        var existing = paymentRepository.findByRequestKey(request.requestKey().trim());
-        if (existing.isPresent()) {
-            log.info("Returning existing payment for duplicate requestKey={}", request.requestKey());
-            return paymentMapper.toResponse(existing.get());
+        String requestKey = request.requestKey().trim();
+        BigDecimal amount = FinanceConstants.money(request.amount());
+        if (amount.signum() <= 0) {
+            throw new FinanceBadRequestException("Payment amount must be positive");
+        }
+
+        // M21: Lock the invoice FIRST, then check idempotency so concurrent identical clicks return the same receipt
+        Invoice invoice = invoiceRepository.findByIdForUpdate(request.invoiceId())
+                .orElseThrow(() -> new FinanceNotFoundException("Invoice not found: " + request.invoiceId()));
+
+        var existingOpt = paymentRepository.findByRequestKey(requestKey);
+        if (existingOpt.isPresent()) {
+            Payment existing = existingOpt.get();
+            // M25: Reject reusing a requestKey for a different bill, amount, or entry type
+            if (!existing.getInvoiceId().equals(request.invoiceId())
+                    || FinanceConstants.money(existing.getAmount()).compareTo(amount) != 0
+                    || existing.getEntryType() != PaymentEntryType.RECEIPT) {
+                throw new FinanceConflictException(
+                        "REQUEST_KEY_CONFLICT",
+                        "requestKey was already used for a different payment."
+                );
+            }
+            log.info("Returning existing payment for duplicate requestKey={}", requestKey);
+            return paymentMapper.toResponse(existing);
         }
 
         if (request.mode() != PaymentMode.CASH
@@ -69,14 +91,9 @@ public class PaymentService {
             throw new FinanceBadRequestException("referenceNo is required for CARD and UPI payments");
         }
 
-        BigDecimal amount = FinanceConstants.money(request.amount());
-        if (amount.signum() <= 0) {
-            throw new FinanceBadRequestException("Payment amount must be positive");
-        }
-
-        // PESSIMISTIC_WRITE prevents two parallel payments from exceeding the due amount
-        Invoice invoice = invoiceRepository.findByIdForUpdate(request.invoiceId())
-                .orElseThrow(() -> new FinanceNotFoundException("Invoice not found: " + request.invoiceId()));
+        // M26: Validate paidAt (no future date; STAFF max 7 days backdate; OWNER any past date)
+        OffsetDateTime paidAt = validateAndResolvePaidAt(request.paidAt());
+        LocalDate paidDateIst = paidAt.atZoneSameInstant(FinanceConstants.BUSINESS_ZONE).toLocalDate();
 
         if (invoice.getStatus() == InvoiceStatus.CANCELLED || invoice.getStatus() == InvoiceStatus.DRAFT) {
             throw new FinanceConflictException("INVALID_INVOICE_STATUS",
@@ -87,11 +104,6 @@ public class PaymentService {
                     "Payment amount (" + amount.toPlainString()
                             + ") exceeds invoice due amount (" + invoice.getDueAmount().toPlainString() + ").");
         }
-
-        OffsetDateTime paidAt = request.paidAt() != null
-                ? request.paidAt()
-                : OffsetDateTime.now(ZoneOffset.UTC);
-        LocalDate paidDateIst = paidAt.atZoneSameInstant(FinanceConstants.BUSINESS_ZONE).toLocalDate();
 
         String receiptNo = numberSeriesService.nextReceiptNo(paidDateIst);
         String actorEmail = accessService.emailLower();
@@ -109,7 +121,7 @@ public class PaymentService {
                 .referenceNo(request.referenceNo() == null ? null : request.referenceNo().trim())
                 .paidAt(paidAt)
                 .receivedByEmail(actorEmail)
-                .requestKey(request.requestKey().trim())
+                .requestKey(requestKey)
                 .note(request.note())
                 .build();
         payment.setCreatedByEmail(actorEmail);
@@ -118,9 +130,10 @@ public class PaymentService {
         // Apply to oldest instalment first
         applyToInstalmentsOldestFirst(invoice.getId(), amount);
 
-        // Update invoice totals & status
+        // Update invoice totals & status (respecting any creditedAmount)
+        BigDecimal netBillable = invoice.getGrandTotal().subtract(FinanceConstants.money(invoice.getCreditedAmount()));
         BigDecimal newPaid = invoice.getPaidAmount().add(amount);
-        BigDecimal newDue = invoice.getGrandTotal().subtract(newPaid);
+        BigDecimal newDue = netBillable.subtract(newPaid).max(FinanceConstants.ZERO);
         InvoiceStatus newStatus = newDue.signum() == 0 ? InvoiceStatus.PAID : InvoiceStatus.PART_PAID;
         invoice.setPaidAmount(newPaid);
         invoice.setDueAmount(newDue);
@@ -144,11 +157,8 @@ public class PaymentService {
     public PaymentResponse refundPayment(UUID paymentId, RefundPaymentRequest request) {
         accessService.requireOwner();
 
-        var existing = paymentRepository.findByRequestKey(request.requestKey().trim());
-        if (existing.isPresent()) {
-            log.info("Returning existing refund for duplicate requestKey={}", request.requestKey());
-            return paymentMapper.toResponse(existing.get());
-        }
+        String requestKey = request.requestKey().trim();
+        BigDecimal refundAmount = FinanceConstants.money(request.amount());
 
         Payment original = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new FinanceNotFoundException("Payment not found: " + paymentId));
@@ -157,10 +167,27 @@ public class PaymentService {
             throw new FinanceBadRequestException("Only a RECEIPT payment can be refunded");
         }
 
+        // M21: lock invoice FIRST before idempotency check
         Invoice invoice = invoiceRepository.findByIdForUpdate(original.getInvoiceId())
                 .orElseThrow(() -> new FinanceNotFoundException("Invoice not found: " + original.getInvoiceId()));
 
-        BigDecimal refundAmount = FinanceConstants.money(request.amount());
+        var existingOpt = paymentRepository.findByRequestKey(requestKey);
+        if (existingOpt.isPresent()) {
+            Payment existing = existingOpt.get();
+            // M25: Reject reusing a requestKey for a different bill, amount, or entry type
+            if (!existing.getInvoiceId().equals(original.getInvoiceId())
+                    || !paymentId.equals(existing.getReversesPaymentId())
+                    || FinanceConstants.money(existing.getAmount()).compareTo(refundAmount) != 0
+                    || existing.getEntryType() != PaymentEntryType.REFUND) {
+                throw new FinanceConflictException(
+                        "REQUEST_KEY_CONFLICT",
+                        "requestKey was already used for a different payment or refund."
+                );
+            }
+            log.info("Returning existing refund for duplicate requestKey={}", requestKey);
+            return paymentMapper.toResponse(existing);
+        }
+
         BigDecimal alreadyRefunded = FinanceConstants.money(paymentRepository.sumRefundedAgainst(paymentId));
         BigDecimal refundable = original.getAmount().subtract(alreadyRefunded);
         if (refundAmount.compareTo(refundable) > 0) {
@@ -194,7 +221,7 @@ public class PaymentService {
                 .paidAt(refundAt)
                 .receivedByEmail(actorEmail)
                 .reversesPaymentId(original.getId())
-                .requestKey(request.requestKey().trim())
+                .requestKey(requestKey)
                 .note(request.reason().trim())
                 .build();
         refund.setCreatedByEmail(actorEmail);
@@ -203,11 +230,12 @@ public class PaymentService {
         // Reverse instalment allocations newest first
         reverseFromInstalmentsNewestFirst(invoice.getId(), refundAmount);
 
+        BigDecimal netBillable = invoice.getGrandTotal().subtract(FinanceConstants.money(invoice.getCreditedAmount()));
         BigDecimal newPaid = invoice.getPaidAmount().subtract(refundAmount);
         if (newPaid.signum() < 0) {
             newPaid = FinanceConstants.ZERO;
         }
-        BigDecimal newDue = invoice.getGrandTotal().subtract(newPaid);
+        BigDecimal newDue = netBillable.subtract(newPaid).max(FinanceConstants.ZERO);
         InvoiceStatus newStatus = newPaid.signum() == 0
                 ? InvoiceStatus.ISSUED
                 : (newDue.signum() == 0 ? InvoiceStatus.PAID : InvoiceStatus.PART_PAID);
@@ -274,6 +302,27 @@ public class PaymentService {
     @Transactional(readOnly = true)
     public byte[] renderReceiptPdf(UUID paymentId) {
         return pdfWriter.generateReceiptPdf(getReceipt(paymentId));
+    }
+
+    private OffsetDateTime validateAndResolvePaidAt(OffsetDateTime requested) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if (requested == null) {
+            return now;
+        }
+        if (requested.isAfter(now.plusMinutes(1))) {
+            throw new FinanceBadRequestException("paidAt cannot be in the future");
+        }
+        if (!accessService.isOwner()) {
+            LocalDate paidDateIst = requested.atZoneSameInstant(FinanceConstants.BUSINESS_ZONE).toLocalDate();
+            LocalDate earliestAllowed = FinanceConstants.todayIst().minusDays(MAX_STAFF_BACKDATE_DAYS);
+            if (paidDateIst.isBefore(earliestAllowed)) {
+                throw new FinanceForbiddenException(
+                        "STAFF may backdate payments by at most " + MAX_STAFF_BACKDATE_DAYS
+                                + " days; ask OWNER for older dates."
+                );
+            }
+        }
+        return requested;
     }
 
     private void applyToInstalmentsOldestFirst(UUID invoiceId, BigDecimal amount) {

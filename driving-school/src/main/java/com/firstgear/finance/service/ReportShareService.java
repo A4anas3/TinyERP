@@ -5,11 +5,15 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.firstgear.finance.dto.request.CreateReportShareRequest;
 import com.firstgear.finance.dto.response.ReportShareCreatedResponse;
+import com.firstgear.finance.dto.response.ReportShareSummaryResponse;
 import com.firstgear.finance.dto.response.SharedReportResponse;
 import com.firstgear.finance.entity.ReportShare;
 import com.firstgear.finance.exception.FinanceNotFoundException;
 import com.firstgear.finance.repository.ReportShareRepository;
+import com.firstgear.shared.dto.response.PageResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -87,6 +91,19 @@ public class ReportShareService {
                 rawToken,
                 "/api/v1/shared-reports/" + rawToken,
                 share.getExpiresAt()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<ReportShareSummaryResponse> listShares(Pageable pageable) {
+        accessService.requireOwner();
+        Page<ReportShareSummaryResponse> page = reportShareRepository.findAllSummaries(pageable);
+        return new PageResponse<>(
+                page.getContent(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages()
         );
     }
 

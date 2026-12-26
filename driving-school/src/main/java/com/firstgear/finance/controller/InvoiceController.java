@@ -15,6 +15,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -68,6 +69,11 @@ public class InvoiceController {
             @Valid @RequestBody CancelInvoiceRequest request
     ) {
         return invoiceService.cancelInvoice(id, request);
+    }
+
+    @PostMapping("/{id}/reissue")
+    public ResponseEntity<InvoiceDetailResponse> reissueInvoice(@PathVariable UUID id) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(invoiceService.reissueInvoice(id));
     }
 
     @PutMapping("/{id}/instalments")

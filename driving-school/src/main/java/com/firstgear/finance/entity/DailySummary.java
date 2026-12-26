@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -19,7 +20,7 @@ import java.time.LocalDate;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class DailySummary extends BaseFinanceEntity {
+public class DailySummary extends BaseEntity {
 
     @Column(name = "summary_on", nullable = false, unique = true)
     private LocalDate summaryOn;

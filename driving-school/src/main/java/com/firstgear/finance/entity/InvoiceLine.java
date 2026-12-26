@@ -1,5 +1,6 @@
 package com.firstgear.finance.entity;
 
+import com.firstgear.shared.entity.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -22,7 +23,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class InvoiceLine extends BaseFinanceEntity {
+public class InvoiceLine extends BaseEntity {
 
     @Column(name = "invoice_id", nullable = false)
     private UUID invoiceId;
@@ -70,6 +71,14 @@ public class InvoiceLine extends BaseFinanceEntity {
 
     @Column(name = "gst_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal gstAmount;
+
+    @Builder.Default
+    @Column(name = "cgst_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal cgstAmount = BigDecimal.ZERO;
+
+    @Builder.Default
+    @Column(name = "sgst_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal sgstAmount = BigDecimal.ZERO;
 
     @Column(name = "line_total", nullable = false, precision = 12, scale = 2)
     private BigDecimal lineTotal;
