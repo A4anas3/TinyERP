@@ -1,2002 +1,1367 @@
-# odoo-Auth-micorservice
+# FirstGear Driving School Management System
 
-Stateless JWT authentication and role-management microservice built with Java 21, Spring Boot 4.2.1, Spring Security 7.2.1, and PostgreSQL 18 — paired with a minimal sample OAuth2 resource server (`order-service`) that demonstrates how downstream services verify tokens without touching the auth database.
+One plan for the whole project: what it is, what works, every known flaw with its fix, and how several agents can finish it in parallel.
 
-This README is the single source of truth for developers and AI agents building a frontend against `auth-service` or integrating another backend service with it. Every endpoint, field name, validation rule, status code, and error message below is derived directly from the source code.
+| | |
+|---|---|
+| **Reviewed on** | 26 December 2026, IST |
+| **Code reviewed** | branch `main`, commit `f305c04`, plus the 43 uncommitted files in `driving-school/` |
+| **Compared with** | the problem PDF, plans 00, 01, 02 and 04, `REMAINING_FLOWS.md`, and all module README files |
+| **Not available** | plan 03 (Training). It was never provided, so section 8 is a new plan made from the PDF and the other plans |
 
-## Table of Contents
+> **Looking for the login service guide?** This file used to hold the full `auth-service` reference (endpoints, token refresh, Google login). It is safe in git. To read it: `git show f305c04:README.md`. Package WP11 puts it back as `docs/AUTH_SERVICE.md`.
 
-- [1. Overview & Architecture](#1-overview--architecture)
-  - [What This Project Is / Is Not](#what-this-project-is--is-not)
-  - [Architecture Diagram](#architecture-diagram)
-  - [Tech Stack (Exact Versions)](#tech-stack-exact-versions)
-  - [Folder Structure](#folder-structure)
-- [2. Quick Start](#2-quick-start)
-  - [Prerequisites](#prerequisites)
-  - [Environment Variables](#environment-variables)
-  - [Generate RSA Keypair (OpenSSL)](#generate-rsa-keypair-openssl)
-  - [Start Docker Compose (PostgreSQL + Optional Mailpit)](#start-docker-compose-postgresql--optional-mailpit)
-  - [Run `auth-service` and `order-service`](#run-auth-service-and-order-service)
-  - [Create the First `ADMIN` User (SQL)](#create-the-first-admin-user-sql)
-  - [Google Cloud Setup (Google Sign-In)](#google-cloud-setup-google-sign-in)
-  - [Brevo Setup (Transactional Email)](#brevo-setup-transactional-email)
-- [3. How Auth Works End-to-End](#3-how-auth-works-end-to-end)
-  - [Signup, Email Verification, and Login](#signup-email-verification-and-login)
-  - [Access Token (RS256 JWT)](#access-token-rs256-jwt)
-  - [Refresh Token Rotation, Reuse Detection, and Logout](#refresh-token-rotation-reuse-detection-and-logout)
-  - [Google Login Flow & Account Linking Rules](#google-login-flow--account-linking-rules)
-  - [Forgot Password & Reset Password](#forgot-password--reset-password)
-  - [Roles, Admin APIs, Active/Inactive, and Hard Delete](#roles-admin-apis-activeinactive-and-hard-delete)
-  - [Rate Limiting](#rate-limiting)
-  - [CORS](#cors)
-- [4. Full API Reference](#4-full-api-reference)
-  - [Base URLs & Conventions](#base-urls--conventions)
-  - [Common Error JSON Shape](#common-error-json-shape)
-  - [Endpoint Summary Table](#endpoint-summary-table)
-  - [Auth Endpoints (`auth-service`)](#auth-endpoints-auth-service)
-  - [JWKS & Health Endpoints (`auth-service`)](#jwks--health-endpoints-auth-service)
-  - [Admin Endpoints (`auth-service`, `ADMIN` Only)](#admin-endpoints-auth-service-admin-only)
-  - [Sample Resource Server Endpoints (`order-service`)](#sample-resource-server-endpoints-order-service)
-    - [Removing `order-service` (sample only — safe to delete)](#removing-order-service-sample-only--safe-to-delete)
-  - [End-to-End `curl` Walkthrough](#end-to-end-curl-walkthrough)
-- [5. Frontend Integration Guide](#5-frontend-integration-guide)
-  - [Base URL & Environment Configuration](#base-url--environment-configuration)
-  - [Token Storage Trade-Offs](#token-storage-trade-offs)
-  - [Attaching `Authorization: Bearer` & Refresh Flow](#attaching-authorization-bearer--refresh-flow)
-  - [Required Frontend Routes & Pages](#required-frontend-routes--pages)
-  - [Google Sign-In Integration](#google-sign-in-integration)
-  - [Role-Based UI Gating & Admin Screens Mapping](#role-based-ui-gating--admin-screens-mapping)
-  - [Framework-Neutral Fetch + Single-Flight Refresh Example](#framework-neutral-fetch--single-flight-refresh-example)
-- [6. Other-Service Integration Guide](#6-other-service-integration-guide)
-  - [How Resource Servers Verify Tokens](#how-resource-servers-verify-tokens)
-  - [Environment Variables for Downstream Services](#environment-variables-for-downstream-services)
-  - [Minimal `application.yml`](#minimal-applicationyml)
-  - [Minimal Security & JWT Config (from `order-service`)](#minimal-security--jwt-config-from-order-service)
-  - [Integration Rules & Revocation Window](#integration-rules--revocation-window)
-- [7. Database Schema Summary](#7-database-schema-summary)
-- [8. Security Notes](#8-security-notes)
-- [9. Testing](#9-testing)
-- [10. Troubleshooting](#10-troubleshooting)
-- [11. For AI Agents Working in This Repo](#11-for-ai-agents-working-in-this-repo)
-  - [Where Code Lives per Feature](#where-code-lives-per-feature)
-  - [How to Add an Endpoint Following Existing Patterns](#how-to-add-an-endpoint-following-existing-patterns)
-  - [Do-Not-Break Rules](#do-not-break-rules)
-- [12. Differences Between `prompts/SPEC.md` and Actual Code](#12-differences-between-promptsspecmd-and-actual-code)
+## Contents
+
+1. [Read this first](#1-read-this-first)
+2. [Project overview](#2-project-overview)
+3. [Architecture](#3-architecture)
+4. [Status of the 11 components](#4-status-of-the-11-components)
+5. [How to run](#5-how-to-run)
+6. [What was checked, and how](#6-what-was-checked-and-how)
+7. [All flaws, by severity](#7-all-flaws-by-severity)
+8. [Training module plan](#8-training-module-plan)
+9. [Frontend plan](#9-frontend-plan)
+10. [Tests](#10-tests)
+11. [Work packages for parallel agents](#11-work-packages-for-parallel-agents)
+12. [Decisions needed](#12-decisions-needed)
+13. [Reference](#13-reference)
 
 ---
 
-## 1. Overview & Architecture
+# 1. Read this first
 
-### What This Project Is / Is Not
+**The base is good, but it is not ready to demo.** Login works. Enquiry, enrolment, signing, billing, payment, vehicle papers, breakdowns and the owner's reports all exist in the backend.
 
-**This project IS:**
-- A standalone, stateless JWT authentication and authorization microservice (`auth-service`, default port `8081`) — conceptually similar to Supabase Auth.
-- Email/password signup, email verification, resend verification, login, forgot/reset password.
-- Google Sign-In via OIDC ID token verification (with safe account linking).
-- 15-minute RS256 access tokens + 7-day SHA-256-hashed rotating refresh tokens with reuse detection + logout.
-- Role management (`USER`, `ADMIN`) and admin user lifecycle APIs (list with filter/pagination, inspect, activate/deactivate, permanent hard delete).
-- Public key publication at `GET /.well-known/jwks.json`.
-- A minimal sample OAuth2 resource server (`order-service`, default port `8082`) showing how other microservices verify JWTs via JWKS.
+What stops a demo today:
 
-**This project IS NOT:**
-- A business-logic backend (no tenants, orders domain, billing, profiles, avatars, or custom user metadata). `order-service` returns hardcoded sample orders purely to demonstrate JWT validation.
-- A cookie-based or server-session auth server (no `HttpSession`, no cookies, CSRF disabled).
-- A multi-provider OAuth broker (Google is the **only** OAuth provider; no GitHub/Apple/etc. and no Authorization Code redirect flow on the backend).
-- An admin-UI application or self-service super-admin backdoor (the first `ADMIN` is granted via SQL).
+| # | Blocker | Flaw ID |
+|---|---|---|
+| 1 | **Training is missing.** No instructors, timetable, lessons, progress or mock tests. This is the heart of a driving school | T0 |
+| 2 | **There is no frontend** | U0 |
+| 3 | **Six list screens return error 500**, including enquiries, learners and vehicles | X1 to X6 |
+| 4 | **43 files of unfinished fixes are not committed and do not compile** (one missing import) | W1 |
+| 5 | **There are no automated tests** in `driving-school` | Q0 |
+| 6 | **Private data can leak:** staff can see salaries, and a learner can open another person's file if they know its path | M5, L11, S1 |
 
-### Architecture Diagram
+**What to do first:** run package WP0 alone. It lands the waiting fixes and freezes the shared contracts. After that, eight packages can run at the same time ([section 11](#11-work-packages-for-parallel-agents)).
 
-```text
-+----------------------------------+        ID token (credential)        +-------------------------------+
-|  Frontend / SPA / Mobile Client  | <---------------------------------> |  Google Identity Services     |
-+----------------------------------+                                     |  (accounts.google.com)        |
-   |                           |                                         +-------------------------------+
-   | 1) Signup / Login         | 3) API calls with
-   |    Google / Refresh       |    Authorization: Bearer <accessToken>
-   |    Logout / Email / Admin |
-   v                           v
-+-------------------------------+        +-----------------------------------+
-|  auth-service (:8081)         |        |  order-service (:8082)            |
-|  - Signs RS256 JWTs (15 min)  | <----- |  (or any other microservice)      |
-|  - Publishes public JWKS at   |  2) Fetch & cache public keys              |
-|    GET /.well-known/jwks.json |     via AUTH_JWK_SET_URI (no DB access,    |
-|  - Validates own JWTs for     |     no per-request call to auth-service)   |
-|    /auth/me and /admin/**     |        +-----------------------------------+
-+-------------------------------+
-   |            |             |
-   | JPA/Flyway | @Async SMTP | Verify Google ID token
-   v            v             v
-+-------------+ +-------------+ +--------------------------------------+
-| PostgreSQL  | | Brevo SMTP  | | Google JWKS                          |
-| 18 (:5432)  | | (:587) or   | | https://www.googleapis.com/          |
-| (auth DB —  | | Mailpit     | | oauth2/v3/certs (cached 15 min)      |
-| auth-service| | (:1025 dev) | +--------------------------------------+
-| ONLY)       | +-------------+
-+-------------+
-```
-
-**Core boundary:** Only `auth-service` connects to PostgreSQL. Other services (`order-service` and any future microservices) verify RS256 JWT signatures locally using the public key fetched and cached from `/.well-known/jwks.json`, verify `iss` and `exp`, and convert the `roles` claim into `ROLE_*` authorities.
-
-### Tech Stack (Exact Versions)
-
-Versions come directly from `auth-service/pom.xml`, `order-service/pom.xml`, `docker-compose.yml`, and resolved Maven dependencies:
-
-| Component | Version | Where Used |
-| --- | --- | --- |
-| Java | `21` | Both services |
-| Spring Boot (`spring-boot-starter-parent`) | `4.2.1` | Both services (`0.1.0-SNAPSHOT`) |
-| Spring Security (`spring-security-core`, `oauth2-resource-server`, `oauth2-jose`) | `7.2.1` | Both services |
-| Nimbus JOSE+JWT (`nimbus-jose-jwt`) | `10.9.1` | Both services (RS256 signing, JWKS, decoding) |
-| Jackson 3 (`tools.jackson.core:jackson-core`) | `3.1.9` | Both services (`tools.jackson.databind.ObjectMapper`) |
-| Hibernate ORM (`hibernate-core`) | `7.4.18.Final` | `auth-service` |
-| Jakarta Validation API (`jakarta.validation-api`) | `3.1.1` | `auth-service` |
-| Flyway (`flyway-core` + `flyway-database-postgresql`) | `12.11.0` | `auth-service` |
-| PostgreSQL JDBC Driver (`org.postgresql:postgresql`) | `42.7.15` | `auth-service` (runtime) |
-| PostgreSQL (Docker image) | `postgres:18-alpine` | `docker-compose.yml` & Testcontainers |
-| Mailpit (Docker image, `dev` profile) | `axllent/mailpit:v1.35.1` | `docker-compose.yml` |
-| Brevo SMTP (production mail relay) | SMTP/STARTTLS (`587`) | `auth-service` (`spring-boot-starter-mail`) |
-| Password hashing | BCrypt (strength `12`) | `auth-service` (`BCryptPasswordEncoder(12)`) |
-| Testcontainers (`testcontainers`, `junit-jupiter`, `postgresql`) | `2.0.5` | `auth-service` tests |
-| Maven | Maven Wrapper (`./mvnw`) | Both services |
-
-**Spring Boot 4 modular starters used:**
-- Both services: `spring-boot-starter-webmvc`, `spring-boot-starter-security`, `spring-boot-starter-security-oauth2-resource-server`, `spring-boot-starter-actuator`, `spring-boot-starter-webmvc-test` (test).
-- `auth-service` only: `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `spring-boot-starter-flyway`, `flyway-database-postgresql`, `postgresql`, `spring-boot-starter-mail`, `spring-boot-starter-test` (test), `spring-boot-testcontainers` (test), `testcontainers-junit-jupiter` (test), `testcontainers-postgresql` (test).
-
-### Folder Structure
-
-```text
-odoo-Auth-micorservice/
-├── .env.example                            # Placeholder env vars for both services
-├── .gitignore
-├── README.md                               # This document
-├── docker-compose.yml                      # PostgreSQL 18 + optional Mailpit (profile: dev)
-├── prompts/                                # Original spec & step prompts (reference only)
-│   ├── SPEC.md
-│   └── step-01-setup-migration.md ... step-10-readme-api-docs.md
-├── auth-service/
-│   ├── mvnw, mvnw.cmd, .mvn/
-│   ├── pom.xml                             # Spring Boot 4.2.1, Java 21
-│   └── src/
-│       ├── main/java/com/odoo/auth/
-│       │   ├── AuthServiceApplication.java # @SpringBootApplication, @EnableAsync
-│       │   ├── auth/
-│       │   │   ├── controller/AuthController.java
-│       │   │   ├── service/AuthService.java
-│       │   │   └── dto/                    # SignupRequest, LoginRequest, GoogleLoginRequest,
-│       │   │                               # RefreshTokenRequest, LogoutRequest, VerifyEmailRequest,
-│       │   │                               # ResendVerificationRequest, ForgotPasswordRequest,
-│       │   │                               # ResetPasswordRequest, TokenResponse, UserResponse,
-│       │   │                               # MessageResponse, MaxUtf8Bytes, MaxUtf8BytesValidator
-│       │   ├── admin/
-│       │   │   ├── controller/             # AdminRoleController, AdminUserController
-│       │   │   ├── service/                # AdminRoleService, AdminUserService
-│       │   │   └── dto/                    # RoleAssignmentRequest, UserStatusRequest,
-│       │   │                               # UserRolesResponse, AdminUserPageResponse
-│       │   ├── user/
-│       │   │   ├── entity/                 # User, Role, OAuthAccount
-│       │   │   └── repository/             # UserRepository, RoleRepository, OAuthAccountRepository
-│       │   ├── token/
-│       │   │   ├── entity/                 # RefreshToken, EmailToken, EmailTokenType
-│       │   │   ├── repository/             # RefreshTokenRepository, EmailTokenRepository
-│       │   │   └── service/                # RefreshTokenService, RefreshTokenRevocationService,
-│       │   │                               # EmailTokenService
-│       │   ├── email/
-│       │   │   └── service/                # EmailSender, BrevoSmtpEmailSender
-│       │   ├── security/                   # SecurityConfig, JwtConfig, JwtTokenService,
-│       │   │                               # JwksController, JwtRoleAuthenticationConverter,
-│       │   │                               # JsonSecurityErrorHandlers, RateLimitFilter,
-│       │   │                               # RsaKeyLoader, GoogleIdTokenVerifier,
-│       │   │                               # GoogleJwtIdTokenVerifier
-│       │   ├── config/                     # JwtProperties, AppGoogleProperties, AppMailProperties,
-│       │   │                               # AppSecurityProperties, MailConfig
-│       │   └── exception/                  # ApiErrorResponse, GlobalExceptionHandler,
-│       │                                   # BadRequestException, ConflictException,
-│       │                                   # EmailAlreadyExistsException, EmailNotVerifiedException,
-│       │                                   # AccountDisabledException, InvalidCredentialsException,
-│       │                                   # ResourceNotFoundException
-│       ├── main/resources/
-│       │   ├── application.yml
-│       │   └── db/migration/V1__init.sql
-│       └── test/java/com/odoo/auth/
-│           ├── AdminRoleIntegrationTest.java
-│           ├── AdminUserIntegrationTest.java
-│           ├── AuthFlowIntegrationTest.java
-│           ├── EmailVerificationAndResetIntegrationTest.java
-│           ├── GoogleLoginIntegrationTest.java
-│           ├── RateLimitIntegrationTest.java
-│           ├── RefreshAndLogoutIntegrationTest.java
-│           └── support/                    # AbstractIntegrationTest, CapturingEmailSender,
-│                                           # StubGoogleIdTokenVerifier
-└── order-service/
-    ├── mvnw, mvnw.cmd, .mvn/
-    ├── pom.xml                             # Spring Boot 4.2.1, Java 21 (no DB/JPA/Flyway/mail)
-    └── src/
-        ├── main/java/com/odoo/order/
-        │   ├── OrderServiceApplication.java
-        │   ├── order/
-        │   │   ├── controller/OrderController.java
-        │   │   └── dto/                    # PingResponse, OrdersResponse, OrderSummary, CallerIdentity
-        │   ├── security/                   # SecurityConfig, JwtConfig,
-        │   │                               # JwtRoleAuthenticationConverter, JsonSecurityErrorHandlers
-        │   ├── config/AuthProperties.java
-        │   └── exception/                  # ApiErrorResponse, GlobalExceptionHandler
-        ├── main/resources/application.yml
-        └── test/java/com/odoo/order/
-            └── OrderServiceSecurityTest.java
-```
+**If time is short,** do WP0, WP2, WP3, WP4, WP5, WP7, then WP8 and WP12. That shows the main story: first call, enrolment, lesson, bill, owner's numbers.
 
 ---
 
-## 2. Quick Start
+# 2. Project overview
 
-### Prerequisites
+## 2.1 The problem
 
-- **Java 21** (JDK)
-- **Docker** and **Docker Compose** (for PostgreSQL 18, optional Mailpit, and `auth-service` Testcontainers tests)
-- **OpenSSL** (to generate the RSA-2048 keypair)
-- No global Maven installation needed — both services include `./mvnw`
+FirstGear is a driving school in Pune with about 120 new learners a month, 12 dual-control cars, 6 scooters and 10 instructors. Today it runs on paper, calls and memory.
 
-### Environment Variables
+| Course | Price | What is included |
+|---|---|---|
+| Two-Wheeler | ₹3,500 | 10 lessons of 30 minutes, road signs class |
+| Car Learner | ₹7,500 | 20 lessons of 45 minutes, home pick-up, theory, 4 simulator sessions |
+| Car + Licence | ₹10,500 | Car Learner, plus licence forms, RTO test booking, school car on test day |
+| Refresher | ₹700 per lesson | 1-hour lessons for people who already have a licence |
 
-Copy `.env.example` to `.env` and fill in your values. Never commit `.env` or any private key file.
+## 2.2 The six stories the app must cover
 
-| Variable | Service | Required? | Default | Example Placeholder / Notes |
-| --- | --- | --- | --- | --- |
-| `DB_URL` | `auth-service` | Yes | — | `jdbc:postgresql://localhost:5432/auth_db` |
-| `DB_USERNAME` | `auth-service`, Compose | Yes | — | `your_db_username` (Compose fails if unset) |
-| `DB_PASSWORD` | `auth-service`, Compose | Yes | — | `your_db_password` (Compose fails if unset) |
-| `POSTGRES_DB` | Compose | No | `auth_db` | `auth_db` (must match DB name in `DB_URL`) |
-| `JWT_ISSUER` | `auth-service` | Yes | `http://localhost:8081` | `http://localhost:8081` (written to JWT `iss` claim) |
-| `JWT_KID` | `auth-service` | Yes | `auth-key-1` | `auth-key-1` (JWT header `kid` & JWKS key ID) |
-| `JWT_PRIVATE_KEY_PATH` | `auth-service` | Yes | — | `/abs/path/to/keys/private.pem` (PKCS#8 PEM RSA private key; startup fails if missing/invalid) |
-| `JWT_PUBLIC_KEY_PATH` | `auth-service` | Yes | — | `/abs/path/to/keys/public.pem` (X.509 SPKI PEM RSA public key; modulus must match private key) |
-| `GOOGLE_CLIENT_ID` | `auth-service` | For Google login | `""` (empty) | `your-google-client-id.apps.googleusercontent.com` (expected `aud`; if blank, all Google logins return `401`) |
-| `FRONTEND_URL` | `auth-service` | Yes | `http://localhost:3000` | `http://localhost:3000` (sole CORS origin & base URL for email links; cannot be blank or `*`) |
-| `BREVO_SMTP_HOST` | `auth-service` | For email | `""` (empty) | `smtp-relay.brevo.com` (or `localhost` for Mailpit) |
-| `BREVO_SMTP_PORT` | `auth-service` | No | `587` | `587` (Brevo STARTTLS) or `1025` (Mailpit) |
-| `BREVO_SMTP_USERNAME` | `auth-service` | For Brevo | `""` (empty) | `your_brevo_smtp_username` (leave blank for Mailpit; SMTP auth is auto-disabled when blank) |
-| `BREVO_SMTP_PASSWORD` | `auth-service` | For Brevo | `""` (empty) | `your_brevo_smtp_password` (Brevo SMTP key; leave blank for Mailpit) |
-| `MAIL_FROM` | `auth-service` | For email | `""` (empty) | `no-reply@example.com` (must be a verified sender in Brevo) |
-| `AUTH_JWK_SET_URI` | `order-service` | Yes | — | `http://localhost:8081/.well-known/jwks.json` (must be absolute `http`/`https` URL; startup fails if blank/invalid) |
-| `AUTH_ISSUER` | `order-service` | Yes | — | `http://localhost:8081` (must match `JWT_ISSUER` **exactly**; startup fails if blank) |
-| `SERVER_PORT` | Both (per service) | No | `8081` / `8082` | Leave commented out when sharing one `.env`; `auth-service` defaults to `8081`, `order-service` to `8082` |
+| Story in the PDF | What the app must do | State |
+|---|---|---|
+| A nervous beginner calls | Save the enquiry, book a trial, convert without typing again, take documents once, sign on the phone | Mostly built. The trial needs Training |
+| The 7 AM rush | Free slots, booking and moving lessons, no double booking, countdown of 20 lessons, sick instructor, car at the garage | **Missing** |
+| Clutch, brake and the hill start | Lesson notes on the phone, progress for any instructor and the parent, mock tests | **Missing** |
+| From learner's licence to test day | 30-day wait, 6-month expiry, RTO test, retest, review, next course | Built, with gaps. The test-day car needs Training |
+| "Car 7 won't start!" | Vehicle papers, services, fuel, fines, breakdown alert, lessons move to another car | Built, except moving the lessons |
+| The owner at month end | Income, dues, GST bill, instructor pay, reports to share | Built, with money errors. Pay needs lessons |
 
-**Optional Spring relaxed-binding overrides (not in `.env.example`):**
+## 2.3 Who uses it
 
-| Env Var | YAML Property | Default | Notes |
-| --- | --- | --- | --- |
-| `APP_SECURITY_TRUST_FORWARDED_FOR` | `app.security.trust-forwarded-for` | `false` | Set `true` **only** behind a trusted reverse proxy that strips/overwrites client `X-Forwarded-For` headers |
-| `APP_SECURITY_RATE_LIMIT_REQUESTS_PER_MINUTE` | `app.security.rate-limit.requests-per-minute` | `5` | Shared per-IP requests/min limit; must be positive |
+| Role | What they do |
+|---|---|
+| OWNER | Everything, including payroll, reports, settings and prices |
+| STAFF | Enquiries, learners, licence, timetable, fleet, bills and payments. **No** payroll, salary or owner's dashboard |
+| INSTRUCTOR | Own timetable, own lessons, lesson notes, breakdown report, own hours and pay |
+| LEARNER | Own bookings, progress, mock tests, licence, bills |
+| PARENT | The child's progress, licence and bills, only if the learner allowed it |
 
-### Generate RSA Keypair (OpenSSL)
+**Note on login:** `auth-service` is good and is not part of this plan. These five roles will be added to its roles table later. Nothing in `auth-service` should be changed by the packages below.
 
-`auth-service` loads a **PKCS#8 PEM** RSA private key and an **X.509 SubjectPublicKeyInfo PEM** RSA public key at startup (`RsaKeyLoader`). It fails fast if either file is missing, unreadable, malformed, or if their moduli do not match. `keys/` is already in `.gitignore`.
+---
+
+# 3. Architecture
+
+## 3.1 The parts
+
+```
+        Browser / phone  (React app - MISSING)
+             |                        |
+        login, refresh          Authorization: Bearer <token>
+             |                        |
+     +---------------+        +-----------------------------------------------+
+     | auth-service  |        | driving-school   (one Spring Boot app)        |
+     | port 8081     | JWKS   | port 8082, base path /api/v1                  |
+     | Spring Boot 4 |<-------| shared | learner | fleet | training* | finance |
+     | GOOD          | public |   ^        |  events in the same transaction | |
+     +------+--------+ keys   |   +--------+---------+----------+-----------+ |
+            |                 +-----------------------+-----------------------+
+     PostgreSQL auth_db                PostgreSQL driving_school
+                                       schemas: common, learner, fleet,
+                                                training*, finance
+     * training = empty schema, no code yet
+```
+
+- **`driving-school` is a modular monolith:** one app, one database, one schema per module.
+- **`auth-service` is separate.** It signs tokens. `driving-school` only checks the signature with the public key.
+- **Times:** everything is Asia/Kolkata (IST).
+
+## 3.2 Folders
+
+```
+merge-work/
+├── README.md               this file
+├── auth-service/           login service. Do not change
+├── driving-school/
+│   ├── README.md           merge notes (partly out of date, see D9)
+│   ├── MODULE_README.md    shared + learner
+│   ├── pom.xml
+│   └── src/main/
+│       ├── java/com/firstgear/
+│       │   ├── shared/     74 files: security, settings, notifications, files, events, TrainingApi
+│       │   ├── learner/    103 files: enquiries, enrolment, licence, RTO tests
+│       │   ├── fleet/      85 files: vehicles, papers, services, fuel, fines, breakdowns
+│       │   └── finance/    100 files: bills, payments, payroll, expenses, reports
+│       └── resources/db/migration/   V1, V2, V3, V5 (V4 is kept for training)
+├── docker-compose.yml      PostgreSQL + Mailpit only
+└── .env.example
+```
+
+## 3.3 Rules every module must keep
+
+1. **A module reads and writes only its own schema.** No joins or foreign keys to another schema.
+2. **Modules talk by events** (`com.firstgear.shared.event`). Listeners run in the same transaction.
+3. **One direct call is allowed:** `com.firstgear.shared.api.TrainingApi`, for answers that are needed at once.
+4. **Two kinds of copied columns.** *Live copies* (name, phone) are updated by events. *Snapshots* (price on a bill, name on an old enrolment) never change.
+5. **Controllers use DTO records only**, never entities. Fields that one role must not see go in a separate DTO.
+6. **Every list is paged** and returns `PageResponse`. Every error returns `ErrorResponse`.
+7. **Money** is `BigDecimal` with 2 decimals. **Every save** carries `version` to stop two people overwriting each other.
+8. **Filter in the database**, never in Java lists. No query inside a loop.
+9. **No wildcard imports.** Use Lombok and constructor injection.
+
+## 3.4 Events between modules
+
+Plan 00 lists 19 events. **7 work fully, 3 are half connected, 9 are not connected.** Every missing side belongs to Training.
+
+| Event | From → to | State |
+|---|---|---|
+| `EnquiryCreated` | learner → finance | Works |
+| `EnquiryConverted` | learner → finance | Works |
+| `GovernmentFeeAdded` | learner → finance | Works |
+| `RtoTestResultRecorded` | learner → finance | Works, but a repeated result counts twice (L19) |
+| `BreakdownReported` | fleet → finance | Works |
+| `VehicleCostRecorded` | fleet → finance | Works |
+| `LearnerBalanceChanged` | finance → learner | Works |
+| `LearnerContactChanged` | learner → finance, training | Half: training side missing |
+| `EnrolmentActivated` | learner → finance, training | Half: no lesson package is made |
+| `EnrolmentCancelled` | learner → finance, training | Half: future lessons are not cancelled |
+| `LearnerLicenceChanged` | learner → training | Sent, nobody listens |
+| `VehicleSaved` | fleet → training | Sent, nobody listens |
+| `VehicleUnavailable` | fleet → training | Sent, nobody listens |
+| `VehicleAvailableAgain` | fleet → training | Sent, nobody listens |
+| `TrialUpdated` | training → learner | Listener ready, nobody sends |
+| `LessonStarted` | training → fleet | Listener ready, nobody sends |
+| `LessonClosed` | training → fleet, learner, finance | Listeners ready, nobody sends |
+| `LessonsReassigned` | training → fleet | Listener ready, nobody sends |
+| `MockReadinessChanged` | training → learner | Listener ready, nobody sends |
+
+## 3.5 Jobs (IST)
+
+| When | Job | Module |
+|---|---|---|
+| Every minute | Send waiting notifications | shared |
+| 02:00 | Recheck 35 days of money totals | finance |
+| 06:05 | Papers, services, expired insurance | fleet |
+| 08:00 | Licence reminders and expiry | learner |
+| 08:30 | Fee reminders | finance |
+| 19:00 | Keep broken vehicles blocked for the next day | fleet |
+| *Missing* | Day-before lesson reminder, lessons not closed, finished packages | training |
+
+---
+
+# 4. Status of the 11 components
+
+The plans do not define a list of 11, so this is the split used here.
+
+| # | Component | Status | What works | What is missing |
+|---|---|---|---|---|
+| 1 | `auth-service` (login) | **Built** | Sign-up, login, Google, refresh, admin API. 34 of 34 tests passed in the earlier check | Nothing to fix. Roles will be added to the roles table later |
+| 2 | Shared base (security, settings, errors, paging) | **Built, with gaps** | Token check, settings, one error format | Setting values are not checked, no rate limit, some errors return 500 |
+| 3 | Learner and licence | **Partial** | Enquiry, convert, enrol, sign, licence dates, RTO tests, reviews | 3 broken lists, no trial, duplicate enrolments allowed, some screens have no endpoint |
+| 4 | Fleet | **Partial** | Vehicles, papers, services, fuel, breakdowns, fines, costs | 3 broken lists, lessons do not move, instructors cannot pick a vehicle |
+| 5 | **Training** | **Missing** | Empty schema, event classes, one interface and a stub that answers 501 | Everything else |
+| 6 | Finance and reports | **Partial** | Bills, payments, refunds, expenses, dashboard, 8 reports in 4 formats | GST off by a paisa, salaries visible to staff, no corrected bill, payroll has no lesson data |
+| 7 | Database and migrations | **Partial** | V1, V2, V3, V5 run on an empty PostgreSQL 18. V6 waits, uncommitted | V4 (training), some unique rules and indexes |
+| 8 | Events between modules | **Partial** | 7 of 19 work | 3 half connected, 9 not connected, 2 event records need more fields |
+| 9 | Notifications and files | **Partial** | Queue, retry, inbox, signed file links | No real SMS, WhatsApp or email. File links are not tied to a person |
+| 10 | **Frontend** | **Missing** | — | All screens for all roles |
+| 11 | Tests, deployment, demo data | **Missing** | Test libraries are in `pom.xml` | No tests in `driving-school`, no Dockerfiles, no demo data |
+
+**Count:** 2 built, 6 partial, 3 missing.
+
+---
+
+# 5. How to run
+
+## 5.1 Before you start
+
+- Java 21, Maven, Docker.
+- **The working folder does not compile today** (W1). Until WP0 is done, run the committed code from a separate folder:
 
 ```bash
+# from merge-work/
+git worktree add ../run-head f305c04
+cd ../run-head/driving-school
+```
+
+- **On this server these ports are taken:** 5432, 5433, 6379, 8000 to 8002, 8025, 8080, 8081, 8082, 5173 to 5175. The commands below use free ones: 5434 for the database and 8090 for the app.
+
+## 5.2 Quick start: `driving-school` only, with test tokens
+
+Use this to work on the backend without the login service. These exact steps were run in this review and worked.
+
+**Step 1. Start a database**
+
+```bash
+docker run -d --name firstgear-pg \
+  -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=driving_school \
+  -p 127.0.0.1:5434:5432 postgres:18-alpine
+```
+
+**Step 2. Build and start the app**
+
+```bash
+mvn -DskipTests package
+openssl rand -hex 32 > /tmp/fg-secret      # test signing key, never commit it
+
+SERVER_PORT=8090 \
+DB_URL=jdbc:postgresql://127.0.0.1:5434/driving_school \
+DB_USERNAME=postgres DB_PASSWORD=devpass \
+AUTH_JWK_SET_URI= \
+AUTH_HMAC_SECRET=$(cat /tmp/fg-secret) \
+AUTH_ISSUER=http://firstgear.local \
+STORAGE_ROOT_DIR=/tmp/firstgear-files \
+STORAGE_SIGNING_SECRET=$(openssl rand -hex 32) \
+java -jar target/driving-school-0.1.0-SNAPSHOT.jar
+```
+
+`AUTH_JWK_SET_URI` must be present and **empty**. Only then is the test key used. Flyway creates all tables by itself.
+
+**Step 3. Make a token for any role**
+
+```bash
+cat > /tmp/fgtoken.py <<'PY'
+import base64, hashlib, hmac, json, sys, time
+role, email = sys.argv[1], sys.argv[2]
+key = open("/tmp/fg-secret").read().strip().encode()
+enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+now = int(time.time())
+head = enc(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+body = enc(json.dumps({"iss": "http://firstgear.local", "sub": "11111111-1111-1111-1111-111111111111",
+                       "email": email, "roles": [role], "iat": now, "exp": now + 28800}).encode())
+print((head + b"." + body + b"." + enc(hmac.new(key, head + b"." + body, hashlib.sha256).digest())).decode())
+PY
+TOKEN=$(python3 /tmp/fgtoken.py OWNER owner@example.test)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/v1/courses
+```
+
+Roles: `OWNER`, `STAFF`, `INSTRUCTOR`, `LEARNER`, `PARENT`. A learner token must use the same email that staff saved on the learner.
+
+**Step 4. Open it from another device** (Tailscale):
+
+- Health: `http://100.85.230.18:8090/actuator/health`
+- Swagger: `http://100.85.230.18:8090/swagger-ui.html`
+
+## 5.3 Full start with `auth-service`
+
+This path was not run in this review. The steps come from the existing docs.
+
+```bash
+# from merge-work/
+cp .env.example .env                       # then fill it in. Never commit it
 mkdir -p keys
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out keys/private.pem
 openssl pkey -in keys/private.pem -pubout -out keys/public.pem
-chmod 600 keys/private.pem
+
+docker compose --profile dev up -d         # PostgreSQL + Mailpit. Needs port 5432 free
+docker compose exec postgres psql -U "<DB_USERNAME>" -d auth_db -c "CREATE DATABASE driving_school"
+
+# auth-service. Use full paths for the keys
+set -a; source .env; set +a
+export JWT_PRIVATE_KEY_PATH=$(pwd)/keys/private.pem JWT_PUBLIC_KEY_PATH=$(pwd)/keys/public.pem
+(cd auth-service && SERVER_PORT=8081 ./mvnw spring-boot:run)
+
+# driving-school, in a second terminal. It must NOT use the DB_URL from .env
+SERVER_PORT=8082 \
+DB_URL=jdbc:postgresql://localhost:5432/driving_school \
+DB_USERNAME="<DB_USERNAME>" DB_PASSWORD="<DB_PASSWORD>" \
+AUTH_JWK_SET_URI=http://localhost:8081/.well-known/jwks.json \
+AUTH_ISSUER=http://localhost:8081 \
+STORAGE_SIGNING_SECRET=$(openssl rand -hex 32) \
+mvn -f driving-school/pom.xml spring-boot:run
 ```
 
-Never commit `keys/private.pem`, `*.pem`, or `*.key` files. Use absolute paths in production or when launching Maven from inside `auth-service/`.
+- `AUTH_ISSUER` must be exactly the same text as `JWT_ISSUER`.
+- Until the five roles are in the roles table, a normal login token gets 401 from `driving-school`. That is expected. Use test tokens (5.2) until then.
 
-### Start Docker Compose (PostgreSQL + Optional Mailpit)
+## 5.4 Settings of `driving-school`
 
-```bash
-cp .env.example .env
-# Edit .env and set DB_USERNAME and DB_PASSWORD (and MAIL_FROM, etc.)
+| Variable | Default | Note |
+|---|---|---|
+| `SERVER_PORT` | 8082 | |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/driving_school` | Same name as in `auth-service` (D2) |
+| `DB_USERNAME`, `DB_PASSWORD` | `postgres`, `postgres` | |
+| `AUTH_JWK_SET_URI` | `http://localhost:8081/.well-known/jwks.json` | Empty = use the test key |
+| `AUTH_ISSUER` | `http://localhost:8081` | Must equal `JWT_ISSUER` |
+| `AUTH_AUDIENCE` | empty | Not checked when empty |
+| `AUTH_ROLE_CLAIM_PATH` | `roles` | |
+| `AUTH_HMAC_SECRET` | empty | Test only |
+| `AUTH_ROLE_MAP_ADMIN`, `AUTH_ROLE_MAP_USER` | `OWNER`, `STAFF` | Only in the uncommitted code. **Unsafe default, see R1** |
+| `FRONTEND_URL` | `http://localhost:3000` | The only web address allowed to call the API |
+| `STORAGE_ROOT_DIR` | `./data/private-storage` | |
+| `STORAGE_SIGNING_SECRET` | a known text | **Always set your own (S5)** |
+| `STORAGE_UPLOAD_TTL_SECONDS`, `STORAGE_DOWNLOAD_TTL_SECONDS` | 900, 300 | |
+| `NOTIFICATION_POLL_INTERVAL_MS` | 60000 | |
+| `LICENCE_REMINDER_CRON` | `0 0 8 * * *` | |
 
-# PostgreSQL 18 only
-docker compose up -d
+**After the first start,** the OWNER should fill these settings (`PATCH /api/v1/settings/{key}`): `school_name`, `school_address`, `school_gstin`, `breakdown_alert_phone`, `breakdown_alert_email`. They are empty in a new database. Without the GSTIN, a bill is not a proper GST bill.
 
-# PostgreSQL 18 + Mailpit dev email server (SMTP :1025, Web UI http://localhost:8025)
-docker compose --profile dev up -d
+---
+
+# 6. What was checked, and how
+
+Tests were done in a temporary copy with a throwaway database. The repo and the 43 uncommitted files were not touched.
+
+| Check | Result |
+|---|---|
+| Committed code (`f305c04`): build | Passes |
+| Committed code: start on an empty PostgreSQL 18 | Passes in about 23 seconds. V1, V2, V3 and V5 run |
+| Uncommitted code: build | **Fails.** `TrainingEventListener.java:98` uses `Instant` without an import |
+| Uncommitted code with that one import added | Builds and starts. V6 runs |
+| Around 60 `GET` calls on both versions | The six list errors are in **both** versions |
+| Fix for the six lists (section 7.1) | Tried in the copy. **All six then return 200**, with and without filters |
+| Money, privacy, file and parallel-click flows | Run on the committed code. Results are in section 7 |
+| No-double-booking SQL (section 8.4) | Run on PostgreSQL 18. It allows back-to-back lessons and refuses clashes |
+| `auth-service` tests | Not run now. 34 of 34 passed in the earlier check |
+
+**Words used in the tables below**
+
+- **Run** = seen in the running app during this review. **Earlier** = seen running in the earlier check (`REMAINING_FLOWS.md`). **Read** = found by reading the code only.
+- **Waiting** = is a fix already written in the 43 uncommitted files? "Yes" does not mean it is tested.
+- **WP** = the work package that owns it.
+- IDs with S, L, F, M, E, D and X keep the same meaning as in `REMAINING_FLOWS.md`. Higher numbers are new.
+- Class names are under `driving-school/src/main/java/com/firstgear/`.
+
+---
+
+# 7. All flaws, by severity
+
+| Severity | Meaning |
+|---|---|
+| **Critical** | Blocks the demo, or leaks private data |
+| **High** | Wrong money, lost work, a security hole, or a main flow that breaks |
+| **Medium** | A real gap, but the main flow still works |
+| **Low** | Clean-up or small comfort |
+
+## 7.1 Critical
+
+### T0. The Training module does not exist (WP5, WP6)
+
+- **Where:** no `com.firstgear.training` package, no `V4__training.sql`. Only `shared/api/StubTrainingApi`, which answers 501.
+- **Effect:** no instructors, timetable, booking, lesson countdown, progress, theory, simulator or mock tests. Because no lesson exists, these also stay empty: payroll, instructor hours, extra-lesson bills, trial lessons, test-day car, usage log, and tracing a fine to a driver.
+- **Fix:** build it as described in [section 8](#8-training-module-plan).
+- **Proof:** Run. `POST /enquiries/{id}/trial` answers 501.
+
+### U0. There is no frontend (WP7 to WP10)
+
+- **Effect:** nobody can use the app. The PDF asks for signing on a phone, lesson notes on a phone, and learners booking by themselves.
+- **Fix:** React + Vite app in a new `frontend/` folder, as in [section 9](#9-frontend-plan).
+
+### X1 to X6. Six list screens return error 500 (WP2, WP3)
+
+| ID | Call | Fails when | WP |
+|---|---|---|---|
+| X1 | `GET /enquiries` | Every combination tried | WP2 |
+| X2 | `GET /learners` | No search text | WP2 |
+| X3 | `GET /vehicles` | No search text | WP3 |
+| X4 | `GET /vehicles/{id}/fuel` | Every combination tried | WP3 |
+| X5 | `GET /vehicles/{id}/usage` | Every combination tried | WP3 |
+| X6 | `GET /licence-cases?expiringInDays=30` | That filter is used | WP2 |
+
+- **Cause:** the queries use `:x IS NULL OR ...`. When the filter is empty, PostgreSQL cannot tell its type (`could not determine data type of parameter`, `function lower(bytea) does not exist`).
+- **It can hide.** X2 and X3 depend on the first call after a restart. If the first call has search text, later empty calls also work. If the first call is empty, they fail until the next restart. So a screen can work in practice and fail in the demo. **Always test right after a restart, with an empty filter first.**
+- **Waiting:** No.
+- **Fix that was tried and works** (8 files):
+
+| Filter type | Do this | Files |
+|---|---|---|
+| Text | Replace every `:q` with `cast(:q as String)`, and `:search` with `cast(:search as String)` | `EnquiryRepository`, `LearnerRepository`, `VehicleRepository` |
+| Date on a column that is never empty | `f.filledAt >= COALESCE(:fromAt, f.filledAt)` and the same for `toAt` | `FuelLogRepository`, `VehicleUsageLogRepository` |
+| Date on a column that can be empty | Add a boolean, such as `:filterByExpiry = false OR lc.llExpiresOn <= :expiresOnOrBefore`. The service passes `date != null` and a dummy date (`LocalDate.EPOCH`, `Instant.EPOCH`) when there is no filter | `LicenceCaseRepository`, `EnquiryRepository`, and their callers `LicenceCaseService`, `EnquiryService` |
+
+- **Do not** use `cast(:date as Instant)` for dates. It was tried. It still gives 500, and it also breaks `GET /licence-cases` without a filter.
+- **Done when:** a test calls each list with no filter, with each single filter, and with all filters.
+
+### W1. 43 files of fixes are not committed and do not compile (WP0)
+
+- **Where:** 41 changed files and 2 new ones (`V6__plan_alignment.sql`, `MyRtoTestResponse.java`), all in `driving-school/`.
+- **Effect:** about 25 good fixes are not in use, and anyone who builds this folder gets an error.
+- **Fix:** add `import java.time.Instant;` to `fleet/listener/TrainingEventListener.java`, fix R1 below, review the diff, commit.
+- **Proof:** Run. With the import added, it builds and starts.
+
+### R1. The waiting code gives public sign-ups STAFF rights (WP0)
+
+- **Where:** `application.yml`, `app.security.role-mapping`, only in the uncommitted code. `USER` becomes `STAFF` and `ADMIN` becomes `OWNER`.
+- **Effect:** every public sign-up gets `USER`, so any stranger could open learners, bills and payments.
+- **Fix:** change both defaults to blank (`${AUTH_ROLE_MAP_ADMIN:}` and `${AUTH_ROLE_MAP_USER:}`). Real roles will come from the roles table later. This is a `driving-school` setting; `auth-service` is not involved.
+- **Proof:** Run. A `USER` token listed learners and was treated as `STAFF`.
+
+### M5. Staff can see and change salaries (WP4)
+
+- **Where:** `finance/service/ExpenseService` (`listExpenses`, `createExpense`, `updateExpense`).
+- **Effect:** paying a salary creates an expense with the instructor's name and amount. Staff can read it, change it, and create `SALARY` rows. The plan says staff must not see payroll.
+- **Fix:** for STAFF, leave out category `SALARY` in the database query. Refuse create and update of `SALARY` with 403. For everyone, refuse edits to rows that have a `source_ref` (this also fixes M12).
+- **Proof:** Run. Waiting: No.
+
+### L11. A learner can open another person's file (WP1, WP2)
+
+- **Where:** `learner/service/LearnerDocumentService.addDocument`, `shared/service/LocalPrivateFileStorageService`.
+- **Effect:** the request takes any `filePath`, and the answer contains a download link for it. A learner saved another learner's file path on their own profile and read the file. The path has a random name, so it is hard to guess, but fleet and finance also send raw paths to the browser (F19).
+- **Fix:** add a table `common.stored_file` (path, category, type, size, uploaded by, uploaded at, used by). Creating an upload link adds a row. Saving a document calls `FileStorageService.claimUpload(...)`, which checks that the file exists, has the right category, was uploaded by the same person or by staff, and is not already used. Every other answer must contain a signed link, never a path.
+- **Proof:** Run. Waiting: No.
+
+### S1. A learner sees other learners' messages (WP0)
+
+- **Where:** `shared/repository/NotificationRepository`.
+- **Effect:** if a message has no email saved on it, every LEARNER can read it, including other people's enrolment messages.
+- **Fix:** a learner, parent or instructor sees only rows with their own email. The role-wide inbox is for staff and owner only.
+- **Proof:** Run. Waiting: **Yes**, and it worked when tried.
+
+### Q0. There are no automated tests in `driving-school` (all packages)
+
+- **Effect:** the plans require 29 tests and none is written. Parallel agents cannot see when they break each other.
+- **Fix:** WP0 adds the test base. Every package writes its own tests ([section 10](#10-tests)).
+
+## 7.2 High
+
+### Shared
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| S2 | `NotificationSenderJob` | No message is really sent. SMS, WhatsApp and email are only written to the log | Add an email sender with Spring Mail (Mailpit locally). Keep one interface per channel. If the phone channel has no provider and an email exists, send the email | Read | No | WP1 |
+| S5 | `application.yml`, `LocalPrivateFileStorageService` | The default key for file links is a known text, so anyone could make a valid link to a file | Stop at startup if the key is missing or is the default, unless the profile is `dev`. Remove the hard-coded value from the class | Read | No | WP1 |
+| S12 | `FileController.uploadSigned` | This public call loads the whole upload into memory **before** it checks the link or the size. A few very large uploads can stop the server | Check the link first, then `Content-Length`, then copy the stream to disk and stop after 10 MB | Read | No | WP1 |
+| S13 | `LocalPrivateFileStorageService.storeByToken` | One upload link works many times for 15 minutes. A document can be replaced after staff checked it | Open the file with `CREATE_NEW` and answer 409 if it exists. Mark the `stored_file` row as uploaded | Run | No | WP1 |
+| S16 | `NotificationService.enqueue` | It checks for a repeated key, then inserts. If two arrive together, the insert fails and the **whole business action** is undone | Use `INSERT ... ON CONFLICT (dedupe_key) DO NOTHING` | Read | No | WP1 |
+| S17 | `SecurityConfig` | No request limit on the public calls: signing form, shared report, file links | Add a filter with a limit per IP address. Answer 429. Memory is enough for one server | Run (200 calls, no limit) | No | WP1 |
+
+### Learner and licence
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| L28 | `EnrolmentService.create`, `activate` | The same learner can be enrolled twice in the same course. Both became active and **two bills** were made | Refuse a second open enrolment for the same learner and course. Add a unique index on `(learner_id, course_code)` where status is DRAFT, AWAITING_SIGNATURE or ACTIVE, except REFRESHER | Run | No | WP2 |
+| L25 | `EnrolmentService.cancel` | After cancelling, the learner stays ACTIVE with the old course. The licence case and booked test stay open | On cancel: clear the current course and counters, close the licence case, cancel the booked test and release the car. If no other course is open, set DROPPED | Earlier | Partly (the event is not sent for unused drafts) | WP2 |
+| L29 | `LicenceCaseService.update` | Staff can set any stage by hand. A new case jumped to PASSED. A licence issued in 2030 and expired in 2029 was accepted | Keep a list of allowed next stages and answer 409 for others. Refuse a future issue date and an expiry before the issue date | Run | No | WP2 |
+| L14 | `RtoTestService.bookTest` | A test can be booked in the past, without documents, or when the case is already PASSED or CLOSED | Check: slot is in the future, documents are complete for the LL test, and the stage allows it | Earlier | Partly (two open tests are refused) | WP2 |
+| L20 | `RtoTestService.recordResult` | A result can be saved before the test day | Refuse if `slot_at` is in the future | Earlier | No | WP2 |
+| L23 | `LicenceCaseService` (government fee) | A double click makes two bills | Add a `requestKey` with a unique rule, as payments have | Earlier | No | WP2 |
+| L24 | `EnrolmentService`, `LearnerService` | Nothing ever sets COMPLETED. A finished learner stays ACTIVE | Set the enrolment COMPLETED when no lessons are left and the licence case is finished or not needed. Set the learner COMPLETED when no enrolment is open | Read | No | WP2 |
+| L31 | learner controllers | Endpoints that screens need are missing | Add `GET /enrolments`, `GET /enrolments/{id}`, `GET /licence-cases/{id}`, `GET /rto-tests` (filter by date and status), `GET /licence-cases/{id}/government-fees`, `POST /enquiries/{id}/reopen` | Read | No | WP2 |
+| L17 | — | No staff dashboard, and no list of upcoming tests or tests without a car | Add `GET /staff/today`: follow-ups due, tests in 7 days, tests without a car, licences near expiry, documents to check | Read | No | WP2 |
+| L41 | `EnquiryService.convert`, `LearnerService` | A learner without an email can never log in, and nobody is told | Show a warning flag `canLogin=false` in the learner detail and list. Ask for the email on convert | Read | No | WP2 |
+| L37 | `SignFormRequest` | The signature image has no size limit on a public call | Add `@Size(max = 700000)` and check that it is a real PNG or JPEG | Read | No | WP2 |
+
+### Fleet
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| F6 | `VehicleController` | An instructor gets 403 on the vehicle list, so cannot pick the car for a breakdown report | Add `GET /vehicles/options` for OWNER, STAFF and INSTRUCTOR with only id, code and registration number | Earlier | No | WP3 |
+| F7 | `BreakdownService.reportBreakdown` | Reports at the same moment give 500. One was saved, three failed | Lock the vehicle row first, then look for an open breakdown | Run | Yes | WP0 |
+| F15 | `FuelLogService` | Two fuel receipts at the same moment: one is refused | Lock the vehicle row first | Earlier | Yes | WP0 |
+| F20 | `V3__fleet.sql` | The 18 first vehicles were added by SQL, so `VehicleSaved` was never sent. Training will not know them | When the app starts, publish `VehicleSaved` once for every vehicle. Training updates its copy, so repeats are safe | Read | No | WP3 |
+| F22 | `ServiceRecordService.updateService` | If the request has no status, the service becomes DONE. Typing only the cost closes the job and frees the car | Keep the old status when none is sent | Read | No | WP3 |
+| F23 | `ServiceRecordService.updateService` | A DONE or CANCELLED service can be opened again. The planned dates cannot be moved (this was F5) | Allow only PLANNED → IN_PROGRESS → DONE, or CANCELLED. Let staff change planned dates, and send the block again with the same `sourceRef` | Read | No | WP3 |
+| F26 | `TrafficFineService.addFine` | If two trips match the time, it silently takes the latest. The plan says never guess | If more than one trip matches, save it as not matched and show all candidates. Refuse hand-typed trips that overlap | Read | No | WP3 |
+| F1 | `VehicleService.retire` | Future lessons are not checked | Call `TrainingApi.hasFutureLessons(vehicleId)` and answer 409 if true | Read | No | WP3 |
+| F3 | `FleetScheduler`, `V3` | The insurance check runs at 06:05 but the school opens at 06:00. A vehicle with no insurance paper is never blocked | Run it at 00:05 and once at startup. Treat "no insurance paper" as expired | Read | No | WP3 |
+
+### Finance
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| M1 | `InvoiceService.createAndIssueInvoice` | The ₹10,500 bill has GST 1,601.70 and taxable 8,898.30. The plan requires 1,601.69 and 8,898.31. Tax is rounded on each line | Calculate the tax once on the total, then split it over the lines. The last line takes the rest | Run | No | WP4 |
+| M2 | `GstCalculationService` | On that bill CGST is 800.86 and SGST 800.84 | Split the bill total once: 800.85 and 800.84. A one-paisa difference is normal for an odd amount | Run | No | WP4 |
+| M3 | `InvoiceService.createForEnrolment` | A big discount gives a wrong bill. An agreed price of 2,500 was billed as 3,000 | Take the discount from the course part first and the rest from the licence part. The bill must always equal the agreed price | Earlier | No | WP4 |
+| M4 | `InvoiceService.cancelInvoice` | A cancelled bill cannot be made again, because `source_ref` is unique. The learner ends with no bill | Add `POST /invoices/{id}/reissue`. New number, and `replaces_invoice_id` points to the old one. Make `source_ref` unique only for bills that are not cancelled | Earlier | No | WP4 |
+| M24 | `PaymentService.refundPayment`, `FinanceEventListener.onEnrolmentCancelled` | After a cancelled course and a part refund, **the refunded money is due again**. The bill showed ₹5,000 due and its instalments stayed open, so reminders would go to someone who left | Add `POST /accounts/{learnerId}/settle` (OWNER): keep the used part, issue a credit note for the rest, cancel open instalments, set due to 0 and clear `needs_settlement` (M11). Send no fee reminders while it is set | Run (the due amount). Read (the reminders) | No | WP4 |
+| M25 | `PaymentService.recordPayment`, `refundPayment` | If a `requestKey` is used again for **another** bill, the app answers 201 with the old receipt. The new payment is lost without a warning | If the key exists, compare bill, amount and type. If they differ, answer 409 | Run | No | WP4 |
+| M26 | `RecordPaymentRequest.paidAt` | A payment dated in 2030 was accepted. It got a 2029-30 receipt number and a 2030 report row | Refuse a future time. Allow STAFF to go back 7 days at most, and OWNER any date | Run | No | WP4 |
+| M6 | `PayrollService.generatePayroll` | A lesson saved after payday is never paid | Include every unpaid entry up to the end of the month, not only that month's entries | Earlier | No | WP4 |
+| M7 | `PayrollService.payPayroll` | A lesson added after approval is marked as paid, but its money is not in the salary | Set `payroll_id` on the entries when the payroll is **approved**. On pay, touch only those | Earlier | No | WP4 |
+| M8 | `LearnerAccountService.refreshBalancesAndPublish` | "Overdue" changes only when a bill or payment changes. A due date 10 days old still showed ₹0 | Recalculate overdue amounts in one SQL update every night at 00:10, or calculate them in the query | Earlier | No | WP4 |
+
+### Events and contracts
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| E1 | `shared/event/LessonClosed` | No enrolment id and no learner email. With two courses, the lesson counters of one overwrite the other | Add `enrolmentId` and `learnerEmail`. The learner listener updates counters only if it is the current enrolment | Read | No | WP0, WP2 |
+| E2 | `shared/event/EnrolmentActivated` | It does not carry preferred days and times, or "already has a licence" | Add `hasLearnerLicence`, `preferredDays`, `preferredTimeFrom`, `preferredTimeTo` | Read | No | WP0, WP2 |
+| E5 | `RtoTestService.bookTest`, `EnquiryService.markLost` | They catch errors from `TrainingApi` inside the same transaction. The real module will mark that transaction as failed, so **the RTO test is lost** even though the error was caught | `reserveTestCar` must not throw when no car is free. It returns `held=false` and a reason. Add a test for it | Read | No | WP0, WP2, WP5 |
+| S11 | `shared/api/TrainingApi` | No way to ask "does this vehicle have future lessons?" | Add `boolean hasFutureLessons(UUID vehicleId)`. The stub returns false | Read | No | WP0 |
+
+### Setup
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| D1 | `docker-compose.yml` | It creates only `auth_db`. `driving_school` must be made by hand | Add an init script that creates both databases | Read | No | WP11 |
+| D2 | `.env.example` | Both services read `DB_URL`. One shared `.env` connects the app to the wrong database | In Compose, give each service its own `DB_URL`. Use `AUTH_DB_URL` and `APP_DB_URL` in `.env` | Read | No | WP11 |
+| D5 | repo root | No Dockerfiles. No one-command start | Add Dockerfiles, and all services with health checks in Compose | Read | No | WP11 |
+| D12 | — | A new database shows only zeros. There are no demo learners, instructors, lessons or bills | Load demo data by calling the API, so all events run ([WP12](#wp12-demo-data-and-final-check)) | Run | No | WP12 |
+| AR1 | `driving-school/pom.xml` | Spring Boot 3.4.5 is old. Free support for 3.4 [ended on 31 December 2025](https://www.herodevs.com/blog-posts/spring-boot-versions-eol-dates-and-latest-releases-april-2026) with 3.4.13 as the last free version | Now: move to 3.4.13. After the demo: move to the 4.x line that `auth-service` uses. Check the [official support list](https://github.com/spring-projects/spring-boot/wiki/Supported-Versions) first | Read | No | WP0 |
+
+## 7.3 Medium
+
+### Shared
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| S3 | `NotificationSenderJob` | An urgent message waits up to 60 seconds | After commit, send URGENT messages at once and push them to open screens | Read | No | WP1 |
+| S4 | `NotificationController.stream` | The browser's `EventSource` cannot send the login header. It also works for one server only | Demo: the screen asks for new messages every 20 seconds. Later: read the stream with `fetch`, and use Redis for more servers | Read | No | WP7 |
+| S6 | `LocalPrivateFileStorageService` | The real content of a file is not checked. Plain text was accepted as a PDF | Check the first bytes for JPG, PNG and PDF | Run | No | WP1 |
+| S7 | `GlobalExceptionHandler` | A wrong URL or method gives 500, not 404 or 405 | Handle `NoResourceFoundException` and `HttpRequestMethodNotSupportedException` | Run | Yes | WP0 |
+| S8 | `GlobalExceptionHandler`, list controllers | A wrong sort field gives 500 | Keep a list of allowed sort fields per screen. Answer 400 for others | Run | No | WP1 |
+| S9 | `application.yml` | Page size has no limit of 100 in learner and finance lists | `spring.data.web.pageable.max-page-size: 100` | Earlier. The fix: Run | Yes | WP0 |
+| S10 | `SettingService.update` | Setting values are not checked. `open_time = banana` was accepted. Later, unrelated users get errors | Keep a type and range per key: time, number, percent, yes/no, or a fixed list. Answer 400 | Run | No | WP1 |
+| S14 | `storeByToken` | It accepts a file type different from the one in the link. A PNG was saved over a PDF link | The type must equal the type in the link | Run | No | WP1 |
+| S15 | `NotificationSenderJob` | A whole batch is sent inside one database transaction. Two servers would send twice. Failed messages are tried again with no pause | Claim rows with `FOR UPDATE SKIP LOCKED`, send outside the transaction, add `next_attempt_at` with growing waits | Read | No | WP1 |
+
+### Learner and licence
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| L1 | `EnquiryController` | There is no "cancel trial". It happens only when the enquiry is marked lost | Add `POST /enquiries/{id}/trial/cancel` | Read | No | WP2 |
+| L2 | `EnquiryService.convert` | "Already has a learner's licence" and preferred days and times are lost | Save them on the learner (V8) and send them in `EnrolmentActivated` | Read | No | WP2 |
+| L3 | `UpdateLearnerRequest` | A wrong date of birth cannot be corrected | Add it for OWNER and STAFF. Check the minimum age again | Read | No | WP2 |
+| L4 | `learner.course` | A scooter refresher is refused | Set the refresher course to ANY | Earlier | Yes (V6) | WP0 |
+| L5 | `EnrolmentService.sendForm` | The message to the learner does not contain the link | Put the link in the message | Earlier | Yes | WP0 |
+| L6 | — | There is no page to open the link and sign | Page `/enrolment-forms/:token` in the frontend. The waiting code sends this exact path | Read | No | WP10 |
+| L7 | `EnrolmentService` | The school name is empty on the form | Use a default name when the setting is empty | Earlier | Yes | WP0 |
+| L9 | `EnrolmentService.activate` | With a second course, the licence case stays linked to the old one | Link it to the new enrolment | Read | Yes | WP0 |
+| L10 | `LearnerDocumentService` | The missing-documents list is empty at the start, and the learner photo is never set | Fill both | Read | Yes | WP0 |
+| L12 | `LicenceCaseService` | A new learner's licence after expiry does not open the case again | Open it again and restart its reminders | Read | Yes | WP0 |
+| L13 | `LicenceReminderJob` | Expiry reminders (60, 30, 15, 7, 1 days) go out only on the exact day. If the app is down that day, one is lost | Send the latest step that is due and not yet sent. The unique key already stops repeats | Read | No | WP2 |
+| L15 | `RtoTestService.bookTest` | Two open driving tests are allowed | Refuse the second | Earlier | Yes | WP0 |
+| L16 | `RtoTestService` | The test-day car is never held | Works once Training implements `reserveTestCar` | Earlier | No | WP5 |
+| L18 | `RtoTestService.recordResult` | After a failed test, "extra lessons" is only text. The suggested new date is not saved | Save `suggested_retest_on`. Add a link to book extra lessons | Earlier | No | WP2 |
+| L19 | `RtoTestService.recordResult` | The same result can be saved twice and counts twice in the pass rate | Refuse if the test is not BOOKED | Earlier | Yes | WP0 |
+| L21 | `RtoTestService` | A cancelled or moved test counts as an attempt | Do not count them | Read | Yes | WP0 |
+| L22 | `ReviewService` | Accepting the next-course offer does nothing | Create an enquiry for that course and tell staff | Read | No | WP2 |
+| L26 | `MyLearnerResponse` | The learner sees the staff's private note on a test | Use a separate DTO | Read | Yes | WP0 |
+| L27 | `ChildSummaryResponse` | A parent sees no lesson progress and no test date | Add the test date here. Progress comes from Training | Earlier | No | WP2, WP6 |
+| L30 | `EnrolmentService.signForm` | The public signing call returns the full enrolment: internal ids, phone, prices and a link to the PDF | Return only the enrolment number, name, course and signed time | Run | No | WP2 |
+| L32 | `LicenceReminderJob` | The whole job is one transaction. One bad row stops all reminders | One small transaction per licence case. Log the failed ones | Read | No | WP2 |
+| L33 | `LicenceReminderJob` | When a learner's licence runs out, nobody is told | Send a message to the learner and to staff | Read | No | WP2 |
+| L34 | `EnquiryService.convert` | The person who called is saved as the parent, even if they are a friend or a spouse | Do this only when the relation is father, mother or guardian | Read | No | WP2 |
+| L35 | `EnquiryService.update`, `LearnerService.update` | `PATCH` needs every field. A missing field is cleared | Change only the fields that were sent | Read | No | WP2 |
+| L39 | `RtoTestService.recordResult` | Passing the LL test does not move the stage | Ask for the LL number and date, then set LL_ISSUED | Read | No | WP2 |
+
+### Fleet
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| F2 | `FleetScheduler` | The same service reminder is sent every day | Send once per due date | Read | Yes | WP0 |
+| F4 | `VehicleDocumentService` | Correcting an insurance date does not block or free the vehicle | Check again after every edit | Read | Yes | WP0 |
+| F8 | `BreakdownService` | The reporter's name and phone are typed by hand | Take the name and email from the login. For an instructor, take the phone from Training. Keep typed values only for STAFF | Read | No | WP3 |
+| F9 | `FleetScheduler` (19:00 job) | A breakdown reported between 19:00 and 20:00 is not blocked for the next morning | If it is reported after 19:00, block until the next day's closing time at once | Read | No | WP3 |
+| F10 | `BreakdownService.resolve` | The resolve note is only in the log | Save it in a new column `resolve_note` | Read | No | WP3 |
+| F11 | `TrainingEventListener.onLessonClosed` | Usage ends when the button was pressed, not when the lesson ended. A fine can match the wrong lesson | Use `toAt` | Read | Yes | WP0 |
+| F13 | `TrafficFineMapper` | A suggested driver is not shown to staff | Show it as a suggestion | Read | Yes | WP0 |
+| F12 | `TrafficFineService` | A fine can never be traced to an instructor or learner, because no lesson exists. It works only with a trip typed by hand | Works once Training sends `LessonStarted` and `LessonClosed` | Earlier | No | WP5 |
+| F14 | `TrafficFineService` | A fine that was not matched is never checked again. A trip that is still open never matches | Add `POST /fines/{id}/retrace`, and trace again when a trip is added. Treat an open trip as "until now" | Read | No | WP3 |
+| F16 | `FleetCostService` | Moving a cost to another month, or entering one repair in two places, gives wrong totals | One method that removes the old line and adds the new one | Read | Yes | WP0 |
+| F17 | fleet controllers | Fines cannot be edited or deleted. Papers and services cannot be deleted. A repair cost cannot be corrected | Add them for OWNER and STAFF. Each one publishes `VehicleCostRecorded` with the new amount, or 0 | Read | No | WP3 |
+| F18 | `FuelLogService` | A fuel receipt entered a day late is refused, because its km is lower | Accept it if a later receipt has a higher reading | Earlier | Yes | WP0 |
+| F19 | fleet DTOs | Raw file paths go to the browser | Return signed links, as the learner module does | Read | No | WP3 |
+| F21 | `V3` first papers | They have a cost but no matching expense | Remove the cost on untouched rows | Read | Yes (V6) | WP0 |
+| F24 | `VehicleService.computeActiveBlockReasons`, list | A planned service is not counted as a block. A vehicle with expired insurance shows as AVAILABLE in the list | Add both checks. Return `blockedReason` in the list row | Read | Partly (dashboard count only) | WP3 |
+| F27 | `FuelLogService.updateFuel` | After correcting one receipt, "km since last" on the next receipt is wrong | Recalculate the next receipt too | Read | No | WP3 |
+| F29 | `FleetScheduler` | Paper reminders go out only on the exact day | Same fix as L13 | Read | No | WP3 |
+
+### Finance
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| M9 | `DueReminderService` | Fee reminders go out only on the exact day | Same fix as L13 | Read | No | WP4 |
+| M10 | `DueReminderService.scheduleTestDueReminder` | "Fee still due before the test" exists, but nothing calls it | The waiting code does this in the learner module, which knows the test date. Then delete the unused finance method | Read | Yes | WP0, WP4 |
+| M11 | `LearnerAccountService` | `needs_settlement` can never be cleared | Part of the fix for M24 | Read | No | WP4 |
+| M12 | `ExpenseService.updateExpense` | Staff can edit an expense that came from fleet. Then fleet and finance show different amounts | Refuse it with 409 and say "correct it in Fleet" | Earlier | No | WP4 |
+| M13 | `FinanceEventListener.onLessonClosed` | Bills for extra lessons, late cancels and no-shows are ready, but no lesson exists | Needs Training. Write a test with a sample event | Read | No | WP4, WP5 |
+| M14 | `PayrollService` | Payroll is always empty, because no lesson exists | Needs Training | Earlier | No | WP5 |
+| M15 | `finance.invoice.learner_id` | The trial fee is never used. A bill needs a learner, but a trial is for an enquiry | Decision 3 in [section 12](#12-decisions-needed). Default: the trial stays free | Read | No | WP4 |
+| M16 | `InvoiceService`, `InvoiceLineRepository` | Refresher joins are not counted as enrolments in "income by course" | Count REFRESHER lines too, in both places | Read | No | WP4 |
+| M17 | `ExpenseService` | An expense typed with a vehicle id but no code is left out of cost by vehicle | Require the code when an id is given, or group by id | Read | No | WP4 |
+| M18 | `PayrollController` | `month=2026-12` gives 400. Fleet accepts it | Accept `YYYY-MM` (`YearMonth`) | Run | No | WP4 |
+| M19 | `ReportShareService` | A shared link opens raw data, not a page. There is no list of links, so an old one is hard to stop | Add `GET /report-shares`. Make a public page in the frontend | Read | No | WP4, WP10 |
+| M20 | `ReportService` | The payroll and dues reports show totals only, even to the owner | Show names in the owner's report. Keep names out of shared links | Read | No | WP4 |
+| M21 | `PaymentService.recordPayment` | The same payment sent twice at once: saved once, but the others get 409, not the receipt | Lock the bill first, then look for the key again | Run (one 201, five 409) | No | WP4 |
+| M22 | `FinanceException` | A finance error during enrolment shows a general 500 | Use the shared exception types | Read | Yes | WP0 |
+| M23 | `LearnerAccountService.updateContactCopies` | A removed learner or parent email stays in finance. The old email keeps access to the account. If a new learner uses that email, "my account" can fail | Copy empty values too. Add a unique index on `lower(learner_email)` | Earlier (parent). Read (learner) | No | WP4 |
+| M27 | `InvoiceService.createForExtraLesson`, `createForGovernmentFee` | The bill date is the lesson or payment date, so numbers and dates are out of order, and a bill can fall in a closed month | Bill date = today. Show the lesson date in the line text | Read | No | WP4 |
+| M28 | `CommonIntegrationService` | Finance reads and writes the shared tables with its own SQL | Use `SettingService` and `NotificationService` | Read | No | WP4 |
+| M33 | `FinanceEventListener.onLessonClosed` | If one lesson event comes twice, pay and bill are made once, but the daily lesson count goes up twice | Save the lesson id once, and count only when it is new | Read | No | WP4 |
+
+### Database
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| DB1 | `application.yml` | `out-of-order: true` is on because V4 comes late | Keep it until all packages are merged. Then turn it off before any real use | Read | No | WP12 |
+| DB2 | `V3__fleet.sql` | Demo vehicles are inside a normal migration, so a real school would get them too | Never edit V3. Put all new demo data outside migrations (WP12). A real school retires these rows | Read | No | WP12 |
+| DB3 | all migrations | The no-double-booking rule needs the `btree_gist` extension, and no migration adds it | `CREATE EXTENSION IF NOT EXISTS btree_gist;` in V4. The database user needs the right to do so | Run | No | WP5 |
+| DB4 | `V5__finance.sql` | No column links a new bill to the cancelled one | `replaces_invoice_id` in V10, with M4 | Read | No | WP4 |
+| DB5 | `V2__learner.sql` | The search index is on `full_name`, but the query uses `lower(full_name)`, so the index is not used | Add trigram indexes on `lower(full_name)` and `phone` in V8 | Read | No | WP2 |
+| DB6 | `V2__learner.sql` | The database does not stop two open enrolments or two open driving tests | Add unique partial indexes in V8. Check old data first | Read | No | WP2 |
+
+### Architecture and setup
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| AR2 | whole app | The module rules are only on paper. Nothing stops one module from using another's classes | Add an ArchUnit test: a module may use only `shared` and its own package | Read | No | WP0 |
+| AR3 | jobs, live push, file folder, rate limit | The app is safe on **one** server only | Keep one server for the demo and say so. For two servers: job locks, Redis, object storage | Read | No | later |
+| AR4 | all listeners | One failing listener undoes the whole action. For example, a finance error stops an enrolment | This is the plan's choice. Keep it, but show the real reason (M22) and test it | Read | Partly | WP4 |
+| E3 | `VehicleSaved` | It does not say if a vehicle can be booked | Training decides: dual control for cars, not retired. Scooters do not need dual control | Read | No | WP5 |
+| E4 | Training start | Learners who enrolled before Training exists have no lesson package | Start the demo from an empty database. For old data, add an OWNER action that creates missing packages | Read | No | WP5 |
+| D3 | `.env.example` | None of the app's own settings are listed. It still mentions an old "order-service" | Rewrite it from section 5.4 | Read | No | WP11 |
+| D6 | this server | Ports 8081 and 8082 are used by other projects | Make every port a variable in Compose | Run | No | WP11 |
+| D7 | `SecurityConfig` | Only one web address may call the API. A phone on Tailscale is refused | Read a comma-separated list from `ALLOWED_ORIGINS` | Read | No | WP1 |
+| D9 | `driving-school/README.md`, module READMEs | They say the code was never compiled and show old event contracts | Each package corrects its own module README. WP11 corrects `driving-school/README.md` | Read | No | WP11 |
+| D11 | `docker-compose.yml` | The database port 5432 is fixed, and it is taken here | `${DB_PORT:-5432}:5432` | Run | No | WP11 |
+| D13 | — | Nothing builds and tests the code automatically | Add one script, `scripts/check.sh`, that builds, tests and lints both apps. Every package runs it | Read | No | WP11 |
+
+## 7.4 Low
+
+| ID | Where | Problem | Exact fix | Proof | Waiting | WP |
+|---|---|---|---|---|---|---|
+| S18 | `SecurityConfig` | API docs are open to everyone | Turn them off with a setting outside development | Run | No | WP1 |
+| S19 | `FoundationSampleController` | Sample endpoint `/samples/validate` is left over | Delete it. Keep `/health/me` | Read | No | WP1 |
+| S20 | `SettingService` | Settings are read from the database on every call | Cache in memory, clear on update | Read | No | WP1 |
+| S21 | `GlobalExceptionHandler` | Internal Java messages can reach the user | Use a fixed message, log the detail | Read | No | WP1 |
+| S22 | whole app | Workspace rules ask for Redis, and it is not used | Decision 7. Not needed for one server | Read | No | later |
+| S23 | `FleetTimeUtils`, `FleetBaseEntity`, `BaseFinanceEntity` | They repeat shared classes | Use `BusinessTime` and `BaseEntity` | Read | No | WP3, WP4 |
+| S24 | `NotificationRepository` | The list is ordered twice | Remove one | Read | No | WP1 |
+| L8 | `EnrolmentFormPublicController` | The saved IP address is the proxy's address | `server.forward-headers-strategy: framework`, only behind a trusted proxy | Read | No | WP1 |
+| L36 | `ReviewService` | A review can be changed at any time | Allow one submit, or edits for 24 hours | Read | No | WP2 |
+| L38 | `SearchController`, list searches | Typing `%` returns everyone, because it is not escaped | Escape `%`, `_` and `\` | Run | No | WP2, WP3, WP4 |
+| L40 | `EnrolmentService.signForm` | Files are written before the database save. If the save fails, files stay behind | Delete the file on rollback | Read | No | WP2 |
+| F25 | `BreakdownService`, `TrafficFineService` lists | Extra queries for each row | Read one table | Read | Yes | WP0 |
+| F28 | `FleetScheduler` | Two papers of type OTHER on one vehicle share a reminder key | Put the paper id in the key | Read | No | WP3 |
+| F30 | `BreakdownService` | The lesson id in a report is not checked | Check it with Training, or ignore it | Read | No | WP3 |
+| M29 | `DueReminderService` | One query for each instalment, and all rows are loaded at once | Join in one query and read in pages | Read | No | WP4 |
+| M30 | `InvoiceService.createForEnrolment` | With a 100% discount, a ₹0 bill stays "ISSUED" | Mark it PAID at once | Read | No | WP4 |
+| M31 | `DueReminderService` | If a test moves, the old fee reminder is still sent | Solved when M10's unused method is deleted | Read | No | WP4 |
+| M32 | `ReportService.buildGstReport` | CGST and SGST are half of the total, so they can differ from the bills by paise | Save CGST and SGST on each line and add them up | Read | No | WP4 |
+| M34 | `SummaryReconciliationService` | The nightly check corrects money only, not lessons or enquiries, and only 35 days back | Write it in the module README. Add an OWNER action for a longer period | Read | No | WP4 |
+| AR5 | repo root | The workspace rule asks for `backend/` and `frontend/`. Here the backend has two folders | Keep the names. Moving them now would break every branch | Read | No | — |
+| AR6 | controllers | The workspace rule asks for separate admin and user controllers | New controllers follow it. Do not rewrite the old ones | Read | No | WP5, WP6 |
+| AR7 | courses, settings, documents, payroll lists | They are not paged | Leave them. They are short, fixed lists | Read | No | — |
+| D4 | `keys/` | The login keys are not in the repo (correct), so a new machine cannot start until they are made | Add `scripts/make-keys.sh` and mention it in the run steps | Read | No | WP11 |
+| D8 | `pom.xml` | Flyway warns that PostgreSQL 18 is newer than it was tested with | It works. Update it together with Spring Boot | Earlier | No | WP0 |
+| D10 | this server | A leftover container `fgtest-pg` (port 55432) is running | Ask its owner, then remove it | Run | No | WP11 |
+
+---
+
+# 8. Training module plan
+
+This is the largest missing part. Two agents build it: **WP5 (timetable)** and **WP6 (progress)**.
+
+## 8.1 What it must do
+
+| Need | IDs |
+|---|---|
+| Instructors with shifts, leave and hourly pay (pay is for OWNER only) | T1 to T6 |
+| A copy of vehicles that can be booked, with their blocked times | T7 |
+| Free slots, booking, moving, cancelling, no double booking | T8 to T18 |
+| Lesson package that counts down, late cancel, no-show, extra lessons, trial | T19 to T25 |
+| Sick instructor, broken car, lesson start and close, test-day car | T26 to T29 |
+| Lesson notes, skills, theory, simulator, mock tests, "who is ready" | T30 to T34 |
+
+## 8.2 Package layout
+
+```
+com.firstgear.training/
+├── api/          LessonQuery + a stub (made and frozen by WP0)
+├── schedule/     WP5: controller, dto, entity, mapper, repository, service, listener, job
+└── progress/     WP6: controller, dto, entity, mapper, repository, service, listener, job
 ```
 
-For local email testing with Mailpit, use these values in `.env`:
+`LessonQuery` is the only door between the two parts, so WP5 and WP6 can work at the same time:
 
-```env
-BREVO_SMTP_HOST=localhost
-BREVO_SMTP_PORT=1025
-BREVO_SMTP_USERNAME=
-BREVO_SMTP_PASSWORD=
-MAIL_FROM=no-reply@example.local
+```java
+public interface LessonQuery {
+    Optional<LessonRef> findLesson(UUID lessonId);
+    Optional<InstructorRef> currentInstructor();                       // from the login email
+    Optional<PackageRef> findActivePackage(UUID learnerId, String vehicleType);
+
+    record LessonRef(UUID id, UUID learnerId, UUID instructorId, String instructorName,
+                     String vehicleType, String status, Instant fromAt, Instant toAt) {}
+    record InstructorRef(UUID id, String name, String email) {}
+    record PackageRef(UUID id, UUID enrolmentId, UUID learnerId, String learnerName, String learnerEmail,
+                      String parentEmail, boolean parentCanView, String vehicleType,
+                      boolean includesTheory, boolean includesRoadSigns, int simulatorSessions) {}
+}
 ```
 
-When `BREVO_SMTP_USERNAME` is blank, `MailConfig` logs a warning and sets `mail.smtp.auth=false` so unauthenticated local Mailpit works without changing `application.yml`.
+## 8.3 Tables
 
-### Run `auth-service` and `order-service`
+Every table also has `id`, `created_at`, `updated_at`, `created_by_email`, `version`.
 
-**Terminal 1 — `auth-service` (`http://localhost:8081`):**
+**`V4__training.sql` (WP5)**
 
-```bash
-# Run from the repository root
-set -a && source .env && set +a
-export JWT_PRIVATE_KEY_PATH="$(pwd)/keys/private.pem"
-export JWT_PUBLIC_KEY_PATH="$(pwd)/keys/public.pem"
-(cd auth-service && ./mvnw spring-boot:run)
-```
+| Table | Main columns |
+|---|---|
+| `instructor` | name, phone, email (unique, ignoring case), gender, can_teach_car, can_teach_scooter, active |
+| `instructor_rate` | instructor_id, hourly_rate, from_date. A new rate from next month must not change old lessons |
+| `instructor_shift` | instructor_id, day_of_week, from_time, to_time |
+| `instructor_leave` | instructor_id, from_at, to_at, type (LEAVE, SICK, OTHER), note, cancelled_at |
+| `bookable_vehicle` | vehicle_id (unique), code, registration_no, vehicle_type, transmission, dual_control, status, bookable, saved_at (older events are ignored) |
+| `vehicle_block` | vehicle_id, source_ref, reason, from_at, until_at (empty = no end). Unique on vehicle_id + source_ref |
+| `lesson_package` | enrolment_id (unique), learner copies (name, phone, email, parent email, parent may view), course code and name, vehicle_type, lessons_total, lessons_used, lesson_minutes, simulator_sessions, includes_theory, includes_road_signs, includes_test_car, extra_lesson_price, pick-up address, wants_woman_instructor, preferred days and times, ll_number, ll_expires_on, has_learner_licence, usual_instructor_id, usual_vehicle_id, status |
+| `lesson` | lesson_no, kind, status, package_id, enquiry_id, rto_test_id, copies of learner, instructor and vehicle names, from_at, to_at, busy_from_at, busy_to_at, pick-up address, start_km, end_km, charge_amount, hourly_rate (snapshot when closed), cancel_reason, attention_reason |
+| `lesson_change_log` | lesson_id, action, old value, new value, reason, by |
 
-Flyway runs `V1__init.sql` automatically on startup, creates all 6 tables, and seeds the `USER` and `ADMIN` roles. Hibernate uses `ddl-auto: validate` and fails fast if the schema does not match the entities.
+**`V11__training_progress.sql` (WP6)**
 
-**Terminal 2 — `order-service` (`http://localhost:8082`):**
+| Table | Main columns |
+|---|---|
+| `skill` | code, name, vehicle_type, sort order, active. First rows: clutch control, brake, steering, gear change, hill start, reverse, parking, traffic, U-turn; for scooters: balance, brake, slow riding, turning, traffic |
+| `lesson_note` | lesson_id (unique), learner_id, instructor name, what was done, what to do next, `staff_note` (never shown to learner or parent) |
+| `lesson_skill` | lesson_note_id, skill_code, rating 1 to 4 |
+| `learner_skill` | learner_id, vehicle_type, skill_code, latest rating, times practised, last practised on |
+| `class_session` | type (THEORY, ROAD_SIGNS, SIMULATOR), starts_at, ends_at, capacity, teacher, status |
+| `class_booking` | session_id, learner_id, learner name, status (BOOKED, ATTENDED, MISSED, CANCELLED). Unique on session + learner |
+| `question`, `question_option` | text, picture path, vehicle_type, topic, correct option, active |
+| `mock_test`, `mock_answer` | learner_id, vehicle_type, started_at, submitted_at, score percent, passed; the questions and answers as they were on that day |
+| `readiness` | learner_id + vehicle_type (unique), mock_ready, last score, good attempts |
 
-```bash
-# Run from the repository root
-set -a && source .env && set +a
-(cd order-service && ./mvnw spring-boot:run)
-```
+## 8.4 No double booking: the database decides
 
-If you uncommented `SERVER_PORT=8081` in `.env`, override it explicitly when starting `order-service`:
-
-```bash
-SERVER_PORT=8082 ./mvnw spring-boot:run
-```
-
-Quick smoke check:
-
-```bash
-curl -sS http://localhost:8081/actuator/health
-curl -sS http://localhost:8081/.well-known/jwks.json
-curl -sS http://localhost:8082/public/ping
-```
-
-### Create the First `ADMIN` User (SQL)
-
-There is intentionally **no** hardcoded admin password or backdoor promotion endpoint.
-
-1. Sign up normally via `POST /auth/signup` (e.g., `admin@example.com`).
-2. Verify the email using the link in Mailpit (`http://localhost:8025`) or your inbox (`POST /auth/verify-email`).
-3. Grant the `ADMIN` role directly in PostgreSQL:
-
-```bash
-set -a && source .env && set +a
-docker compose exec postgres psql -U "$DB_USERNAME" -d "${POSTGRES_DB:-auth_db}"
-```
+Java checks are not enough when two people click together. Put this in V4. It was tried on PostgreSQL 18: back-to-back lessons are allowed, clashes are refused for the instructor, the vehicle and the learner.
 
 ```sql
-INSERT INTO user_roles (user_id, role_id)
-SELECT u.id, r.id
-FROM users u
-JOIN roles r ON r.name = 'ADMIN'
-WHERE u.email = 'admin@example.com'
-ON CONFLICT (user_id, role_id) DO NOTHING;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TABLE training.lesson (
+    id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now(),
+    created_by_email text,
+    version          bigint      NOT NULL DEFAULT 0,
+    lesson_no        text        NOT NULL UNIQUE,
+    kind             text        NOT NULL CHECK (kind IN ('PACKAGE','EXTRA','TRIAL','TEST_DAY')),
+    status           text        NOT NULL CHECK (status IN ('BOOKED','NEEDS_REASSIGNMENT','IN_PROGRESS',
+                                                            'COMPLETED','CANCELLED','LATE_CANCELLED','NO_SHOW')),
+    learner_id       uuid,
+    instructor_id    uuid,
+    vehicle_id       uuid,
+    from_at          timestamptz NOT NULL,
+    to_at            timestamptz NOT NULL,
+    busy_from_at     timestamptz NOT NULL,   -- from_at minus pick-up travel time
+    busy_to_at       timestamptz NOT NULL,   -- to_at plus drop travel time
+    -- ... the other columns from 8.3 ...
+    CONSTRAINT chk_lesson_time CHECK (to_at > from_at AND busy_from_at <= from_at AND busy_to_at >= to_at),
+    CONSTRAINT chk_lesson_vehicle CHECK (status NOT IN ('BOOKED','IN_PROGRESS','COMPLETED') OR vehicle_id IS NOT NULL),
+    CONSTRAINT ex_lesson_instructor EXCLUDE USING gist
+        (instructor_id WITH =, tstzrange(busy_from_at, busy_to_at, '[)') WITH &&)
+        WHERE (status IN ('BOOKED','NEEDS_REASSIGNMENT','IN_PROGRESS','COMPLETED')),
+    CONSTRAINT ex_lesson_vehicle EXCLUDE USING gist
+        (vehicle_id WITH =, tstzrange(busy_from_at, busy_to_at, '[)') WITH &&)
+        WHERE (status IN ('BOOKED','NEEDS_REASSIGNMENT','IN_PROGRESS','COMPLETED')),
+    CONSTRAINT ex_lesson_learner EXCLUDE USING gist
+        (learner_id WITH =, tstzrange(from_at, to_at, '[)') WITH &&)
+        WHERE (status IN ('BOOKED','NEEDS_REASSIGNMENT','IN_PROGRESS','COMPLETED'))
+);
 ```
 
-4. Call `POST /auth/login` (or `POST /auth/refresh`) to receive a new access token containing `"ADMIN"` in the `roles` claim. Existing access tokens are stateless and still reflect the old roles until they expire (max 15 minutes).
+**Three traps**
 
-### Google Cloud Setup (Google Sign-In)
+1. **After a clash, the transaction is dead.** PostgreSQL refuses every later query in it. So the service that catches the clash must be *outside* the transaction, and must look for other free slots in a **new** one. Then it answers 409 `SLOT_TAKEN` with `alternativeSlots`. `ErrorResponse` already has that field.
+2. **The rule does not know shifts, leave or vehicle blocks.** When booking, lock the instructor row and the vehicle row with `FOR SHARE`, then check them. When adding leave or a block, lock the same row with `FOR UPDATE`. Always lock the instructor first, then the vehicle.
+3. **A lesson that lost its car or instructor** gets status `NEEDS_REASSIGNMENT` with that id empty. An empty id never clashes, so the learner keeps the time.
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project.
-2. Go to **APIs & Services → OAuth consent screen**, configure the app (External or Internal), app name, support email, and scopes (`openid`, `email`, `profile`).
-3. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**.
-4. Choose **Application type: Web application**.
-5. Under **Authorized JavaScript origins**, add your `FRONTEND_URL` (e.g., `http://localhost:3000`). Do not leave a trailing slash.
-6. Copy the **Client ID** (`*.apps.googleusercontent.com`) and set `GOOGLE_CLIENT_ID` in `.env`.
-   - **No client secret is needed or used**, because the frontend obtains an OIDC ID token directly from Google Identity Services and `auth-service` verifies it locally against Google's public JWKS.
-7. Configure your frontend's Google Sign-In button with the **exact same** Client ID and POST the returned `credential` (ID token) to `POST /auth/google` as `{ "idToken": "<google-id-token>" }`.
+## 8.5 Lesson life
 
-### Brevo Setup (Transactional Email)
-
-1. Create a [Brevo](https://www.brevo.com/) account.
-2. Go to **Senders, Domains & Dedicated IPs** and verify the sender email address (or domain via DNS) that you will use as `MAIL_FROM`.
-3. Go to **SMTP & API → SMTP** and generate an **SMTP key**.
-   - Use the **SMTP key** as `BREVO_SMTP_PASSWORD` (it is **not** your Brevo login password and **not** a v3 API key).
-   - Use the **Login** email shown on that SMTP page as `BREVO_SMTP_USERNAME`.
-4. Set these variables in `.env`:
-
-```env
-BREVO_SMTP_HOST=smtp-relay.brevo.com
-BREVO_SMTP_PORT=587
-BREVO_SMTP_USERNAME=<your-brevo-smtp-login>
-BREVO_SMTP_PASSWORD=<your-brevo-smtp-key>
-MAIL_FROM=<your-verified-sender@example.com>
 ```
+BOOKED --start--> IN_PROGRESS --close--> COMPLETED
+  |  \--no-show--> NO_SHOW
+  |  \--cancel--> CANCELLED (3 hours or more before) or LATE_CANCELLED (less than 3 hours)
+  \--car or instructor lost--> NEEDS_REASSIGNMENT --moved--> BOOKED
+```
+
+| Case | Counts from the package | `LessonClosed` sent | Extra charge |
+|---|---|---|---|
+| COMPLETED, kind PACKAGE | Yes | `outcome=COMPLETED`, real minutes | No |
+| COMPLETED, kind EXTRA | No | `outcome=COMPLETED`, real minutes | `extra_lesson_price` |
+| COMPLETED, kind TRIAL | No | `outcome=COMPLETED`, real minutes, no learner id | No (decision 3) |
+| LATE_CANCELLED or NO_SHOW, kind PACKAGE | Yes | that outcome, `minutes=0` | No |
+| LATE_CANCELLED or NO_SHOW, kind EXTRA | No | that outcome, `minutes=0` | `extra_lesson_price` |
+| CANCELLED in time, or cancelled by the school | No | Not sent | No |
+| TEST_DAY | No | `purpose=TEST_DAY`, real minutes | No |
+
+**Use exactly these words.** The listeners already look for them: outcomes `COMPLETED`, `LATE_CANCELLED`, `NO_SHOW`; purpose `TEST_DAY`; trial status `COMPLETED` or `CANCELLED`. **`minutes` decides the pay:** finance pays the instructor whenever minutes are above 0.
+
+## 8.6 Business rules
+
+**Free slots (T8, T11, T14, T15)**
+1. Work inside `open_time` to `close_time`, in steps of `slot_step_minutes`.
+2. The length comes from the package: 45 minutes car, 30 scooter, 60 refresher.
+3. An instructor is free if active, able to teach that vehicle type, on shift, not on leave, and not busy.
+4. If "woman instructor" is set, only women are shown. Staff may override it with a reason.
+5. A vehicle is free if bookable, the right type, not blocked and not busy.
+6. With home pick-up, add `pickup_buffer_before_min` and `pickup_buffer_after_min` to the busy time.
+7. Show the usual instructor and usual car first.
+8. Read all lessons, leave and blocks of the period in **one query each**, then calculate in memory. Allow 7 days at most.
+
+**Booking (T9, T10, T12, T16, T19 to T23)**
+1. A learner books only for themselves. Staff can book for anyone.
+2. Lock the package row. Lessons left = total − used − already booked. If 0 are left, answer 409 `EXTRA_CHARGE_REQUIRED` with the price. The caller sends the request again with `acceptExtraCharge=true`.
+3. Learner's licence check (`ll_check_mode`): OFF = no check, WARN = book and show a warning, BLOCK = refuse. A licence that ends before the lesson counts as missing.
+4. No booking in the past.
+5. Moving a lesson = change the time in the same row, with `version`. The 3-hour rule is the same as for cancelling.
+6. **Exactly** 3 hours before is still in time. Staff can waive a late cancel with a reason; it is written to the change log.
+
+**On the day (T26 to T29)**
+1. An instructor starts and closes only their own lessons. `end_km` must not be lower than `start_km`.
+2. Closing locks the lesson and the package, saves the hourly rate of that date, and sends **one** `LessonClosed`. A second close answers 409.
+3. **Sick instructor:** save the leave, find that instructor's booked lessons, move each to another free instructor, tell the learner.
+4. **Vehicle blocked** (`VehicleUnavailable`): in the same transaction, save the block and mark the lessons `NEEDS_REASSIGNMENT`. **After commit**, move each lesson in its own small transaction, then send `LessonsReassigned` with the counts. This way one clash can never undo a breakdown report.
+5. `sourceRef` starts with `BREAKDOWN:`, `SERVICE:` or `INSURANCE:`. Send `LessonsReassigned` only for `BREAKDOWN:`. The rest of the text is the breakdown id. The same `sourceRef` again means "change the end time".
+6. `VehicleAvailableAgain` removes only the block with that `sourceRef`. The vehicle is free only when no block is left.
+7. Lessons that could not be moved stay on the staff screen "needs attention", with an URGENT message.
+8. **Test-day car** (`reserveTestCar`): make a `TEST_DAY` lesson for the learner's usual car. If it is busy, try another car of the same type. If none is free, return `held=false` and a reason. **Never throw.**
+
+**Progress (T30 to T34)**
+1. Only the lesson's instructor writes the note, within 48 hours. After that, only staff.
+2. Any instructor can read a learner's progress. The learner sees their own. A parent sees it only if allowed. `staff_note` goes only to staff and instructors.
+3. Simulator bookings cannot be more than the package allows.
+4. A mock test has `mock_question_count` random questions. The right answers are never sent before the test is submitted. Pass = `mock_pass_percent`.
+5. Ready = the last `mock_ready_attempts` tests all have `mock_ready_percent` or more. When the result changes, send `MockReadinessChanged`.
+
+## 8.7 Endpoints
+
+All start with `/api/v1`. "Own" means only that person's records.
+
+| Endpoint | Who | WP |
+|---|---|---|
+| `GET /instructors`, `GET /instructors/{id}`, `POST`, `PATCH` | OWNER, STAFF | WP5 |
+| `PUT /instructors/{id}/rate`, `GET /instructors/{id}/rates` | OWNER only | WP5 |
+| `PUT /instructors/{id}/shifts` | OWNER, STAFF | WP5 |
+| `POST /instructors/{id}/leave`, `DELETE /leave/{id}` | OWNER, STAFF | WP5 |
+| `GET /slots?learnerId=&vehicleType=&from=&to=` | OWNER, STAFF, LEARNER (own) | WP5 |
+| `GET /timetable?date=` | OWNER, STAFF | WP5 |
+| `GET /lessons` (filters: date, status, learner, instructor, vehicle) | OWNER, STAFF | WP5 |
+| `GET /lessons/needs-attention` | OWNER, STAFF | WP5 |
+| `POST /lessons`, `POST /lessons/{id}/move`, `POST /lessons/{id}/cancel` | OWNER, STAFF, LEARNER (own) | WP5 |
+| `POST /lessons/{id}/reassign` | OWNER, STAFF | WP5 |
+| `POST /lessons/{id}/start`, `/close`, `/no-show` | INSTRUCTOR (own), STAFF | WP5 |
+| `GET /me/lessons`, `GET /me/package` | LEARNER | WP5 |
+| `GET /me/timetable?date=` | INSTRUCTOR | WP5 |
+| `GET /me/children/{learnerId}/lessons` | PARENT (allowed) | WP5 |
+| `GET /skills`, `POST`, `PATCH` | read: all, write: OWNER | WP6 |
+| `PUT /lessons/{id}/note`, `GET /lessons/{id}/note` | INSTRUCTOR (own), STAFF | WP6 |
+| `GET /learners/{id}/progress` | OWNER, STAFF, INSTRUCTOR | WP6 |
+| `GET /me/progress`, `GET /me/children/{learnerId}/progress` | LEARNER, PARENT (allowed) | WP6 |
+| `GET /classes`, `POST /classes`, `POST /classes/{id}/bookings`, `POST /classes/{id}/attendance` | staff write, learner books own place | WP6 |
+| `GET /questions`, `POST`, `PATCH` | OWNER, STAFF | WP6 |
+| `POST /me/mock-tests`, `POST /me/mock-tests/{id}/submit`, `GET /me/mock-tests` | LEARNER | WP6 |
+| `GET /mock-readiness` | OWNER, STAFF, INSTRUCTOR | WP6 |
+
+If a login has role INSTRUCTOR, LEARNER or PARENT but its email matches no record, answer 403 (T2).
+
+## 8.8 Events and direct calls
+
+| Listens to | Does |
+|---|---|
+| `EnrolmentActivated` | Creates the package. A repeat does nothing |
+| `EnrolmentCancelled` | Cancels future lessons without charge, closes the package |
+| `LearnerContactChanged`, `LearnerLicenceChanged` | Updates the copies on the package and on **future** lessons only |
+| `VehicleSaved`, `VehicleUnavailable`, `VehicleAvailableAgain` | Updates vehicles and blocks |
+
+| Sends | When |
+|---|---|
+| `LessonStarted`, `LessonClosed` | Start; completed, late cancel or no-show |
+| `TrialUpdated` | Trial booked, moved, done or cancelled |
+| `LessonsReassigned` | After lessons were moved because of a breakdown |
+| `MockReadinessChanged` | Readiness changes (WP6) |
+
+`TrainingApi` gets a real implementation in WP5: `bookTrial`, `cancelTrial`, `reserveTestCar`, `releaseTestCar`, `hasFutureLessons`. The stub is marked `@Fallback`, so Spring picks the real one by itself.
+
+## 8.9 Jobs
+
+| When (IST) | Job |
+|---|---|
+| Every hour from 08:00 to 20:00 | Day-before reminder for tomorrow's lessons not reminded yet. Key: `LESSON_REMINDER:{lessonId}:{fromAt}`, so a moved lesson gets a new one |
+| Every 15 minutes | Tell staff about lessons whose time is over but were not closed |
+| 01:00 | Close finished packages |
+
+## 8.10 Build order inside the module
+
+1. **Step 1:** V4, instructors, rates, shifts, leave, vehicle copy, package from `EnrolmentActivated`.
+2. **Step 2:** free slots, book, move, cancel, clash answer with other slots.
+3. **Step 3:** start and close. **This one step brings payroll, extra bills, usage log and fine tracing to life.**
+4. **Step 4:** sick instructor, blocked vehicle, test-day car, trial.
+5. **Step 5 (WP6, at the same time):** V11, skills and notes, then classes, then mock tests.
+
+If time is short, steps 1 to 3 plus lesson notes are enough for the main demo.
 
 ---
 
-## 3. How Auth Works End-to-End
+# 9. Frontend plan
 
-### Signup, Email Verification, and Login
+## 9.1 Rules
 
-```text
-POST /auth/signup ──► user saved (email lowercased, BCrypt(12), email_verified=false,
-                      enabled=true, role=["USER"]) + VERIFY_EMAIL token (24h, SHA-256)
-                      ──► @Async email sent AFTER DB commit:
-                          ${FRONTEND_URL}/verify-email?token=<url-encoded-raw-token>
-                      ──► returns 201 UserResponse
+- New folder `frontend/`. React + Vite, **plain JavaScript only** (`.js`, `.jsx`). No TypeScript.
+- React Router and Tailwind. Look up the newest stable versions online before adding any package.
+- **Phone first.** Small, clear text. Light theme only: white background, black text, strong button colours.
+- All API calls go through `src/services/api.js`. It adds the token, refreshes it once on 401, and turns `ErrorResponse` into a clear message.
+- Every screen has a loading, an empty and an error state.
+- Dates and times are shown in IST. Money is shown as ₹ with 2 decimals.
+- Keep the access token in memory. How to refresh it is explained in the login guide (`git show f305c04:README.md`).
 
-POST /auth/verify-email ──► locks token row (PESSIMISTIC_WRITE), checks type=VERIFY_EMAIL,
-                            used_at IS NULL, expires_at > now; marks used_at=now
-                            and sets users.email_verified=true
-                        ──► returns 200 MessageResponse
+## 9.2 Folders, made so agents do not clash
 
-POST /auth/login ──► 1. email trimmed & lowercased; password UTF-8 bytes <= 72 checked
-                     2. user lookup (if missing or passwordless: runs dummy BCrypt
-                        check to equalize timing, then returns 401)
-                     3. BCrypt password match (wrong password -> 401)
-                     4. enabled == false -> 403 "Account is disabled."
-                     5. email_verified == false -> 403 "Email address is not verified."
-                     6. issues 15-min RS256 accessToken + 7-day refreshToken -> 200 TokenResponse
+```
+frontend/
+├── package.json, vite.config.js, index.html     WP7 only
+└── src/
+    ├── main.jsx, router.jsx                     WP7 only
+    ├── services/api.js, services/auth.js        WP7 only
+    ├── components/ui/                           WP7 only (Button, Table, Modal, Badge, Field, Page...)
+    └── features/
+        ├── auth/                                WP7
+        ├── staff/     routes.jsx, pages, api.js WP8
+        ├── owner/     routes.jsx, pages, api.js WP9
+        ├── learner/   parent/   instructor/     WP10
+        └── public/    signing page, shared report  WP10
 ```
 
-- **Unverified login is blocked** with `403 Forbidden` (only after the password matches — wrong passwords always return `401 Unauthorized` so callers cannot probe account status without the password).
-- **Resend verification** (`POST /auth/resend-verification`) always returns the exact same `200 OK` message whether the email exists, is already verified, or is disabled. Only if the user exists, is enabled, and is not verified does it invalidate all previous unused `VERIFY_EMAIL` tokens, create a new 24-hour token, and send the email asynchronously.
-- **Email delivery failures** never roll back signup and never leak whether an account exists; `BrevoSmtpEmailSender` catches exceptions, redacts the raw token and link from error messages, and logs only the failure class/sanitized text.
-- **Verify-email nuance:** `POST /auth/verify-email` checks only the `VERIFY_EMAIL` token validity — unlike `reset-password`, it does not check `user.isEnabled()`. A disabled user still cannot log in or refresh even after verifying.
-- **Token uniqueness per type:** issuing a new `VERIFY_EMAIL` token invalidates older unused `VERIFY_EMAIL` tokens (sets `used_at = now`) without affecting `RESET_PASSWORD` tokens, and vice versa.
+WP7 creates an empty `routes.jsx` in **every** feature folder and connects all of them in `router.jsx`. After that, nobody else needs to touch the router.
 
-### Access Token (RS256 JWT)
+## 9.3 Screens
 
-Access tokens are self-contained JWS compact serializations signed with **RS256** and valid for **15 minutes** (`expiresIn: 900` seconds).
-
-**JWS Header:**
-
-| Header | Value / Example | Purpose |
-| --- | --- | --- |
-| `alg` | `"RS256"` | RSA PKCS#1 v1.5 + SHA-256 signature |
-| `typ` | `"JWT"` | Token type |
-| `kid` | Value of `JWT_KID` (default `"auth-key-1"`) | Key ID used by resource servers to select the matching public key in JWKS |
-
-**JWT Payload Claims:**
-
-| Claim | Type | Value / Example | Notes |
-| --- | --- | --- | --- |
-| `iss` | `string` | Value of `JWT_ISSUER` (e.g., `"http://localhost:8081"`) | Validated exactly by `auth-service` and downstream services |
-| `sub` | `string` | User UUID (e.g., `"550e8400-e29b-41d4-a716-446655440000"`) | Canonical user identifier |
-| `email` | `string` | Lowercase email (e.g., `"alice@example.com"`) | User email at issuance time |
-| `roles` | `string[]` | Sorted role names without `ROLE_` prefix (e.g., `["ADMIN", "USER"]`) | Mapped to `ROLE_<name>` authorities by `JwtRoleAuthenticationConverter` |
-| `iat` | `number` | Unix epoch seconds | Issued-at timestamp |
-| `exp` | `number` | Unix epoch seconds (`iat + 900`) | Expiry timestamp (15 minutes) |
-
-**Usage on protected APIs:**
-
-```http
-Authorization: Bearer <accessToken>
-```
-
-### Refresh Token Rotation, Reuse Detection, and Logout
-
-- Generated with `SecureRandom` (**32 random bytes**), encoded as Base64URL without padding (~43 chars).
-- TTL is **7 days**.
-- Only the **SHA-256 hex digest** (64 chars) is stored in `refresh_tokens.token_hash`. Raw refresh tokens are never persisted or logged.
-- **Rotation on every refresh (`POST /auth/refresh`):**
-  1. Acquires a `PESSIMISTIC_WRITE` row lock on the `refresh_tokens` row (`SELECT ... FOR UPDATE`), so two concurrent refreshes cannot both redeem the same token.
-  2. If the token is blank, >512 chars, or not found → `401 "Invalid or expired refresh token."`.
-  3. **Reuse detection:** if `revoked == true` (even if the token also happens to be past `expires_at`), the first transaction finishes cleanly and releases the row lock, then `RefreshTokenRevocationService.revokeAllForUser(userId)` runs in a separate `REQUIRES_NEW` transaction to revoke **ALL** active refresh tokens for that user, and the request returns `401 "Invalid or expired refresh token."`. The revocation commits even though the HTTP call fails with `401`.
-  4. If `expires_at <= now` (and not revoked) → `401 "Invalid or expired refresh token."` (does not revoke other sessions).
-  5. Reloads the user and their **current roles** from PostgreSQL (so newly granted/revoked roles take effect immediately on refresh).
-  6. If user was deleted → `401`; if `enabled == false` → `403 "Account is disabled."`.
-  7. Marks the old token `revoked = true`, inserts a brand-new refresh token, and issues a new 15-minute access token.
-- **Critical frontend rule:** always overwrite the stored `refreshToken` with the newest value returned by `/auth/login`, `/auth/google`, or `/auth/refresh`. **Never retry with an old refresh token** — doing so triggers reuse detection and logs out **every** session/device for that user.
-- **Logout (`POST /auth/logout`):** requires `{ "refreshToken": "..." }`, hashes it, and sets `revoked = true` if found and active. Always returns `204 No Content` (idempotent — does not reveal whether the token existed or was already revoked). Already-issued access tokens are stateless JWTs and remain valid until `exp`.
-
-### Google Login Flow & Account Linking Rules
-
-1. The frontend uses Google Identity Services (One Tap or Sign In with Google button) configured with `GOOGLE_CLIENT_ID` to obtain an **ID token** (`credential`).
-2. The frontend posts `{ "idToken": "<google-id-token>" }` to `POST /auth/google`.
-3. `GoogleJwtIdTokenVerifier` validates the ID token (without holding a DB connection):
-   - `GOOGLE_CLIENT_ID` must be configured (if blank, rejects with `401`).
-   - Length must be non-blank and `<= 8192` chars.
-   - RS256 signature verified against `https://www.googleapis.com/oauth2/v3/certs` (cached **15 minutes**, refresh timeout 10s, rate-limited, 3s HTTP connect/read timeout, max 50 KB JWKS).
-   - `exp` must be present and valid (30-second clock skew tolerance).
-   - `iss` must be `"accounts.google.com"` or `"https://accounts.google.com"`.
-   - `aud` must contain `GOOGLE_CLIENT_ID`.
-   - `sub` and `email` must be non-blank strings (`<= 255` chars); `email` is lowercased. `name` is optional and truncated to `150` chars if longer (surrogate-safe).
-   - `email_verified` must be boolean `true` (otherwise `403 "Email address is not verified."`).
-4. `AuthService.resolveOrCreateGoogleUserAndIssueRefresh` resolves the user (retrying up to 3 times on concurrent PostgreSQL unique-constraint violations `23505`):
-   - **Case 1 — Existing OAuth link by `(provider = 'google', provider_user_id = sub)`:**
-     - Matches even if the user changed their Google email address.
-     - If `enabled == false` → `403 "Account is disabled."`.
-     - Otherwise issues fresh access + refresh tokens.
-   - **Case 2 — Existing user by lowercase `email` (no matching `(google, sub)` link yet):**
-     - If `enabled == false` → `403 "Account is disabled."`.
-     - If already linked to a **different** Google `sub` → `409 "This account is already linked to a different Google account."`.
-     - **If existing account is UNVERIFIED (`email_verified == false`):** to prevent pre-account takeover attacks, `auth-service` **wipes `password_hash = null`**, sets `email_verified = true`, links `(google, sub)`, **revokes all existing refresh tokens**, and then issues a fresh token pair. (The attacker's unverified password no longer works; the user signs in via Google or sets a new password via forgot-password.)
-     - **If existing account is VERIFIED (`email_verified == true`):** preserves `password_hash`, links `(google, sub)`, and issues a fresh token pair (user can now sign in with either password or Google).
-   - **Case 3 — No matching link or email:**
-     - Creates a new user with `password_hash = null`, `email_verified = true`, `enabled = true`, role `["USER"]`, and inserts the `oauth_accounts` link, then issues a fresh token pair.
-
-> Note: `POST /auth/google` is **not** subject to `RateLimitFilter`.
-
-### Forgot Password & Reset Password
-
-- **`POST /auth/forgot-password`:** always returns the same `200 OK` message regardless of whether the email exists or is disabled. If the user exists and `enabled == true`, invalidates older unused `RESET_PASSWORD` tokens, creates a new **15-minute** single-use token (SHA-256 hashed), and emails `${FRONTEND_URL}/reset-password?token=<url-encoded-raw-token>` asynchronously. (Works for passwordless Google users too, allowing them to add a password.)
-- **`POST /auth/reset-password`:** validates `newPassword` (`8` chars min, `72` UTF-8 bytes max), locks and consumes the `RESET_PASSWORD` token (`PESSIMISTIC_WRITE`), checks `user.isEnabled()` (if disabled, returns `400 "Invalid or expired token."` so token/account state isn't leaked), sets the new BCrypt(12) `password_hash`, sets `email_verified = true`, and **revokes all refresh tokens** for that user in the same database transaction.
-
-### Roles, Admin APIs, Active/Inactive, and Hard Delete
-
-- Two roles are seeded in Flyway `V1__init.sql`: **`USER`** and **`ADMIN`**.
-- Role names never carry a `ROLE_` prefix in the database, API request/response bodies, or JWT `roles` claim. Both services convert each entry into a `SimpleGrantedAuthority("ROLE_" + role)` for Spring Security (`hasRole("ADMIN")`).
-- Users can hold multiple roles (e.g., `["ADMIN", "USER"]`). New signups and new Google users always receive `["USER"]`.
-- All `/admin/**` endpoints require **both** security filter chain rule `.hasRole("ADMIN")` and `@PreAuthorize("hasRole('ADMIN')")` on controller and service classes.
-- **Role grant/revoke (`POST /admin/users/{id}/roles`, `DELETE /admin/users/{id}/roles/{role}`):** accept `USER` or `ADMIN` (case-insensitive, trimmed, no `ROLE_` prefix). Both are idempotent. Admins **cannot remove their own `ADMIN` role** (`409`). Changes take effect on the user's next login or refresh.
-- **Deactivate / reactivate (`PATCH /admin/users/{id}/status`):** reversible. Idempotent when the requested state already matches. Setting `enabled: false` immediately revokes all refresh tokens for the user in the same transaction; password login, Google login, refresh, and `auth-service`'s `GET /auth/me` immediately fail with `403`. Already-issued stateless access tokens remain valid on downstream services like `order-service` until `exp` (up to 15 min). Reactivating (`enabled: true`) leaves old refresh tokens revoked, so the user must sign in again. Admins **cannot deactivate their own account** (`409`).
-- **Hard delete (`DELETE /admin/users/{id}`):** **permanent, no undo.** Deletes the `users` row; PostgreSQL `ON DELETE CASCADE` removes `user_roles`, `oauth_accounts`, `refresh_tokens`, and `email_tokens`. Admins **cannot delete their own account** (`409`), though deleting *another* admin is permitted. `GET /auth/me` immediately returns `401` for a deleted user; downstream services accept the old JWT until `exp` (up to 15 min). Re-signing up or using Google with the same email creates a brand-new account with a new UUID.
-
-### Rate Limiting
-
-`RateLimitFilter` runs **after `CorsFilter`** (so `429` responses still carry CORS headers for `FRONTEND_URL`) and **before authentication/controllers**:
-
-- **Exact limit:** **5 requests per minute per client IP** in a **SINGLE SHARED sliding-window bucket** across these four `POST` endpoints combined:
-  - `POST /auth/signup`
-  - `POST /auth/login`
-  - `POST /auth/forgot-password`
-  - `POST /auth/resend-verification`
-  - Example: 3 calls to `/auth/login` + 2 calls to `/auth/forgot-password` within 60 seconds from the same IP exhausts the bucket; the very next call to `/auth/signup` or `/auth/resend-verification` returns **`429 Too Many Requests`**.
-- **Endpoints NOT rate-limited:** `POST /auth/verify-email`, `POST /auth/reset-password`, `POST /auth/google`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /.well-known/jwks.json`, `/admin/**`, `/actuator/health`, and all `order-service` endpoints.
-- **Response when exceeded:** HTTP `429`, header `Retry-After: <1..60>` (integer seconds), JSON body using the common `ApiErrorResponse` shape (`"Too many requests. Please try again later."`).
-- **Client IP source:** uses `HttpServletRequest.getRemoteAddr()` by default so clients cannot spoof `X-Forwarded-For`. Only when `app.security.trust-forwarded-for=true` (`APP_SECURITY_TRUST_FORWARDED_FOR=true`) does it read the first hop of `X-Forwarded-For`.
-- **Single-instance limitation:** counters live in JVM memory (`ConcurrentHashMap`). Limits reset on restart and are **not** shared across multiple replicas. Use Redis or an API gateway / WAF rate limiter in multi-instance production deployments.
-
-### CORS
-
-Configured in `auth-service` (`SecurityConfig.corsConfigurationSource`):
-- **Allowed origins:** **only** `FRONTEND_URL` (trailing slashes stripped; blank or `*` fails startup).
-- **Allowed methods:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- **Allowed headers:** `Authorization`, `Content-Type`, `Accept`.
-- **Allow credentials:** `false` (no cookies are used).
-- **Preflight max age:** `3600` seconds.
-- Applied to `/**`.
-- Note: `order-service` does **not** configure CORS by default (add an equivalent `CorsConfigurationSource` in your downstream service if called directly from browsers).
+| Who | Screens | WP |
+|---|---|---|
+| Everyone | Login, sign-up, verify email, forgot password, Google login, "no access" page | WP7 |
+| Staff | Today page; enquiries and follow-ups; quick search; learner page with history; enrol and send form; documents; licence board; RTO tests; timetable by day; book, move, cancel; "needs attention" list; vehicles, papers, services, fuel, breakdowns, fines; bills, payments, dues; messages | WP8 |
+| Owner | Dashboard (today, week, month), reports and downloads, shared links, payroll, instructors and rates, expenses, courses, settings | WP9 |
+| Learner (phone) | Next lesson and lessons left, free slots, book, move, cancel, progress, mock test, licence steps, bills, review | WP10 |
+| Parent (phone) | Child's progress, lessons, licence, bills | WP10 |
+| Instructor (phone) | Today's lessons, start and close, lesson note with skill ratings, breakdown report, own hours and pay | WP10 |
+| No login | Sign the form at `/enrolment-forms/:token`, shared report at `/shared-reports/:token` | WP10 |
 
 ---
 
-## 4. Full API Reference
+# 10. Tests
 
-### Base URLs & Conventions
+## 10.1 Test base (made by WP0)
 
-- `auth-service`: `http://localhost:8081` (override via `SERVER_PORT`)
-- `order-service`: `http://localhost:8082` (override via `SERVER_PORT`)
-- Request/response bodies use `Content-Type: application/json` (except `204 No Content` responses, which have empty bodies).
-- All timestamps are ISO-8601 UTC strings (e.g., `"2026-12-23T09:19:22.123456Z"`).
-- All IDs in `auth-service` are UUID strings.
-- Unknown JSON fields in request bodies (such as `"role": "ADMIN"` sent to `POST /auth/signup`) are ignored by Jackson.
-- Emails on `signup`, `login`, `resend-verification`, and `forgot-password` are **trimmed and lowercased** before validation and storage.
+- `driving-school/src/test/java/com/firstgear/support/IntegrationTestBase.java`: real PostgreSQL with Testcontainers, one container for all tests, clean tables before each test.
+- `TestTokens.java`: makes a token for any role and email.
+- `ArchitectureTest.java`: checks the module rules (AR2).
+- Each package puts its tests only in `src/test/java/com/firstgear/<module>/`.
 
-### Common Error JSON Shape
+The first test run may need internet, because Maven must download its test libraries.
 
-Both `auth-service` and `order-service` return the same `ApiErrorResponse` record for errors (`fieldErrors` is omitted when `null` via `@JsonInclude(JsonInclude.Include.NON_NULL)`):
+## 10.2 The 29 tests the plans require
 
-**Standard error (e.g., `401`, `403`, `404`, `409`, `429`, `400` business rule):**
+None is written yet.
 
-```json
-{
-  "status": 401,
-  "error": "Unauthorized",
-  "message": "Invalid email or password.",
-  "timestamp": "2026-12-23T09:19:22.123456Z"
-}
-```
+| # | Module | Test | Seen by hand |
+|---|---|---|---|
+| 01-1 | Learner | Converting carries over all details; a second convert makes nothing new | Second part passed. The first part has gaps (L2) |
+| 01-2 | Learner | One day short of 18 is refused; on the 18th birthday accepted | Not tried |
+| 01-3 | Learner | Licence of 1 Jan 2027: test on 30 Jan refused, 31 Jan accepted, 2 Jul refused | Not tried |
+| 01-4 | Learner | No signature, no activation. A used or old link does not work | Partly fine |
+| 01-5 | Learner | A new phone number changes the licence case, not the old enrolment | Not tried |
+| 01-6 | Learner | The reminder job run twice sends once | Not tried |
+| 01-7 | Learner | Learner A cannot open learner B's documents. A parent without permission gets 403 | **Fails** in one way (L11) |
+| 01-8 | Learner | A second course uses the same documents | Not tried |
+| 02-1 | Fleet | A fine during a lesson finds the instructor and learner | Needs lessons |
+| 02-2 | Fleet | A fine with no trip gives NOT_FOUND | Fine |
+| 02-3 | Fleet | A later name change does not alter an old fine | Not tried |
+| 02-4 | Fleet | Reporting a breakdown twice returns the open one | **Fails** at the same moment (F7, fix waiting) |
+| 02-5 | Fleet | The evening job extends a breakdown once only | Not tried |
+| 02-6 | Fleet | New insurance keeps the old paper and clears the reminder | Not tried |
+| 02-7 | Fleet | Breakdown and expired insurance: solving one does not free the vehicle | Not tried |
+| 02-8 | Fleet | Fuel bill 2000 → 1500 lowers the month by 500 | Not tried |
+| 02-9 | Fleet | Two fuel entries at once are both counted | **Fails** (F15, fix waiting) |
+| 04-1 | Finance | 10,500 − 5,000 − 3,000 + two lessons at 450 = 3,400 due | Needs lessons |
+| 04-2 | Finance | 10,500 gives 8,898.31 + 1,601.69 | **Fails** (M1) |
+| 04-3 | Finance | A government fee has no GST and is not income | Fine |
+| 04-4 | Finance | 50 bills at once: no gap, no repeat | Fine |
+| 04-5 | Finance | The same payment twice is saved once | Saved once, but the answer is wrong when sent together (M21) |
+| 04-6 | Finance | Two payments at once cannot pass the due amount | Fine |
+| 04-7 | Finance | 120 hours at ₹200 = ₹24,000. A new rate does not change old lessons | First part fine |
+| 04-8 | Finance | The same `LessonClosed` twice: one pay entry, one bill | Needs lessons |
+| 04-9 | Finance | A November enquiry converted in December raises November's rate | Not tried |
+| 04-10 | Finance | The nightly job corrects a changed summary | Not tried |
+| 04-11 | Finance | A shared report stops after expiry and has no personal data | Not tried |
+| 04-12 | Finance | Staff cannot open payroll or the owner's dashboard | Fine, but salaries leak through expenses (M5) |
 
-**Validation error (`400 Bad Request` with `fieldErrors` map; multiple messages per field joined with `"; "`):**
+## 10.3 New tests needed
 
-```json
-{
-  "status": 400,
-  "error": "Bad Request",
-  "message": "Validation failed.",
-  "timestamp": "2026-12-23T09:19:22.123456Z",
-  "fieldErrors": {
-    "email": "Email must be valid",
-    "password": "Password must be at least 8 characters"
-  }
-}
-```
+**For every list endpoint:** no filter first, then each filter, then a wrong sort field, then `size=100000`.
 
-**Rate-limit error (`429 Too Many Requests` + `Retry-After: 42` header):**
+**For Training (WP5, WP6)**
 
-```json
-{
-  "status": 429,
-  "error": "Too Many Requests",
-  "message": "Too many requests. Please try again later.",
-  "timestamp": "2026-12-23T09:19:22.123456Z"
-}
-```
-
-**Filter-layer security errors (`JsonSecurityErrorHandlers`):**
-- `401 Unauthorized` (+ header `WWW-Authenticate: Bearer`): `"message": "Authentication required."`
-- `403 Forbidden`: `"message": "Access denied."`
-
-**Other generic errors handled by `GlobalExceptionHandler`:**
-
-| Status | Cause | `message` |
-| --- | --- | --- |
-| `400` | Unparseable / missing JSON body | `"Malformed request body."` |
-| `400` | Bad path/query parameter type (e.g., invalid UUID or `?enabled=maybe`) | `"Invalid parameter value: <paramName>."` |
-| `404` | Unknown path | `"Resource not found."` |
-| `405` | Wrong HTTP method | `"Method not allowed."` |
-| `415` | Unsupported `Content-Type` | `"Unsupported media type."` |
-| `500` | Unhandled server exception | `"An unexpected error occurred."` |
-
-### Endpoint Summary Table
-
-| Service | Method | Path | Auth | Rate-Limited | Success |
-| --- | --- | --- | --- | --- | --- |
-| `auth-service` | `POST` | `/auth/signup` | Public | Yes (shared 5/min/IP) | `201 Created` |
-| `auth-service` | `POST` | `/auth/verify-email` | Public | No | `200 OK` |
-| `auth-service` | `POST` | `/auth/resend-verification` | Public | Yes (shared 5/min/IP) | `200 OK` |
-| `auth-service` | `POST` | `/auth/login` | Public | Yes (shared 5/min/IP) | `200 OK` |
-| `auth-service` | `POST` | `/auth/google` | Public | No | `200 OK` |
-| `auth-service` | `POST` | `/auth/refresh` | Public | No | `200 OK` |
-| `auth-service` | `POST` | `/auth/logout` | Public | No | `204 No Content` |
-| `auth-service` | `POST` | `/auth/forgot-password` | Public | Yes (shared 5/min/IP) | `200 OK` |
-| `auth-service` | `POST` | `/auth/reset-password` | Public | No | `200 OK` |
-| `auth-service` | `GET` | `/auth/me` | Bearer JWT | No | `200 OK` |
-| `auth-service` | `GET` | `/.well-known/jwks.json` | Public | No | `200 OK` |
-| `auth-service` | `POST` | `/admin/users/{id}/roles` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `auth-service` | `DELETE` | `/admin/users/{id}/roles/{role}` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `auth-service` | `PATCH` | `/admin/users/{id}/status` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `auth-service` | `GET` | `/admin/users` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `auth-service` | `GET` | `/admin/users/{id}` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `auth-service` | `DELETE` | `/admin/users/{id}` | Bearer JWT (`ADMIN`) | No | `204 No Content` |
-| `auth-service` | `GET` | `/actuator/health` | Public | No | `200 OK` |
-| `order-service` | `GET` | `/public/ping` | Public | No | `200 OK` |
-| `order-service` | `GET` | `/orders` | Bearer JWT | No | `200 OK` |
-| `order-service` | `GET` | `/admin/orders` | Bearer JWT (`ADMIN`) | No | `200 OK` |
-| `order-service` | `GET` | `/actuator/health` | Public | No | `200 OK` |
+1. 20 people book the same slot at once: one gets it, 19 get 409 with other slots.
+2. Back-to-back lessons are allowed. With pick-up, the travel time is protected.
+3. The same learner cannot have two lessons at once with two instructors.
+4. A woman-instructor request shows only women.
+5. Cancel 3 hours before: not counted. 2 hours 59 minutes: counted.
+6. 20 lessons used, then the next booking asks for ₹450.
+7. Closing a lesson makes one pay entry, one usage row and one countdown step.
+8. Closing twice answers 409 and changes nothing.
+9. Leave added while someone is booking: never both.
+10. A breakdown moves lessons; the ones that cannot move are listed; the breakdown itself is always saved.
+11. No test-day car is free: the RTO test is **still saved** (E5).
+12. An instructor cannot close another instructor's lesson.
+13. An instructor or staff member never sees the hourly rate of others.
+14. A cancelled enrolment cancels its future lessons.
+15. A car without dual control cannot be booked.
+16. The reminder is sent once, and again after a move.
+17. A parent without permission gets 403 on progress.
+18. Right answers are not in the mock-test response before submitting.
+19. Three tests at 80% make the learner ready; one low score removes it.
+20. A learner with two courses: closing a lesson changes only the right package (E1).
 
 ---
 
-### Auth Endpoints (`auth-service`)
-
-#### `POST /auth/signup`
-
-Register a new email/password user. Always assigns only the `USER` role (extra fields like `role`/`roles` are ignored). Sends a 24-hour verification link asynchronously after the transaction commits.
-
-- **Auth:** Public
-- **Rate limit:** Yes (shared 5 req/min/IP bucket)
-
-**Request body (`SignupRequest`):**
-
-| Field | Type | Required | Validation & Normalization |
-| --- | --- | --- | --- |
-| `email` | `string` | Yes | Trimmed and lowercased; `@NotBlank`, `@Email`, max `255` chars |
-| `password` | `string` | Yes | `@NotBlank`, min `8` chars, max **`72` UTF-8 bytes** (`@MaxUtf8Bytes(72)`, BCrypt limit — multi-byte chars count by byte length) |
-| `fullName` | `string` | No | Trimmed (blank becomes `null`); max `150` chars |
-
-```json
-{
-  "email": "alice@example.com",
-  "password": "StrongPassword123!",
-  "fullName": "Alice Smith"
-}
-```
-
-**Success response — `201 Created` (`UserResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": false,
-  "roles": ["USER"]
-}
-```
-
-> Note: `UserResponse` intentionally does **not** include `enabled` or `passwordHash`.
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Validation error (`fieldErrors` present) | `"Validation failed."` (e.g., `"Password must be at least 8 characters"`, `"Password must not exceed 72 bytes in UTF-8"`) |
-| `400` | Malformed JSON | `"Malformed request body."` |
-| `409` | Email already exists (case-insensitive) | `"An account with this email already exists."` |
-| `429` | Shared IP rate limit exceeded (`Retry-After` header) | `"Too many requests. Please try again later."` |
-
----
-
-#### `POST /auth/verify-email`
-
-Verify a user's email address using the single-use token from `${FRONTEND_URL}/verify-email?token=<token>`.
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Request body (`VerifyEmailRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `token` | `string` | Yes | `@NotBlank` (`"Token is required"`), max `512` chars (`"Invalid or expired token"`) |
-
-```json
-{
-  "token": "<verification-token-from-email>"
-}
-```
-
-**Success response — `200 OK` (`MessageResponse`):**
-
-```json
-{
-  "message": "Email verified successfully."
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Blank or >512 char token (`fieldErrors.token`) | `"Validation failed."` |
-| `400` | Missing, wrong type (e.g., reset token), expired (>24h), already used, or superseded by a newer verification email | `"Invalid or expired token."` |
-
----
-
-#### `POST /auth/resend-verification`
-
-Request a new 24-hour verification email. Always returns the same `200 OK` response regardless of account existence, verification state, or enabled state.
-
-- **Auth:** Public
-- **Rate limit:** Yes (shared 5 req/min/IP bucket)
-
-**Request body (`ResendVerificationRequest`):**
-
-| Field | Type | Required | Validation & Normalization |
-| --- | --- | --- | --- |
-| `email` | `string` | Yes | Trimmed and lowercased; `@NotBlank`, `@Email`, max `255` chars |
-
-```json
-{
-  "email": "alice@example.com"
-}
-```
-
-**Success response — `200 OK` (`MessageResponse`):**
-
-```json
-{
-  "message": "If an unverified account exists for that email, a verification link has been sent."
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Invalid/blank email (`fieldErrors.email`) | `"Validation failed."` |
-| `429` | Shared IP rate limit exceeded (`Retry-After` header) | `"Too many requests. Please try again later."` |
-
----
-
-#### `POST /auth/login`
-
-Authenticate with email and password. Requires a verified and enabled account.
-
-- **Auth:** Public
-- **Rate limit:** Yes (shared 5 req/min/IP bucket)
-
-**Request body (`LoginRequest`):**
-
-| Field | Type | Required | Validation & Normalization |
-| --- | --- | --- | --- |
-| `email` | `string` | Yes | Trimmed and lowercased; `@NotBlank`, `@Email`, max `255` chars |
-| `password` | `string` | Yes | `@NotBlank`, max `72` UTF-8 bytes (`@MaxUtf8Bytes(72)`). Note: login does **not** enforce `@Size(min = 8)` |
-
-```json
-{
-  "email": "alice@example.com",
-  "password": "StrongPassword123!"
-}
-```
-
-**Success response — `200 OK` (`TokenResponse`):**
-
-```json
-{
-  "accessToken": "<rs256-jwt-access-token>",
-  "refreshToken": "<opaque-base64url-refresh-token>",
-  "tokenType": "Bearer",
-  "expiresIn": 900
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Invalid/blank email or password >72 UTF-8 bytes (`fieldErrors`) | `"Validation failed."` |
-| `401` | Unknown email, passwordless (Google-only or wiped) account, or wrong password | `"Invalid email or password."` |
-| `403` | Password matched, but account is disabled | `"Account is disabled."` |
-| `403` | Password matched and enabled, but email is not verified | `"Email address is not verified."` |
-| `429` | Shared IP rate limit exceeded (`Retry-After` header) | `"Too many requests. Please try again later."` |
-
----
-
-#### `POST /auth/google`
-
-Verify a Google Sign-In ID token, link or create the user account (see [Google Login Flow](#google-login-flow--account-linking-rules)), and issue access + refresh tokens.
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Request body (`GoogleLoginRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `idToken` | `string` | Yes | `@NotBlank` (`"ID token is required"`), max `8192` chars (`"Invalid or expired Google ID token"`) |
-
-```json
-{
-  "idToken": "<google-oidc-id-token>"
-}
-```
-
-**Success response — `200 OK` (`TokenResponse`):**
-
-```json
-{
-  "accessToken": "<rs256-jwt-access-token>",
-  "refreshToken": "<opaque-base64url-refresh-token>",
-  "tokenType": "Bearer",
-  "expiresIn": 900
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Blank or >8192 char `idToken` (`fieldErrors.idToken`) | `"Validation failed."` |
-| `401` | `GOOGLE_CLIENT_ID` not configured, bad signature, expired token, wrong `iss`/`aud`, missing `sub`/`email`, or Google JWKS unreachable | `"Invalid or expired Google ID token."` |
-| `403` | Google claim `email_verified` is not `true` | `"Email address is not verified."` |
-| `403` | Matched user account is disabled | `"Account is disabled."` |
-| `409` | Email belongs to an account already linked to a different Google `sub` | `"This account is already linked to a different Google account."` |
-
----
-
-#### `POST /auth/refresh`
-
-Atomically rotate a refresh token, reload current roles from PostgreSQL, and return a new token pair. If a previously revoked token is reused, **all** refresh tokens for that user are revoked in a `REQUIRES_NEW` transaction and `401` is returned.
-
-- **Auth:** Public (authenticated by the refresh token in the body)
-- **Rate limit:** No
-
-**Request body (`RefreshTokenRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `refreshToken` | `string` | Yes | `@NotBlank` (`"Refresh token is required"`). Tokens >512 chars are rejected as `401` in service |
-
-```json
-{
-  "refreshToken": "<opaque-base64url-refresh-token>"
-}
-```
-
-**Success response — `200 OK` (`TokenResponse`):**
-
-```json
-{
-  "accessToken": "<new-rs256-jwt-access-token>",
-  "refreshToken": "<new-opaque-base64url-refresh-token>",
-  "tokenType": "Bearer",
-  "expiresIn": 900
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Blank `refreshToken` (`fieldErrors.refreshToken`) | `"Validation failed."` |
-| `401` | Unknown, malformed, >512 chars, expired, deleted user, or **reused revoked token** (reuse revokes all user sessions) | `"Invalid or expired refresh token."` |
-| `403` | Valid unrevoked token, but user account is disabled | `"Account is disabled."` |
-
----
-
-#### `POST /auth/logout`
-
-Idempotently revoke the presented refresh token. Does **not** revoke stateless access tokens (they expire after their 15-minute TTL).
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Request body (`LogoutRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `refreshToken` | `string` | Yes | `@NotBlank` (`"Refresh token is required"`) |
-
-```json
-{
-  "refreshToken": "<opaque-base64url-refresh-token>"
-}
-```
-
-**Success response — `204 No Content`**
-
-Empty response body. Returns `204` even if the token does not exist or was already revoked.
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Blank `refreshToken` (`fieldErrors.refreshToken`) | `"Validation failed."` |
-| `400` | Malformed JSON | `"Malformed request body."` |
-
----
-
-#### `POST /auth/forgot-password`
-
-Request a 15-minute password reset email link (`${FRONTEND_URL}/reset-password?token=<token>`). Always returns the exact same `200 OK` message whether or not the account exists or is enabled.
-
-- **Auth:** Public
-- **Rate limit:** Yes (shared 5 req/min/IP bucket)
-
-**Request body (`ForgotPasswordRequest`):**
-
-| Field | Type | Required | Validation & Normalization |
-| --- | --- | --- | --- |
-| `email` | `string` | Yes | Trimmed and lowercased; `@NotBlank`, `@Email`, max `255` chars |
-
-```json
-{
-  "email": "alice@example.com"
-}
-```
-
-**Success response — `200 OK` (`MessageResponse`):**
-
-```json
-{
-  "message": "If an account exists for that email, a password reset link has been sent."
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Invalid/blank email (`fieldErrors.email`) | `"Validation failed."` |
-| `429` | Shared IP rate limit exceeded (`Retry-After` header) | `"Too many requests. Please try again later."` |
-
----
-
-#### `POST /auth/reset-password`
-
-Consume a single-use `RESET_PASSWORD` token, set a new BCrypt(12) password, mark `email_verified = true`, and revoke **all** refresh tokens for that user atomically.
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Request body (`ResetPasswordRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `token` | `string` | Yes | `@NotBlank` (`"Token is required"`), max `512` chars (`"Invalid or expired token"`) |
-| `newPassword` | `string` | Yes | `@NotBlank`, min `8` chars, max `72` UTF-8 bytes (`@MaxUtf8Bytes(72)`) |
-
-```json
-{
-  "token": "<reset-token-from-email>",
-  "newPassword": "EvenStrongerPassword456!"
-}
-```
-
-**Success response — `200 OK` (`MessageResponse`):**
-
-```json
-{
-  "message": "Password has been reset successfully."
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Missing/invalid `token` or `newPassword` (`fieldErrors`) | `"Validation failed."` |
-| `400` | Token missing, wrong type (e.g., verification token), expired (>15 min), already used, superseded, or user disabled/deleted | `"Invalid or expired token."` |
-
----
-
-#### `GET /auth/me`
-
-Return the authenticated user's profile and current roles from PostgreSQL (also checks that the user still exists and is `enabled`).
-
-- **Auth:** Bearer JWT (`Authorization: Bearer <accessToken>`)
-- **Rate limit:** No
-
-**Request body:** None.
-
-**Success response — `200 OK` (`UserResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": true,
-  "roles": ["USER"]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `401` | Missing, malformed, tampered, expired, or wrong-issuer JWT (`WWW-Authenticate: Bearer`) | `"Authentication required."` |
-| `401` | Non-UUID `sub` or user was deleted after token issuance | `"Invalid or expired authentication token."` |
-| `403` | User account is disabled | `"Account is disabled."` |
-
----
-
-### JWKS & Health Endpoints (`auth-service`)
-
-#### `GET /.well-known/jwks.json`
-
-Publish the active RSA public signing key as a standard JSON Web Key Set (never contains private key parameters).
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Success response — `200 OK`:**
-
-```json
-{
-  "keys": [
-    {
-      "kty": "RSA",
-      "use": "sig",
-      "alg": "RS256",
-      "kid": "auth-key-1",
-      "n": "<base64url-rsa-modulus>",
-      "e": "AQAB"
-    }
-  ]
-}
-```
-
-#### `GET /actuator/health`
-
-Liveness/readiness endpoint. The `mail` health indicator is explicitly disabled (`management.health.mail.enabled: false`) so unconfigured or transiently unreachable SMTP does not report `DOWN`.
-
-- **Auth:** Public
-- **Rate limit:** No
-
-**Success response — `200 OK`:**
-
-```json
-{
-  "status": "UP"
-}
-```
-
----
-
-### Admin Endpoints (`auth-service`, `ADMIN` Only)
-
-Every endpoint under `/admin/**` requires a valid Bearer access token containing `"ADMIN"` in the `roles` claim. Missing/invalid tokens return `401`; non-admin tokens return `403 "Access denied."`.
-
-All single-user admin responses reuse `UserRolesResponse` (includes `enabled`, never includes `passwordHash`).
-
-#### `POST /admin/users/{id}/roles`
-
-Idempotently grant `USER` or `ADMIN` to a user.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Path parameter:** `id` (`UUID`, required)
-
-**Request body (`RoleAssignmentRequest`):**
-
-| Field | Type | Required | Validation & Normalization |
-| --- | --- | --- | --- |
-| `role` | `string` | Yes | `@NotBlank` (`"Role is required."`). Trimmed and uppercased; must be `USER` or `ADMIN` (no `ROLE_` prefix) |
-
-```json
-{
-  "role": "ADMIN"
-}
-```
-
-**Success response — `200 OK` (`UserRolesResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": true,
-  "enabled": true,
-  "roles": ["ADMIN", "USER"]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Blank `role` (`fieldErrors.role`) | `"Validation failed."` |
-| `400` | Unknown role name (including `"ROLE_ADMIN"`) | `"Invalid role name. Accepted values are USER or ADMIN (case-insensitive, without the ROLE_ prefix)."` |
-| `400` | Non-UUID `id` | `"Invalid parameter value: id."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-| `404` | User UUID not found | `"User not found."` |
-
----
-
-#### `DELETE /admin/users/{id}/roles/{role}`
-
-Idempotently revoke `USER` or `ADMIN` from a user. Admins cannot revoke their own `ADMIN` role.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Path parameters:**
-  - `id` (`UUID`, required)
-  - `role` (`string`, required — `USER` or `ADMIN`, case-insensitive, without `ROLE_` prefix)
-- **Request body:** None.
-
-**Success response — `200 OK` (`UserRolesResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": true,
-  "enabled": true,
-  "roles": ["USER"]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Invalid role name (e.g., `ROLE_ADMIN`, `SUPERADMIN`) | `"Invalid role name. Accepted values are USER or ADMIN (case-insensitive, without the ROLE_ prefix)."` |
-| `400` | Non-UUID `id` | `"Invalid parameter value: id."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-| `404` | User UUID not found | `"User not found."` |
-| `409` | Admin attempting to remove their own `ADMIN` role | `"Admins cannot remove their own ADMIN role."` |
-
----
-
-#### `PATCH /admin/users/{id}/status`
-
-Activate (`enabled: true`) or deactivate (`enabled: false`) a user account. Reversible and idempotent. Deactivation revokes all refresh tokens for the user in the same transaction; reactivation leaves old refresh tokens revoked (user must log in again).
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Path parameter:** `id` (`UUID`, required)
-
-**Request body (`UserStatusRequest`):**
-
-| Field | Type | Required | Validation |
-| --- | --- | --- | --- |
-| `enabled` | `boolean` | Yes | `@NotNull` (`"enabled is required."`) |
-
-```json
-{
-  "enabled": false
-}
-```
-
-**Success response — `200 OK` (`UserRolesResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": true,
-  "enabled": false,
-  "roles": ["USER"]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Missing/null `enabled` (`fieldErrors.enabled`) | `"Validation failed."` |
-| `400` | Non-UUID `id` or malformed JSON | `"Invalid parameter value: id."` / `"Malformed request body."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-| `404` | User UUID not found | `"User not found."` |
-| `409` | Admin attempting to deactivate their own account | `"Admins cannot deactivate their own account."` |
-
----
-
-#### `GET /admin/users`
-
-List users paginated and sorted by `createdAt ASC, id ASC`, with optional `enabled` filter. Uses a two-step ID-page-then-fetch query so pagination happens in PostgreSQL while roles are eagerly loaded.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Query parameters:**
-
-| Param | Type | Required | Default | Rules |
-| --- | --- | --- | --- | --- |
-| `enabled` | `boolean` | No | *(all users)* | `true` or `false` |
-| `page` | `int` | No | `0` | Must be `>= 0` (0-indexed) |
-| `size` | `int` | No | `20` | Must be between `1` and `100` inclusive (not clamped — out of range returns `400`) |
-
-Example: `GET /admin/users?enabled=false&page=0&size=20`
-
-**Success response — `200 OK` (`AdminUserPageResponse`):**
-
-```json
-{
-  "items": [
-    {
-      "id": "550e8400-e29b-41d4-a716-446655440000",
-      "email": "alice@example.com",
-      "fullName": "Alice Smith",
-      "emailVerified": true,
-      "enabled": false,
-      "roles": ["USER"]
-    }
-  ],
-  "page": 0,
-  "size": 20,
-  "totalElements": 1,
-  "totalPages": 1
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | `page < 0` | `"Page index must be 0 or greater."` |
-| `400` | `size < 1` or `size > 100` | `"Page size must be between 1 and 100."` |
-| `400` | Invalid param type (e.g., `?enabled=yes`, `?page=abc`) | `"Invalid parameter value: <name>."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-
----
-
-#### `GET /admin/users/{id}`
-
-Fetch a single user's profile, flags, and roles.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Path parameter:** `id` (`UUID`, required)
-
-**Success response — `200 OK` (`UserRolesResponse`):**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "email": "alice@example.com",
-  "fullName": "Alice Smith",
-  "emailVerified": true,
-  "enabled": true,
-  "roles": ["USER"]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Non-UUID `id` | `"Invalid parameter value: id."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-| `404` | User UUID not found | `"User not found."` |
-
----
-
-#### `DELETE /admin/users/{id}`
-
-**PERMANENT hard delete with no undo.** Removes the `users` row and cascades via PostgreSQL `ON DELETE CASCADE` to `user_roles`, `oauth_accounts`, `refresh_tokens`, and `email_tokens`. Admins cannot delete their own account, but deleting another admin is allowed. Prefer `PATCH /admin/users/{id}/status` with `{"enabled":false}` when reversibility is desired.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-- **Path parameter:** `id` (`UUID`, required)
-- **Request body:** None.
-
-**Success response — `204 No Content`**
-
-Empty response body.
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `400` | Non-UUID `id` | `"Invalid parameter value: id."` |
-| `401` | Missing/invalid Bearer token | `"Authentication required."` |
-| `403` | Caller lacks `ADMIN` role | `"Access denied."` |
-| `404` | User UUID not found | `"User not found."` |
-| `409` | Admin attempting to delete their own account | `"Admins cannot delete their own account."` |
-
----
-
-### Sample Resource Server Endpoints (`order-service`)
-
-`order-service` (`http://localhost:8082`) has no database and verifies Bearer JWTs solely against `AUTH_JWK_SET_URI` and `AUTH_ISSUER`.
-
-#### `GET /public/ping`
-
-Public liveness check.
-
-- **Auth:** Public
-
-**Success response — `200 OK` (`PingResponse`):**
-
-```json
-{
-  "status": "ok",
-  "service": "order-service"
-}
-```
-
----
-
-#### `GET /orders`
-
-Returns the caller's identity extracted from the JWT claims alongside 2 sample orders. Accepts any valid JWT (even one with an empty or missing `roles` claim).
-
-- **Auth:** Bearer JWT (any valid token)
-
-**Success response — `200 OK` (`OrdersResponse`):**
-
-```json
-{
-  "caller": {
-    "id": "550e8400-e29b-41d4-a716-446655440000",
-    "email": "alice@example.com",
-    "roles": ["USER"]
-  },
-  "orders": [
-    {
-      "id": "ord-1001",
-      "item": "Mechanical Keyboard",
-      "status": "SHIPPED",
-      "amount": 129.00
-    },
-    {
-      "id": "ord-1002",
-      "item": "USB-C Dock",
-      "status": "PROCESSING",
-      "amount": 79.50
-    }
-  ]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `401` | Missing, expired, tampered, wrong-issuer, or wrong-signing-key JWT (`WWW-Authenticate: Bearer`) | `"Authentication required."` |
-
----
-
-#### `GET /admin/orders`
-
-Protected by both `.requestMatchers("/admin/**").hasRole("ADMIN")` and `@PreAuthorize("hasRole('ADMIN')")`. Returns the caller's identity and 3 sample orders.
-
-- **Auth:** Bearer JWT (`ADMIN`)
-
-**Success response — `200 OK` (`OrdersResponse`):**
-
-```json
-{
-  "caller": {
-    "id": "550e8400-e29b-41d4-a716-446655440000",
-    "email": "admin@example.com",
-    "roles": ["ADMIN", "USER"]
-  },
-  "orders": [
-    {
-      "id": "ord-1001",
-      "item": "Mechanical Keyboard",
-      "status": "SHIPPED",
-      "amount": 129.00
-    },
-    {
-      "id": "ord-1002",
-      "item": "USB-C Dock",
-      "status": "PROCESSING",
-      "amount": 79.50
-    },
-    {
-      "id": "ord-1003",
-      "item": "27-inch Monitor",
-      "status": "DELIVERED",
-      "amount": 349.99
-    }
-  ]
-}
-```
-
-**Error cases:**
-
-| Status | Condition | Example `message` |
-| --- | --- | --- |
-| `401` | Missing, expired, tampered, wrong-issuer, or wrong-signing-key JWT (`WWW-Authenticate: Bearer`) | `"Authentication required."` |
-| `403` | Valid JWT lacking `"ADMIN"` in `roles` claim | `"Access denied."` |
-
----
-
-#### `GET /actuator/health`
-
-- **Auth:** Public
-- **Success response — `200 OK`:** `{"status": "UP"}`
-
----
-
-#### Removing `order-service` (sample only — safe to delete)
-
-> **`order-service` is NOT part of the auth microservice and is NOT a real
-> business service.** It is a small sample/demo included only to show how a
-> downstream service verifies JWTs via JWKS without touching the auth
-> database. Its orders are hardcoded. **Remove it before using this project
-> for real work, or replace it with your own service** (see
-> [6. Other-Service Integration Guide](#6-other-service-integration-guide)).
-
-To remove it, delete the `order-service/` folder:
+# 11. Work packages for parallel agents
+
+13 packages, WP0 to WP12. **No two packages own the same file.** That is what makes parallel work safe.
+
+## 11.1 Order
+
+| Wave | Packages | Can run together? | Starts when |
+|---|---|---|---|
+| **0** | WP0 | **Alone.** It touches all modules | Now |
+| **1** | WP1, WP2, WP3, WP4, WP5, WP6, WP7, WP11 | Yes, all eight | WP0 is merged |
+| **2** | WP8, WP9, WP10 | Yes, all three | WP7 is merged. Each screen also needs its backend package |
+| **3** | WP12 | Alone | Everything else is merged |
+
+- **This server has 11 GB of memory.** Run at most **4 backend agents at once**, because each one builds Java and starts a database for its tests. Suggested first group: WP2, WP4, WP5, WP7. Second group: WP1, WP3, WP6, WP11.
+- **If you have only one or two agents,** use this order: WP0, WP5, WP4, WP2, WP3, WP7, WP8, WP12, then the rest.
+
+## 11.2 Priority inside the packages
+
+1. Compile and freeze contracts (W1, R1, E1, E2, S11).
+2. The six broken lists (X1 to X6).
+3. Privacy and money: M5, L11, L28, M24, M25, M1 to M4, M26.
+4. Training steps 1 to 3: instructors, booking, start and close.
+5. Frontend: login, staff flow, signing page, instructor's phone, owner's dashboard.
+6. Training step 4 and WP6: sick instructor, broken car, notes, mock tests.
+7. Payroll gaps (M6, M7), overdue amount (M8), reminders on missed days (L13, F29, M9).
+8. Dockerfiles, demo data, full rehearsal.
+9. Everything else that is Medium, then Low.
+
+## 11.3 Who owns which files
+
+| Path | Owner |
+|---|---|
+| `auth-service/**` | **Nobody.** Do not change |
+| `driving-school/pom.xml` | WP0. After that, ask the coordinator |
+| `.../shared/event/**`, `.../shared/api/**`, `.../training/api/**` | WP0, then **frozen** |
+| `.../shared/**` (the rest), `application.yml` | WP1 |
+| `.../learner/**` | WP2 |
+| `.../fleet/**` (with its `MODULE_README.md`) | WP3 |
+| `.../finance/**` (with its `MODULE_README.md`) | WP4 |
+| `.../training/schedule/**`, `.../training/MODULE_README.md` | WP5 |
+| `.../training/progress/**` | WP6 |
+| `driving-school/MODULE_README.md` | WP2 |
+| `src/test/java/com/firstgear/support/**`, `ArchitectureTest.java` | WP0, then frozen |
+| `src/test/java/com/firstgear/<module>/**` | The package of that module |
+| `frontend/**` except `features/staff`, `owner`, `learner`, `parent`, `instructor`, `public` | WP7 |
+| `frontend/src/features/staff/**` | WP8 |
+| `frontend/src/features/owner/**` | WP9 |
+| `frontend/src/features/learner/**`, `parent/**`, `instructor/**`, `public/**` | WP10 |
+| `docker-compose.yml`, `docker/**`, `.env.example`, `.gitignore`, `scripts/**`, `docs/**`, `driving-school/README.md`, `README.md` | WP11 |
+| `demo/**`, `src/test/java/com/firstgear/e2e/**` | WP12 |
+
+`...` means `driving-school/src/main/java/com/firstgear`.
+
+## 11.4 Migration numbers
+
+**Never edit V1, V2, V3 or V5.** Each package may add only its own file.
+
+| Number | Owner | Content |
+|---|---|---|
+| V4 | WP5 | Training: timetable |
+| V6 | WP0 | Waiting fixes (already written) |
+| V7 | WP1 | `stored_file`, `next_attempt_at` |
+| V8 | WP2 | Learner preferences, unique rules, search indexes, request key for government fees |
+| V9 | WP3 | Resolve note, no-overlap rule for trips typed by hand |
+| V10 | WP4 | `replaces_invoice_id`, new `source_ref` rule, credit notes, tax per line |
+| V11 | WP6 | Training: progress |
+| V12 | WP12 | Only if the final check finds a problem |
+
+## 11.5 Rules for every agent
+
+1. Work in your own branch and folder. Never work in the main folder.
 
 ```bash
-rm -rf order-service
+# from merge-work/, after WP0 is merged. Example for WP2
+git worktree add ../wt-wp2 -b wp2-learner main
 ```
 
-That is all. Nothing in `auth-service`, `docker-compose.yml`, or the
-database references `order-service`, so removing it needs no code change,
-no migration, and does not affect authentication in any way. You can also
-drop `AUTH_JWK_SET_URI` and `AUTH_ISSUER` from your `.env` — only the
-sample (and your future downstream services) use them. Keep the folder only
-while learning/testing the integration pattern; do not deploy it to
-production as a business service.
+2. Use your own port and database, so agents do not disturb each other: port `8200 + package number`, database `ds_wp<number>`. Example for WP2: `SERVER_PORT=8202`, `ds_wp2`.
+3. Change only files you own (11.3). If you need a change elsewhere, write it in your report under "Requests" and continue with a small temporary answer in your own folder.
+4. **A frozen contract** (events, `TrainingApi`, `LessonQuery`) is changed only by the coordinator, in one small commit on `main`. Then everybody merges `main`.
+5. Search online for the newest stable version before you add a library.
+6. Write the failing test first, then the fix. Never delete or weaken a test.
+7. Do not commit secrets, `.env`, keys, `target/` or `node_modules/`. Do not push unless you are told to.
+8. Do not stop or delete containers that you did not start.
+9. Finish with a short report: what changed, which IDs are done, test results as they really were, and requests.
 
----
+**Done, for every package:** the app builds, all tests pass, it starts on an empty database, `git diff --name-only main` shows only your own files, and your module README is correct.
 
-### End-to-End `curl` Walkthrough
+## 11.6 Text to give each agent
 
-> Remember the shared rate limit: **5 requests/min/IP** across `signup`, `login`, `forgot-password`, and `resend-verification`. Wait 60 seconds if you hit `429` while running these sequentially.
-
-```bash
-# 1. Signup
-curl -sS -X POST http://localhost:8081/auth/signup \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"StrongPassword123!","fullName":"Alice Smith"}'
-
-# 2. Verify email (grab the token from Mailpit at http://localhost:8025 or your inbox)
-curl -sS -X POST http://localhost:8081/auth/verify-email \
-  -H 'Content-Type: application/json' \
-  -d '{"token":"<verification-token>"}'
-
-# 3. Login (returns accessToken + refreshToken)
-curl -sS -X POST http://localhost:8081/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"StrongPassword123!"}'
-
-# 4. Call /auth/me and sample order-service
-curl -sS http://localhost:8081/auth/me \
-  -H "Authorization: Bearer <accessToken>"
-
-curl -sS http://localhost:8082/orders \
-  -H "Authorization: Bearer <accessToken>"
-
-# 5. Refresh (IMPORTANT: save the NEW refreshToken and discard the old one!)
-curl -sS -X POST http://localhost:8081/auth/refresh \
-  -H 'Content-Type: application/json' \
-  -d '{"refreshToken":"<refreshToken>"}'
-
-# 6. Logout (returns 204 No Content)
-curl -i -X POST http://localhost:8081/auth/logout \
-  -H 'Content-Type: application/json' \
-  -d '{"refreshToken":"<newest-refreshToken>"}'
-
-# 7. Admin calls (requires ADMIN access token)
-curl -sS "http://localhost:8081/admin/users?enabled=true&page=0&size=20" \
-  -H "Authorization: Bearer <admin-accessToken>"
-
-curl -sS -X POST http://localhost:8081/admin/users/<user-uuid>/roles \
-  -H "Authorization: Bearer <admin-accessToken>" \
-  -H 'Content-Type: application/json' \
-  -d '{"role":"ADMIN"}'
-
-curl -sS -X PATCH http://localhost:8081/admin/users/<user-uuid>/status \
-  -H "Authorization: Bearer <admin-accessToken>" \
-  -H 'Content-Type: application/json' \
-  -d '{"enabled":false}'
-
-curl -sS http://localhost:8082/admin/orders \
-  -H "Authorization: Bearer <admin-accessToken>"
+```
+Read README.md in the repo root completely, then do package WP<N> only.
+Follow sections 3.3 (module rules), 11.3 (file ownership), 11.4 (migration numbers)
+and 11.5 (rules). Do not touch auth-service. Do not touch files of other packages.
+Fix every flaw in section 7 that names WP<N>, highest severity first.
+Write tests for each fix. Stop when the "Done when" list of WP<N> is true.
+Report: IDs done, test output, open points, requests to other packages.
 ```
 
 ---
 
-## 5. Frontend Integration Guide
+## WP0. Land the waiting fixes and freeze the contracts
 
-### Base URL & Environment Configuration
+**Wave 0. One agent, alone. Everything waits for it.**
 
-Expose service base URLs via your frontend build/runtime environment (no secrets belong in the frontend):
+- **Scope**
+  1. Add the missing import (W1). Set both role mapping defaults to blank (R1).
+  2. Read the full diff of the 43 files. Keep the good parts and commit them.
+  3. Change the contracts once, for everybody:
 
-```env
-AUTH_API_BASE_URL=http://localhost:8081
-ORDER_API_BASE_URL=http://localhost:8082
-GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
-```
+| Contract | Change |
+|---|---|
+| `LessonClosed` | add `enrolmentId`, `learnerEmail` |
+| `EnrolmentActivated` | add `hasLearnerLicence`, `preferredDays`, `preferredTimeFrom`, `preferredTimeTo`. Send empty values for now; WP2 fills them |
+| `TrainingApi` | add `hasFutureLessons(UUID)`. The stub returns false |
+| `ReservedTestCarResult` | add `held` and `reason`. The stub returns `held=false` and does not throw |
+| `training.api.LessonQuery` | new, with a stub that returns empty (section 8.2) |
+| `FileStorageService` | add `claimUpload(path, category, usedBy)`. For now it only checks that the file exists; WP1 completes it |
 
-Make sure the frontend origin (scheme + host + port, no trailing slash) matches `FRONTEND_URL` in `auth-service`.
+  4. Add the test base and the architecture test (10.1). Add all libraries that later packages need: Spring Mail and ArchUnit.
+  5. Move Spring Boot to 3.4.13 (AR1).
+  6. Write one test for each waiting fix: S1, S7, S9, L4, L5, L7, L9, L10, L12, L15, L19, L21, L26, F2, F4, F7, F11, F13, F15, F16, F18, F21, F25, M10, M22.
+- **Files to touch:** `driving-school/**`
+- **Do not touch:** `auth-service/**`, `docker-compose.yml`, `.env.example`, migrations V1, V2, V3 and V5
+- **Done when:** the build is green, V6 runs on an empty database and on one that is already at V5, a `USER` token gets no access, all tests pass, and `git status` is clean.
 
-### Token Storage Trade-Offs
+## WP1. Shared base
 
-Because `auth-service` sets **no cookies** (`allowCredentials: false`) and returns both tokens in JSON, the frontend must choose where to hold them:
+- **Scope:** S2, S3, S5, S6, S8, S10, S12 to S21, S24, L8, L11 (the shared part), D7
+- **Files to touch:** `shared/**` except `event` and `api`, `application.yml`, `V7__shared_hardening.sql`, `src/test/.../shared/**`
+- **Do not touch:** any other module, `pom.xml`
+- **Done when**
+  - A 30 MB upload with a wrong link is refused without being read into memory.
+  - An upload link works once. A text file named `.pdf` is refused.
+  - The app does not start with the default file key, unless the profile is `dev`.
+  - `open_time=banana` and `gst_rate_percent=abc` give 400.
+  - 200 fast calls to a public link give 429.
+  - An email really arrives in Mailpit. Two sender jobs at once send each message once.
 
-| Token | Recommended Storage | Trade-Off |
-| --- | --- | --- |
-| `accessToken` (15-min JWT) | **In memory** (JS module variable / auth store) | Best XSS hygiene (not readable from `localStorage` on next page load); re-obtained silently on reload if a refresh token survives |
-| `refreshToken` (7-day opaque) | **Option A: In memory** (most secure, lost on tab reload) | User must log in again after refreshing the browser tab |
-| `refreshToken` | **Option B: `sessionStorage`** (per-tab) | Survives soft reload in same tab, cleared when tab closes; still readable by XSS |
-| `refreshToken` | **Option C: `localStorage`** (persisted across tabs/restarts) | Best UX, **highest XSS risk**; also requires cross-tab refresh locking (see below!) |
-| `refreshToken` | **Option D: Thin BFF proxy with `HttpOnly; Secure; SameSite=Lax` cookie** | Strongest browser protection if you run a server-side frontend/BFF (e.g., Next.js route handlers) that calls `auth-service` server-to-server |
+## WP2. Learner and licence
 
-Never put `accessToken` or `refreshToken` in URL query parameters or browser logs.
+- **Scope:** X1, X2, X6 first. Then L28, L29, L14, L20, L23, L24, L25, L31, L17, L41, L37, L11 (the learner part), E1, E2, E5 (the learner side), DB5, DB6, then all other rows marked WP2
+- **Files to touch:** `learner/**`, `V8__learner_fixes.sql`, `src/test/.../learner/**`, `driving-school/MODULE_README.md`
+- **Do not touch:** `shared/**`, other modules
+- **Done when**
+  - The 8 learner tests (01-1 to 01-8) pass.
+  - All three lists work with every filter, right after a restart.
+  - A second enrolment in the same course gives 409, and there is one bill.
+  - Learner A cannot attach or read learner B's file.
+  - An RTO test stays saved when no car can be held.
 
-### Attaching `Authorization: Bearer` & Refresh Flow
+## WP3. Fleet
 
-1. Attach `Authorization: Bearer <accessToken>` on every protected call (`GET /auth/me`, `/admin/**`, `order-service` `/orders`, `/admin/orders`, and your own microservices).
-2. Do **not** attach `Authorization` to public auth endpoints (`login`, `signup`, `google`, `refresh`, `logout`, `verify-email`, `resend-verification`, `forgot-password`, `reset-password`).
-3. When a protected API call returns **`401 Unauthorized`**:
-   - **Single-flight refresh once:** if multiple requests fail with `401` simultaneously, share **one** in-flight `POST /auth/refresh` promise so you do **not** send the same old `refreshToken` twice.
-   - Immediately replace the stored `refreshToken` and `accessToken` with the response values **before** retrying.
-   - Retry the original request **once** with the new `accessToken`.
-   - If refresh fails (`401` or `403`), clear both tokens from storage and redirect to `/login`.
-4. **Never retry a failed refresh with an old refresh token** — reuse triggers `REQUIRES_NEW` revocation of **all** sessions for that user across all devices. If using `localStorage` across multiple browser tabs, coordinate refresh calls with `navigator.locks` (or `BroadcastChannel` / `storage` event) so two tabs do not race with the same token.
-5. On user-initiated logout, call `POST /auth/logout` with `{ "refreshToken": currentRefreshToken }`, then clear both tokens locally even if the network call fails.
+- **Scope:** X3, X4, X5 first. Then F6, F20, F22, F23, F26, F1, F3, then all other rows marked WP3
+- **Files to touch:** `fleet/**`, `V9__fleet_fixes.sql`, `src/test/.../fleet/**`
+- **Do not touch:** `shared/**`, other modules, `V3__fleet.sql`
+- **Done when**
+  - The 9 fleet tests (02-1 to 02-9) pass. Use sample events for 02-1.
+  - An instructor can choose a vehicle and report a breakdown.
+  - Changing only the cost of a service does not close it.
+  - A fine with two matching trips shows both and picks none.
+  - After start, `VehicleSaved` is sent for all 18 vehicles.
+  - No answer contains a raw file path.
 
-### Required Frontend Routes & Pages
+## WP4. Finance
 
-Email links are constructed in `AuthService.java` using `FRONTEND_URL` + exact paths `/verify-email` and `/reset-password` with a URL-encoded `token` query parameter:
+- **Scope:** M5 first. Then M1 to M4, M24, M25, M26, M6, M7, M8, then all other rows marked WP4
+- **Files to touch:** `finance/**`, `V10__finance_fixes.sql`, `src/test/.../finance/**`
+- **Do not touch:** `shared/**`, other modules, `V5__finance.sql`
+- **Done when**
+  - The 12 finance tests (04-1 to 04-12) pass. Use sample `LessonClosed` events for 04-1, 04-7 and 04-8.
+  - A STAFF token never sees a salary, in any endpoint.
+  - ₹10,500 gives 8,898.31 + 800.85 + 800.84.
+  - A cancelled bill can be made again with a new number.
+  - A settled learner owes ₹0 and gets no reminder.
+  - The same `requestKey` for another bill gives 409.
+  - A lesson saved after payday is in the next payroll.
 
-| Route | Query Params | Backend Endpoint Called | Frontend Behavior |
-| --- | --- | --- | --- |
-| `/signup` | — | `POST /auth/signup` | Show inline `fieldErrors` (email, password 8 chars / 72 UTF-8 bytes, fullName). On `201`, show "Check your email to verify your account" message and link to resend verification |
-| `/verify-email` | `?token=<token>` | `POST /auth/verify-email` | Extract `token` from URL query string and POST `{ "token": token }`. Guard against React StrictMode double-calling `useEffect` (token is **single-use** — a second call fails with `400`!). On `200`, show success + link to `/login`; on `400`, show link to resend verification |
-| `/login` | — | `POST /auth/login` (+ `POST /auth/google` button) | Store `accessToken` + `refreshToken`, then fetch `GET /auth/me`. On `403 "Email address is not verified."`, offer a "Resend verification email" action (`POST /auth/resend-verification`). On `403 "Account is disabled."`, show disabled notice |
-| `/forgot-password` | — | `POST /auth/forgot-password` | Show the returned uniform message regardless of account existence; handle `429` using `Retry-After` |
-| `/reset-password` | `?token=<token>` | `POST /auth/reset-password` | Extract `token` from URL query string, collect `newPassword` (8 chars / 72 UTF-8 bytes), POST `{ "token", "newPassword" }`. On `200`, clear any local tokens and send user to `/login` (all refresh tokens were revoked) |
-| `/resend-verification` *(or inline on login/verify)* | — | `POST /auth/resend-verification` | Display uniform `200` message; handle `429` using `Retry-After` |
-| `/account` *(authenticated)* | — | `GET /auth/me`, `POST /auth/logout` | Display profile (`email`, `fullName`, `emailVerified`, `roles`) and logout button |
-| `/admin/users` *(ADMIN)* | — | See mapping table below | Admin user management UI |
+## WP5. Training: timetable
 
-### Google Sign-In Integration
+- **Scope:** T1 to T29 (section 8, steps 1 to 4), DB3, E3, E4, E5 (the training side), F12, L16, M13, M14
+- **Files to touch:** `training/schedule/**`, `training/MODULE_README.md`, `V4__training.sql`, `src/test/.../training/schedule/**`
+- **Do not touch:** `training/api/**` (frozen), `training/progress/**`, `shared/**`, other modules
+- **Done when**
+  - Training tests 1 to 16 and 20 (10.3) pass.
+  - V4 runs on an empty database **and** on one that already has V5, V6 and later numbers.
+  - Closing one lesson creates the pay entry in finance, the usage row in fleet and the countdown in learner.
+  - `GET /slots` for 7 days uses a fixed number of queries.
+  - Only OWNER can see hourly rates.
 
-- Load Google Identity Services (`https://accounts.google.com/gsi/client`) with your `GOOGLE_CLIENT_ID` (must match backend `GOOGLE_CLIENT_ID` **exactly**).
-- Never include a Google client secret in frontend code.
-- In the Google callback, take `response.credential` (the ID token JWT) and POST it to `POST /auth/google` as `{ "idToken": response.credential }`.
-- Handle `TokenResponse` identically to password login (store `accessToken` + `refreshToken`, fetch `GET /auth/me`).
-- Handle error responses cleanly: `403` (unverified Google email or disabled account), `409` (email linked to a different Google account), `401` (invalid/expired token or audience mismatch).
+## WP6. Training: progress
 
-### Role-Based UI Gating & Admin Screens Mapping
+- **Scope:** T30 to T34 (section 8, step 5)
+- **Files to touch:** `training/progress/**`, `V11__training_progress.sql`, `src/test/.../training/progress/**`
+- **Do not touch:** `training/schedule/**`, `training/api/**`, other modules
+- **How to work before WP5 is ready:** use `LessonQuery` with a test double
+- **Done when**
+  - Training tests 12 and 17 to 19 pass.
+  - At least 40 road-sign and rule questions exist, so a 15-question test changes each time.
+  - `staff_note` never appears in a learner's or parent's answer.
+  - `MockReadinessChanged` updates the licence case.
 
-Fetch `GET /auth/me` after login (and on app boot after refresh) to read `roles` (e.g., `["USER"]` or `["ADMIN", "USER"]`). Show/hide navigation items and admin pages based on `roles.includes("ADMIN")`.
+## WP7. Frontend base and login
 
-> **UI gating is UX only, not security.** Any user can edit JavaScript in DevTools. Security is enforced solely by backend JWT signature validation, `iss`/`exp` checks, and `@PreAuthorize("hasRole('ADMIN')")` / `.hasRole("ADMIN")`.
+- **Scope:** app skeleton, design, API client, login pages, empty route files for all features, S4 (ask for messages every 20 seconds)
+- **Files to touch:** `frontend/**`, except pages inside the feature folders of WP8, WP9 and WP10
+- **Do not touch:** both backends
+- **Done when**
+  - `npm run build` passes, and there is no TypeScript.
+  - Login, refresh and logout work with `auth-service`. A test token can be pasted in development mode only.
+  - Each role lands on its own start page. A wrong role sees "no access".
+  - All pages work at 360 pixels wide.
 
-| Admin Screen / Action | Endpoint | Notes |
-| --- | --- | --- |
-| Users table with Active/Inactive/All filter & pagination | `GET /admin/users?enabled=&page=0&size=20` | `page` is 0-indexed; `size` max is `100`; use `totalElements` and `totalPages` |
-| User detail drawer / page | `GET /admin/users/{id}` | Shows `emailVerified`, `enabled`, `roles` |
-| Grant role button | `POST /admin/users/{id}/roles` | Body `{ "role": "ADMIN" }` or `{ "role": "USER" }` (no `ROLE_` prefix) |
-| Revoke role button | `DELETE /admin/users/{id}/roles/{role}` | Hide/disable revoking `ADMIN` on the currently logged-in admin (`409` on backend) |
-| Activate / Deactivate toggle | `PATCH /admin/users/{id}/status` | Reversible (`{ "enabled": false \| true }`). Hide/disable on current admin (`409` on backend) |
-| Permanently Delete button | `DELETE /admin/users/{id}` | **Show an explicit destructive confirmation dialog** (no undo!). Hide/disable on current admin (`409` on backend) |
+## WP8. Frontend: staff screens
 
-Note: after an admin modifies **another** user's roles, that user's existing access token keeps old roles until refresh (max 15 min). After deactivating or deleting a user, `auth-service`'s `GET /auth/me` blocks immediately, while downstream services like `order-service` block once the 15-min token expires.
+- **Scope:** the staff row in 9.3
+- **Files to touch:** `frontend/src/features/staff/**`
+- **Do not touch:** the rest of `frontend/`, both backends
+- **Needs:** WP7, WP2, WP3, WP5, and WP4 for payments
+- **Done when:** a staff member can take a new enquiry, convert it, enrol, send the form, take a payment, book the first lesson and report a breakdown, without Swagger and without typing the same data twice.
 
-### Framework-Neutral Fetch + Single-Flight Refresh Example
+## WP9. Frontend: owner screens
 
-```javascript
-// Minimal framework-neutral API client pseudocode.
-// Replace token storage with your chosen strategy (memory / sessionStorage / BFF).
+- **Scope:** the owner row in 9.3
+- **Files to touch:** `frontend/src/features/owner/**`
+- **Do not touch:** the rest of `frontend/`, both backends
+- **Needs:** WP7, WP4, and WP5 for instructors and rates
+- **Done when:** the dashboard shows today, week and month; payroll goes from draft to approved to paid; a report downloads as PDF and Excel; a shared link can be made and stopped; settings show clear errors.
 
-const AUTH_BASE = import.meta.env?.AUTH_API_BASE_URL ?? "http://localhost:8081";
+## WP10. Frontend: phone screens and public pages
 
-let accessToken = null;
-let refreshToken = null;
-let refreshPromise = null; // single-flight lock to prevent parallel refresh reuse!
+- **Scope:** the learner, parent, instructor and "no login" rows in 9.3, and L6, M19 (the page)
+- **Files to touch:** `frontend/src/features/learner/**`, `parent/**`, `instructor/**`, `public/**`
+- **Do not touch:** the rest of `frontend/`, both backends
+- **Needs:** WP7, WP5, WP6
+- **Done when:** on a real phone, a learner signs the form with a finger, books and moves a lesson and takes a mock test; an instructor starts and closes a lesson and rates skills; a parent sees progress; the shared report looks like a page, not raw data.
 
-export function setTokens(tokens) {
-  accessToken = tokens.accessToken;
-  refreshToken = tokens.refreshToken; // ALWAYS overwrite with the newest refreshToken
-}
+## WP11. Run and deploy
 
-export function clearTokens() {
-  accessToken = null;
-  refreshToken = null;
-}
+- **Scope:** D1 to D6, D9 to D11, D13
+- **Files to touch:** `docker-compose.yml`, `docker/**`, `.env.example`, `.gitignore`, `scripts/**`, `docs/**`, `driving-school/README.md`, `README.md`
+- **Do not touch:** any source code. Put the `auth-service` Dockerfile in `docker/`, not in `auth-service/`
+- **Steps**
+  1. `git show f305c04:README.md > docs/AUTH_SERVICE.md`
+  2. An init script that creates `auth_db` and `driving_school`. Every port is a variable.
+  3. Dockerfiles for both backends and the frontend. Health checks. A volume for uploaded files.
+  4. `scripts/make-keys.sh`, `scripts/check.sh`, and `scripts/dev-token.py` (from 5.2).
+- **Done when:** on a clean machine, `cp .env.example .env`, `scripts/make-keys.sh` and `docker compose up -d` start everything, and the app opens at `http://100.85.230.18:<port>`.
 
-export async function login(email, password) {
-  const res = await fetch(`${AUTH_BASE}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!res.ok) throw await res.json(); // ApiErrorResponse shape
-  const tokens = await res.json();
-  setTokens(tokens);
-  return tokens;
-}
+## WP12. Demo data and final check
 
-async function refreshOnce() {
-  if (!refreshToken) throw new Error("No refresh token");
-  if (!refreshPromise) {
-    const tokenToUse = refreshToken;
-    refreshPromise = (async () => {
-      const res = await fetch(`${AUTH_BASE}/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: tokenToUse }),
-      });
-      if (!res.ok) {
-        clearTokens();
-        throw await res.json();
-      }
-      const tokens = await res.json();
-      setTokens(tokens); // store newest refreshToken BEFORE any retry
-      return tokens;
-    })().finally(() => {
-      refreshPromise = null;
-    });
-  }
-  return refreshPromise;
-}
-
-export async function apiFetch(url, options = {}, retried = false) {
-  const headers = new Headers(options.headers ?? {});
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  if (options.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  const res = await fetch(url, { ...options, headers });
-
-  if (res.status === 401 && !retried && refreshToken) {
-    try {
-      await refreshOnce();
-    } catch {
-      clearTokens();
-      window.location.assign("/login");
-      throw new Error("Session expired");
-    }
-    return apiFetch(url, options, true); // retry original request ONCE
-  }
-
-  return res;
-}
-
-export async function logout() {
-  const tokenToRevoke = refreshToken;
-  clearTokens();
-  if (tokenToRevoke) {
-    await fetch(`${AUTH_BASE}/auth/logout`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: tokenToRevoke }),
-    }).catch(() => {});
-  }
-}
-```
+- **Scope:** D12, DB1, DB2, end-to-end test, rehearsal
+- **Files to touch:** `demo/**`, `src/test/java/com/firstgear/e2e/**`, `V12` only if needed
+- **Do not touch:** module code. Report bugs to the owner package
+- **Steps**
+  1. A script that loads data **through the API**, so all events run: 10 instructors, 60 learners, 40 enquiries, lessons, bills, payments, fines, breakdowns, services, fuel.
+  2. All data loaded in one day shows as one day on the dashboard. For the demo database only, spread the dates over the last 30 days with an SQL script, then run the nightly money check once. That check does not rebuild counts of enquiries and lessons (M34), so the script must set those too.
+  3. One end-to-end test: enquiry → trial → convert → enrol → sign → bill → pay → book → close lesson → payroll → RTO test → review.
+  4. After all merges, set `out-of-order` back to false, if every database is new.
+- **Done when:** the six stories in section 2.2 can be shown from start to end on a phone and a laptop, twice, with a restart between the two runs.
 
 ---
 
-## 6. Other-Service Integration Guide
+# 12. Decisions needed
 
-Any other microservice (Java/Spring Boot, Go, Node.js, Python, etc.) verifies `auth-service` JWTs independently using standard OAuth2/JWKS tooling.
+Work can start without them. Agents use the default until the owner decides.
 
-### How Resource Servers Verify Tokens
-
-1. Download and cache the public RSA key(s) from `AUTH_JWK_SET_URI` (e.g., `http://localhost:8081/.well-known/jwks.json`), matching the token header's `kid`.
-2. Verify the **RS256** signature.
-3. Verify `exp` (and `nbf` if present) and require `iss` to equal `AUTH_ISSUER` (`JWT_ISSUER`).
-4. Read the `roles` array claim (e.g., `["ADMIN", "USER"]`) and prefix each entry with `ROLE_` so Spring Security's `hasRole("ADMIN")` / `@PreAuthorize("hasRole('ADMIN')")` work out of the box.
-5. Read the user ID from `sub` (`jwt.getSubject()`) and email from `email` (`jwt.getClaimAsString("email")`).
-
-### Environment Variables for Downstream Services
-
-| Variable | Example | Rule |
-| --- | --- | --- |
-| `AUTH_JWK_SET_URI` | `http://localhost:8081/.well-known/jwks.json` | Absolute `http`/`https` URL reachable from the service (e.g., internal service DNS inside Docker/Kubernetes) |
-| `AUTH_ISSUER` | `http://localhost:8081` | **Must match `auth-service`'s `JWT_ISSUER` character-for-character** (including scheme, host, port, and no extra trailing slash) |
-
-### Minimal `application.yml`
-
-Adapted directly from `order-service/src/main/resources/application.yml`:
-
-```yaml
-server:
-  port: ${SERVER_PORT:8082}
-
-spring:
-  application:
-    name: my-resource-service
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health
-
-app:
-  auth:
-    jwk-set-uri: ${AUTH_JWK_SET_URI:}
-    issuer: ${AUTH_ISSUER:}
-```
-
-### Minimal Security & JWT Config (from `order-service`)
-
-Required dependencies (Spring Boot `4.2.1`): `spring-boot-starter-webmvc`, `spring-boot-starter-security`, `spring-boot-starter-security-oauth2-resource-server`.
-
-**`AuthProperties.java`:**
-
-```java
-@ConfigurationProperties(prefix = "app.auth")
-public record AuthProperties(String jwkSetUri, String issuer) {}
-```
-
-**`JwtConfig.java`:**
-
-```java
-@Configuration
-public class JwtConfig {
-
-    private final String jwkSetUri;
-    private final String issuer;
-
-    public JwtConfig(AuthProperties authProperties) {
-        this.jwkSetUri = authProperties.jwkSetUri().trim(); // add blank/URL validation as in order-service
-        this.issuer = authProperties.issuer().trim();       // add blank validation as in order-service
-    }
-
-    @Bean
-    public JwtDecoder jwtDecoder() {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri)
-                .jwsAlgorithm(SignatureAlgorithm.RS256)
-                .build();
-        // Validates issuer, exp, and nbf; JWKS keys are fetched lazily and cached by Nimbus.
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
-        return decoder;
-    }
-}
-```
-
-**`JwtRoleAuthenticationConverter.java`:**
-
-```java
-public final class JwtRoleAuthenticationConverter {
-
-    public static final String ROLES_CLAIM = "roles";
-    private static final String ROLE_PREFIX = "ROLE_";
-
-    private JwtRoleAuthenticationConverter() {}
-
-    static JwtAuthenticationConverter create() {
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
-            Object rawRoles = jwt.getClaim(ROLES_CLAIM);
-            if (!(rawRoles instanceof Collection<?> roleValues)) {
-                return List.of();
-            }
-            List<GrantedAuthority> authorities = new ArrayList<>(roleValues.size());
-            for (Object value : roleValues) {
-                if (value instanceof String role && !role.isBlank()) {
-                    authorities.add(new SimpleGrantedAuthority(ROLE_PREFIX + role.trim()));
-                }
-            }
-            return authorities;
-        });
-        return converter;
-    }
-}
-```
-
-**`SecurityConfig.java`:**
-
-```java
-@Configuration
-@EnableWebSecurity
-@EnableMethodSecurity
-@EnableConfigurationProperties(AuthProperties.class)
-public class SecurityConfig {
-
-    @Bean
-    public JwtAuthenticationConverter jwtAuthenticationConverter() {
-        return JwtRoleAuthenticationConverter.create();
-    }
-
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            JwtDecoder jwtDecoder,
-            JwtAuthenticationConverter jwtAuthenticationConverter,
-            ObjectMapper objectMapper // tools.jackson.databind.ObjectMapper (Jackson 3 in Boot 4)
-    ) throws Exception {
-        JsonSecurityErrorHandlers errorHandlers = new JsonSecurityErrorHandlers(objectMapper);
-
-        return http
-                .csrf(AbstractHttpConfigurer::disable)
-                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .requestCache(AbstractHttpConfigurer::disable)
-                .httpBasic(AbstractHttpConfigurer::disable)
-                .formLogin(AbstractHttpConfigurer::disable)
-                .logout(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/public/ping").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
-                        .requestMatchers("/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated()
-                )
-                .oauth2ResourceServer(oauth2 -> oauth2
-                        .jwt(jwt -> jwt
-                                .decoder(jwtDecoder)
-                                .jwtAuthenticationConverter(jwtAuthenticationConverter)
-                        )
-                        .authenticationEntryPoint(errorHandlers.authenticationEntryPoint())
-                        .accessDeniedHandler(errorHandlers.accessDeniedHandler())
-                )
-                .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint(errorHandlers.authenticationEntryPoint())
-                        .accessDeniedHandler(errorHandlers.accessDeniedHandler())
-                )
-                .build();
-    }
-}
-```
-
-And protect individual controller methods with `@PreAuthorize("hasRole('ADMIN')")` (as in `OrderController.listAllOrders`). See `order-service/src/main/java/com/odoo/order/security/JsonSecurityErrorHandlers.java` for the exact 401/403 JSON writer returning `ApiErrorResponse` with `WWW-Authenticate: Bearer`.
-
-### Integration Rules & Revocation Window
-
-- **NEVER** connect another service to `auth-service`'s PostgreSQL database.
-- **NEVER** call `auth-service` (e.g., `/auth/me`) on every incoming request — that destroys stateless scalability and creates a single point of failure.
-- **Revocation window = access token TTL (15 minutes):** when an admin deactivates or deletes a user, or revokes/grants a role, or when a user logs out or resets their password, already-issued access tokens stay valid on downstream resource servers until their `exp` claim passes (at most 15 minutes). By contrast, `auth-service`'s own `GET /auth/me` queries PostgreSQL and rejects disabled/deleted users immediately.
-- **Do not duplicate `JWT_PRIVATE_KEY_PATH`** in downstream services — they only need the public JWKS URL.
-- **Key rotation note:** `auth-service` currently loads a single RSA keypair (`JWT_KID`). When rotating keys in production, publish both the old and new public keys in JWKS for at least 15 minutes before removing the old key.
-- **CORS:** if browsers call your downstream service directly, add a `CorsConfigurationSource` allowing your `FRONTEND_URL`.
+| # | Question | Default |
+|---|---|---|
+| 1 | Is an instructor paid for a late cancel or a no-show? | No. The PDF says they are paid for the hours they teach |
+| 2 | Is a late-cancelled **extra** lesson charged? | Yes, the full ₹450 |
+| 3 | Is the trial lesson paid? | Free (`trial_fee` is 0). A fee needs a bill for an enquiry, which the tables do not allow yet |
+| 4 | May someone without a learner's licence book a driving lesson? | Yes, with a warning (`ll_check_mode = WARN`) |
+| 5 | How much is refunded when a course is cancelled? | The owner types the amount. The screen suggests the price of unused lessons |
+| 6 | Are instructors paid for theory and simulator classes? | No. Only driving lessons create pay |
+| 7 | Is Redis needed now? | No. One server is enough for the demo. Add it before a second server |
+| 8 | Which SMS or WhatsApp service? | None yet. Email only |
+| 9 | May one learner have two courses at the same time? | Yes, if the courses are different |
+| 10 | When will the five roles be in the `auth-service` roles table? | Until then, use test tokens (5.2) |
 
 ---
 
-## 7. Database Schema Summary
+# 13. Reference
 
-Managed exclusively by Flyway in `auth-service/src/main/resources/db/migration/V1__init.sql` (6 tables total; Hibernate runs with `ddl-auto: validate`).
+## 13.1 Endpoints that exist today
 
-| Table | Purpose | Key Columns & Constraints |
-| --- | --- | --- |
-| `users` | Core user accounts (password and/or Google-linked) | `id` (`UUID` PK, `gen_random_uuid()`), `email` (`VARCHAR(255)` UNIQUE, `CHECK (email = lower(email))`), `password_hash` (`VARCHAR(100)`, nullable for Google/wiped accounts), `full_name` (`VARCHAR(150)`, nullable), `email_verified` (`BOOLEAN`, default `false`), `enabled` (`BOOLEAN`, default `true`), `created_at`/`updated_at` (`TIMESTAMPTZ`) |
-| `roles` | Seeded role catalog | `id` (`SMALLSERIAL` PK), `name` (`VARCHAR(50)` UNIQUE). **Seeded rows:** `'USER'`, `'ADMIN'` |
-| `user_roles` | Many-to-many join between users and roles | Composite PK `(user_id, role_id)`; FKs to `users(id)` and `roles(id)` both `ON DELETE CASCADE` |
-| `oauth_accounts` | External OAuth provider links (Google only) | `id` (`UUID` PK), `user_id` (`UUID` FK → `users` `ON DELETE CASCADE`), `provider` (`VARCHAR(30)`, `'google'`), `provider_user_id` (`VARCHAR(255)`, Google `sub`), `created_at`. `UNIQUE (provider, provider_user_id)` and `UNIQUE (user_id, provider)` |
-| `refresh_tokens` | Active & revoked 7-day refresh tokens (hashed) | `id` (`UUID` PK), `user_id` (`UUID` FK → `users` `ON DELETE CASCADE`), `token_hash` (`VARCHAR(64)` UNIQUE, SHA-256 hex), `expires_at` (`TIMESTAMPTZ`), `revoked` (`BOOLEAN`, default `false`), `created_at`. Index: `idx_refresh_tokens_user(user_id)` |
-| `email_tokens` | Single-use verification (24h) & reset (15m) tokens (hashed) | `id` (`UUID` PK), `user_id` (`UUID` FK → `users` `ON DELETE CASCADE`), `token_hash` (`VARCHAR(64)` UNIQUE, SHA-256 hex), `type` (`VARCHAR(20)` `CHECK (type IN ('VERIFY_EMAIL', 'RESET_PASSWORD'))`), `expires_at`, `used_at` (nullable), `created_at`. Index: `idx_email_tokens_user(user_id)` |
+All start with `/api/v1`. Full details are in Swagger.
 
----
+| Module | Endpoints |
+|---|---|
+| **Shared** | `/settings`, `/settings/{key}`; `/notifications`, `/notifications/{id}/read`, `/notifications/stream`; `/files/upload-url`, `/files/download-url`, `/files/content/{token}` (public); `/health/me` |
+| **Learner** | `/courses`; `/enquiries` with `/follow-ups`, `/trial`, `/convert`, `/lost`; `/enrolments` with `/send-form`, `/activate`, `/cancel`; `/enrolment-forms/{token}` (public); `/learners` with `/history`, `/documents`; `/documents/{id}/verify`, `/reject`; `/licence-cases` with `/tests`, `/government-fees`; `/rto-tests/{id}/result`; `/search`; `/me/learner`, `/me/children`, `/me/reviews/{id}` |
+| **Fleet** | `/vehicles` with `/dashboard`, `/odometer`, `/retire`, `/documents`, `/services`, `/fuel`, `/usage`; `/services/{id}`; `/breakdowns` with `/acknowledge`, `/in-repair`, `/resolve`; `/fines` with `/confirm-driver`, `/pay`; `/fleet/reminders`, `/fleet/costs` |
+| **Finance** | `/invoices` with `/pdf`, `/cancel`, `/instalments`; `/payments` with `/receipt`, `/refund`; `/dues`; `/expenses`; `/payroll` with `/generate`, `/adjust`, `/approve`, `/pay`; `/dashboard`; `/reports/{type}` (json, pdf, xlsx, csv); `/report-shares`; `/shared-reports/{token}` (public); `/me/account`, `/me/children/{id}/account`, `/me/earnings` |
+| **Training** | None yet |
 
-## 8. Security Notes
+## 13.2 Settings in the database
 
-- **BCrypt strength 12:** used for all password hashes (`BCryptPasswordEncoder(12)`). During login for unknown or passwordless accounts, a precomputed dummy hash is verified to reduce email-enumeration timing signals.
-- **Password byte limit:** passwords must be `>= 8` characters and `<= 72` **UTF-8 bytes** (matching BCrypt's 72-byte input cap; multi-byte characters like `€` or emoji consume 3–4 bytes each).
-- **SHA-256 token hashing:** both refresh tokens and email tokens are 32 random bytes from `SecureRandom` encoded as Base64URL (no padding); only their 64-character lowercase SHA-256 hex digests are stored in PostgreSQL.
-- **Stateless auth, no cookies:** CSRF is disabled, `SessionCreationPolicy.STATELESS`, HTTP Basic/form login/logout/request cache disabled.
-- **Secrets & keys from environment:** never commit `.env`, `keys/private.pem`, or real credentials. `RsaKeyLoader` fails fast on missing/malformed/mismatched keys.
-- **No secret logging:** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, and Google ID tokens are never logged or returned after issuance. `BrevoSmtpEmailSender` also redacts tokens and `token=...` query params from SMTP exception messages.
-- **HTTPS in production:** always terminate TLS in front of `auth-service`, `order-service`, and the frontend; set `JWT_ISSUER`, `AUTH_ISSUER`, `AUTH_JWK_SET_URI`, and `FRONTEND_URL` to `https://` URLs.
-- **Trusted proxy flag:** `app.security.trust-forwarded-for` defaults to `false`. Enabling it without a trusted reverse proxy that overwrites `X-Forwarded-For` allows clients to spoof IPs and bypass rate limits.
-- **Rate-limit scaling:** `RateLimitFilter` uses an in-memory `ConcurrentHashMap` (5/min/IP shared bucket). In multi-instance deployments, add distributed/edge rate limiting.
-- **Hard delete warning:** `DELETE /admin/users/{id}` permanently deletes the user and cascades across all 4 child tables with no undo. Prefer `PATCH /admin/users/{id}/status` with `{"enabled":false}` for reversible suspension.
-- **Self-lockout guards:** admins cannot remove their own `ADMIN` role, deactivate their own account, or delete their own account (`409 Conflict`). Deleting *another* admin is permitted.
-- **First `ADMIN` creation:** only via SQL against `user_roles` (see [Create the First `ADMIN` User](#create-the-first-admin-user-sql)); no backdoor endpoint exists.
-- **Google pre-account-takeover defense:** linking Google to an unverified email/password account wipes `password_hash` and revokes all refresh tokens before issuing new tokens.
-- **Atomic refresh rotation:** `PESSIMISTIC_WRITE` row lock prevents concurrent double-redemption; reuse detection commits `revokeAllByUserId` in a `REQUIRES_NEW` transaction despite returning `401`.
+| Setting | Value now | Used by code today |
+|---|---|---|
+| `extra_lesson_price` | 450 | Yes |
+| `gst_rate_percent`, `price_includes_gst` | 18, true | Yes |
+| `ll_wait_days`, `ll_valid_months`, `retest_gap_days` | 30, 6, 7 | Yes |
+| `close_time` | 20:00 | Yes, by fleet |
+| `school_name`, `school_address`, `school_gstin` | empty | Yes |
+| `breakdown_alert_phone`, `breakdown_alert_email` | empty | Yes |
+| `open_time`, `late_cancel_hours`, `slot_step_minutes` | 06:00, 3, 15 | No, waits for Training |
+| `pickup_buffer_before_min`, `pickup_buffer_after_min` | 15, 0 | No, waits for Training |
+| `trial_fee`, `ll_check_mode` | 0, WARN | No, waits for Training |
+| `mock_question_count`, `mock_pass_percent`, `mock_ready_percent`, `mock_ready_attempts` | 15, 60, 80, 3 | No, waits for Training |
 
----
+## 13.3 Other documents
 
-## 9. Testing
-
-Both services use JUnit 5 and Spring Boot MockMvc (`spring-boot-starter-webmvc-test`).
-
-- **`auth-service` tests require Docker running** (Testcontainers automatically starts a `postgres:18-alpine` container and runs Flyway `V1__init.sql`). No `.env`, real RSA keys, Google credentials, or SMTP server are needed — `AbstractIntegrationTest` generates an ephemeral RSA-2048 keypair and registers `CapturingEmailSender` and `StubGoogleIdTokenVerifier` as `@Primary` test beans.
-- **`order-service` tests do not need Docker** — `OrderServiceSecurityTest` launches an in-process `com.sun.net.httpserver.HttpServer` serving a test JWKS.
-
-```bash
-# auth-service (34 tests across 7 classes; requires Docker)
-(cd auth-service && ./mvnw test)
-
-# order-service (10 tests across 1 class; no Docker needed)
-(cd order-service && ./mvnw test)
-```
-
-**Current verified test counts (44 tests total, 0 failures/errors/skipped):**
-
-| Service | Test Class | Tests | What It Covers |
-| --- | --- | --- | --- |
-| `auth-service` | `AuthFlowIntegrationTest` | 7 | Signup, lowercase email, duplicate `409`, weak & >72-byte passwords, ignoring extra `role`/`roles`, login gates, RS256 claims/`kid`, JWKS, `/auth/me` |
-| `auth-service` | `RefreshAndLogoutIntegrationTest` | 5 | Rotation, concurrent double-refresh atomicity, reuse revoking all sessions (`REQUIRES_NEW`), role reload & disabled reject on refresh, idempotent `204` logout |
-| `auth-service` | `EmailVerificationAndResetIntegrationTest` | 6 | Verify email single-use/expiry/wrong-type, resend uniform `200` & invalidation, forgot/reset password revoking refresh tokens & marking verified, email failure safety |
-| `auth-service` | `GoogleLoginIntegrationTest` | 7 | New Google user, lookup by `(google, sub)` after email change, linking verified (keeps password), linking unverified (wipes password & revokes tokens), unverified claim `403`, disabled `403`, different `sub` `409` |
-| `auth-service` | `AdminRoleIntegrationTest` | 3 | Grant/revoke idempotency, case-insensitive input & rejecting `ROLE_` prefix, self-demotion `409`, RBAC `401`/`403` |
-| `auth-service` | `AdminUserIntegrationTest` | 5 | List pagination & `enabled` filter, `GET /admin/users/{id}`, deactivate/reactivate & token revocation, hard delete cascade & re-signup new UUID, self-deactivate/self-delete `409`, deleting another admin allowed |
-| `auth-service` | `RateLimitIntegrationTest` | 1 | Shared 5/min/IP sliding-window bucket across signup/login/forgot-password/resend-verification, `429` + `Retry-After` |
-| `order-service` | `OrderServiceSecurityTest` | 10 | `/public/ping`, `/orders` & `/admin/orders` auth/RBAC, expired/wrong-issuer/wrong-key `401`, missing `roles` claim |
-| **Total** | **8 test classes** | **44** | — |
-
----
-
-## 10. Troubleshooting
-
-| Symptom / Error | Likely Cause | Fix |
-| --- | --- | --- |
-| `403` `"Email address is not verified."` on `/auth/login` | User signed up with email/password and hasn't clicked the verification link | Open Mailpit (`http://localhost:8025`) or inbox, submit token to `POST /auth/verify-email`, or call `POST /auth/resend-verification` |
-| `403` `"Account is disabled."` on login / Google / refresh / `/auth/me` | Admin deactivated the user (`enabled = false`) | Reactivate via `PATCH /admin/users/{id}/status` with `{"enabled":true}` (user must sign in again afterward) |
-| `409` on `POST /auth/signup` | Email already exists (case-insensitive) | Direct user to `/login` or `/forgot-password` |
-| `409` on `POST /auth/google` | Email is already linked to a different Google account (`sub`) | Sign in with the originally linked Google account or email/password |
-| `409` on admin role revoke / status / delete | Admin tried to demote, deactivate, or delete themselves | Perform the action from a different `ADMIN` account (self-protection is intentional) |
-| `429` `"Too many requests. Please try again later."` | Shared 5/min/IP bucket exhausted across `signup`, `login`, `forgot-password`, `resend-verification` | Wait `Retry-After` seconds; in tests, vary `remoteAddr` (default uses `getRemoteAddr()`, ignoring spoofed `X-Forwarded-For`) |
-| `401` on `POST /auth/refresh` and all sessions suddenly logged out | An old/revoked refresh token was sent again (reuse detection) | Ensure the client always saves the newest `refreshToken` and uses a single-flight lock to avoid concurrent duplicate refreshes |
-| `401` on `order-service` with a valid `auth-service` token | `AUTH_ISSUER` mismatch with `JWT_ISSUER` (e.g., trailing slash or `http` vs `https`), or expired token (>15 min), or mismatched key | Compare `iss` claim in JWT with `AUTH_ISSUER` character-for-character; verify `AUTH_JWK_SET_URI` returns the same `kid` |
-| `auth-service` fails to start: `JWT_PRIVATE_KEY_PATH file does not exist` or modulus mismatch | Relative `./keys/...` resolved from `auth-service/` instead of repo root, wrong key format (not PKCS#8 / X.509), or mismatched pair | Export absolute paths (`$(pwd)/keys/private.pem` & `public.pem`) and regenerate with the OpenSSL commands in [Section 2](#generate-rsa-keypair-openssl) |
-| Emails never arrive with Brevo | Wrong SMTP key (used account password/API key), unverified `MAIL_FROM` sender, or blocked port `587` | Verify sender in Brevo, regenerate SMTP key for `BREVO_SMTP_PASSWORD`, check `BREVO_SMTP_USERNAME` = SMTP login email, inspect sanitized error logs |
-| Emails fail with Mailpit | `BREVO_SMTP_USERNAME` is non-empty (SMTP auth stays on) or Mailpit isn't running | Start `docker compose --profile dev up -d`, leave `BREVO_SMTP_USERNAME=` and `BREVO_SMTP_PASSWORD=` blank, set `BREVO_SMTP_HOST=localhost` and `BREVO_SMTP_PORT=1025` |
-| `401` `"Invalid or expired Google ID token."` | `GOOGLE_CLIENT_ID` blank or does not match frontend Client ID (`aud`), expired ID token, or outbound HTTPS to Google JWKS blocked | Match `GOOGLE_CLIENT_ID` on frontend & backend, verify Web Client ID Authorized JavaScript origin matches `FRONTEND_URL`, check logs for JWKS retrieval warnings |
-| Browser CORS preflight blocked | `FRONTEND_URL` does not match browser origin exactly (scheme, host, port) | Set `FRONTEND_URL` to exact frontend origin (e.g., `http://localhost:3000`); restart `auth-service` |
-| `order-service` binds to port `8081` / port already in use | `SERVER_PORT=8081` uncommented in shared `.env` | Comment out `SERVER_PORT` in `.env` or run `SERVER_PORT=8082 ./mvnw spring-boot:run` |
-| `400` `"Password must not exceed 72 bytes in UTF-8"` | Password has <=72 chars but >72 UTF-8 bytes (multi-byte chars/emoji) | Shorten password so UTF-8 byte length is `<= 72` |
-| `400` on `/admin/users/{id}/roles` with `ROLE_ADMIN` | Passed `ROLE_` prefix | Pass `"ADMIN"` or `"USER"` without the `ROLE_` prefix |
-| `400` `"Page size must be between 1 and 100."` | Requested `size > 100` or `size < 1` on `GET /admin/users` | Pass `size` in `1..100` (default `20`) |
-| `auth-service` tests fail to start container | Docker daemon is stopped or unreachable | Start Docker and re-run `(cd auth-service && ./mvnw test)` |
-
----
-
-## 11. For AI Agents Working in This Repo
-
-### Where Code Lives per Feature
-
-| Feature | Controller | Service | DTOs | Entities / Repositories | Integration Tests |
-| --- | --- | --- | --- | --- | --- |
-| Signup, login, `/auth/me`, email/reset, Google, refresh, logout | `auth/controller/AuthController.java` | `auth/service/AuthService.java` | `auth/dto/*.java` | `user/entity/User.java`, `user/repository/UserRepository.java`, `user/entity/OAuthAccount.java`, `user/repository/OAuthAccountRepository.java` | `AuthFlowIntegrationTest`, `EmailVerificationAndResetIntegrationTest`, `GoogleLoginIntegrationTest`, `RefreshAndLogoutIntegrationTest` |
-| Refresh & email tokens | *(via `AuthController`)* | `token/service/RefreshTokenService.java`, `RefreshTokenRevocationService.java`, `EmailTokenService.java` | `auth/dto/*Request.java` | `token/entity/RefreshToken.java`, `EmailToken.java`, `EmailTokenType.java`, `token/repository/*.java` | `RefreshAndLogoutIntegrationTest`, `EmailVerificationAndResetIntegrationTest` |
-| Email delivery | *(via `AuthService`)* | `email/service/EmailSender.java`, `BrevoSmtpEmailSender.java` | — | — | `CapturingEmailSender` (stub) |
-| RSA keys, JWT signing, JWKS | `security/JwksController.java` | `security/JwtTokenService.java`, `RsaKeyLoader.java` | — | — | `AuthFlowIntegrationTest` |
-| Google ID token verification | *(via `AuthController`)* | `security/GoogleIdTokenVerifier.java`, `GoogleJwtIdTokenVerifier.java` | `auth/dto/GoogleLoginRequest.java` | `user/entity/OAuthAccount.java` | `GoogleLoginIntegrationTest` (`StubGoogleIdTokenVerifier`) |
-| Security filter chain, CORS, rate limit | — | `security/SecurityConfig.java`, `JwtConfig.java`, `JwtRoleAuthenticationConverter.java`, `RateLimitFilter.java`, `JsonSecurityErrorHandlers.java` | `exception/ApiErrorResponse.java` | — | `RateLimitIntegrationTest`, `AuthFlowIntegrationTest` |
-| Admin role management | `admin/controller/AdminRoleController.java` | `admin/service/AdminRoleService.java` | `admin/dto/RoleAssignmentRequest.java`, `UserRolesResponse.java` | `user/entity/Role.java`, `user/repository/RoleRepository.java` | `AdminRoleIntegrationTest` |
-| Admin user lifecycle | `admin/controller/AdminUserController.java` | `admin/service/AdminUserService.java` | `admin/dto/AdminUserPageResponse.java`, `UserStatusRequest.java`, `UserRolesResponse.java` | `user/repository/UserRepository.java`, `token/repository/RefreshTokenRepository.java` | `AdminUserIntegrationTest` |
-| Sample resource server | `order-service/.../order/controller/OrderController.java` | — | `order-service/.../order/dto/*.java` | *(none — stateless)* | `OrderServiceSecurityTest` |
-
-### How to Add an Endpoint Following Existing Patterns
-
-1. **Choose the right service:** only auth/role/user-lifecycle endpoints belong in `auth-service`; business endpoints belong in a separate resource server like `order-service`.
-2. **DTOs:** add immutable Java `record` types in `<feature>/dto/` with Jakarta Validation annotations (`@NotBlank`, `@Email`, `@Size`, `@NotNull`, `@MaxUtf8Bytes(72)`). Normalize emails/strings in compact constructors.
-3. **Service:** keep transaction boundaries explicit (`@Transactional` / `@Transactional(readOnly = true)`). Throw the existing domain exceptions (`BadRequestException`, `ConflictException`, `ResourceNotFoundException`, `InvalidCredentialsException`, `EmailAlreadyExistsException`, `EmailNotVerifiedException`, `AccountDisabledException`) so `GlobalExceptionHandler` produces `ApiErrorResponse`.
-4. **Controller & security:** map in `<feature>/controller/`. Protect admin routes with **both** `/admin/**` filter rules in `SecurityConfig` and `@PreAuthorize("hasRole('ADMIN')")`. Extract caller UUID from `@AuthenticationPrincipal Jwt jwt` via `UUID.fromString(jwt.getSubject())`.
-5. **Spring Boot 4 / Jackson 3 imports:** use `tools.jackson.databind.ObjectMapper` (not `com.fasterxml.jackson.databind.ObjectMapper`) and `spring-boot-starter-webmvc` / `spring-boot-starter-webmvc-test`.
-6. **Tests:** extend `AbstractIntegrationTest` in `auth-service` (use `nextClientIp()` for rate-limited endpoints) and verify success + error JSON shape (`status`, `error`, `message`, `timestamp`, optional `fieldErrors`). Run `(cd auth-service && ./mvnw test)` and `(cd order-service && ./mvnw test)`.
-
-### Do-Not-Break Rules
-
-- **Never log or return** passwords, password hashes, raw refresh tokens, raw email tokens, full email links, or Google ID tokens. Keep `BrevoSmtpEmailSender` token redaction intact.
-- **Never accept `role` or `roles` from signup** — new users must always receive only `USER`.
-- **Keep `forgot-password` and `resend-verification` responses uniform** (`200 OK` with identical message whether or not the account exists or is enabled).
-- **Preserve atomic refresh rotation:** keep `PESSIMISTIC_WRITE` row locking in `RefreshTokenService.rotate` and `REQUIRES_NEW` revocation in `RefreshTokenRevocationService.revokeAllForUser` (called from non-transactional `AuthService.refresh`).
-- **Preserve unverified-account Google linking safety:** wipe `password_hash`, revoke all refresh tokens, and mark `email_verified = true`.
-- **Keep `auth-service` free of business logic** and keep `order-service` database-free and stateless.
-- **Never flip `app.security.trust-forwarded-for` to `true` by default** or change CORS `allowedOrigins` to `*`.
-- **Never add a hardcoded admin user or backdoor admin-creation endpoint.**
-- **Never weaken password limits** (`>= 8` chars, `<= 72` UTF-8 bytes) or BCrypt strength `12`.
-
----
-
-## 12. Differences Between `prompts/SPEC.md` and Actual Code
-
-Where the original specification (`prompts/SPEC.md`) is ambiguous or differs from the implemented code, **this README documents the actual code**:
-
-| Area | `prompts/SPEC.md` | Actual Code |
-| --- | --- | --- |
-| Package layout | Lists `user/{service,dto}` and `email/{entity,repository}` | User/auth logic lives in `auth/service/AuthService.java` and `admin/service/`; email token entities/repositories live in `token/`; `email/` contains only `email/service/` |
-| `POST /auth/logout` response | Not specified | Always returns `204 No Content` with empty body; requires non-blank `refreshToken` JSON body |
-| `GET /admin/users` pagination & sort | Mentions optional `?enabled, page, size` | Returns `{ items, page, size, totalElements, totalPages }`, sorted `createdAt ASC, id ASC`, default `size=20`, strict `1..100` validation (`400` if outside range) |
-| `UserResponse` vs `UserRolesResponse` | Not separated | `/auth/signup` and `/auth/me` return `UserResponse` (no `enabled`); `/admin/**` returns `UserRolesResponse` (includes `enabled`) |
-| `POST /auth/verify-email` on disabled user | Not explicitly specified | Consumes token and sets `email_verified = true` without checking `enabled`; disabled user is still blocked on login/refresh/me (`reset-password` *does* reject disabled users with `400`) |
-| `POST /auth/login` password min length | Mentions min 8 chars globally | `LoginRequest` validates `@NotBlank` + `@MaxUtf8Bytes(72)` only (does not enforce `@Size(min = 8)` on login; signup and reset enforce min `8`) |
-| `POST /auth/google` different `sub` conflict | Not explicitly specified | Returns `409 Conflict` (`"This account is already linked to a different Google account."`) |
-| `POST /auth/google` rate limiting | Lists rate limit on signup, login, forgot-password, resend-verification | Matches spec exactly: `google` is **not** in the 5/min/IP shared bucket |
-| `order-service` response shape | Says "returns a small sample list / the caller's identity" | Returns `{ caller: { id, email, roles }, orders: [ { id, item, status, amount } ] }`; `GET /public/ping` returns `{ status: "ok", service: "order-service" }` |
-| `order-service` CORS | Not specified | No CORS config in `order-service`; only `auth-service` configures CORS (`FRONTEND_URL`) |
-| Optional `APP_SECURITY_*` flags | Not in env var list | `app.security.trust-forwarded-for` (default `false`) and `app.security.rate-limit.requests-per-minute` (default `5`) exist in `application.yml` |
-| `mail` health check | Not specified | `management.health.mail.enabled: false` in `auth-service` so missing/transient SMTP does not mark `/actuator/health` `DOWN` |
+| File | What it is |
+|---|---|
+| `../plans/Driving_School_Management_System.pdf` | The problem |
+| `../plans/00`, `01`, `02`, `04` | Plans for shared, learner, fleet and finance |
+| `../REMAINING_FLOWS.md` | The earlier check. All its open points are included here, except its login rows (A1 to A8). For those, see the note in section 2.3 |
+| `driving-school/README.md` | Merge notes. Partly out of date (D9) |
+| `driving-school/MODULE_README.md` | Shared and learner details |
+| `fleet/MODULE_README.md`, `finance/MODULE_README.md` | Module details, inside the Java folders |
+| `git show f305c04:README.md` | The full `auth-service` guide |
