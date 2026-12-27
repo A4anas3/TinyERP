@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/context/ToastContext';
 import { clearTokens, registerSessionCallbacks, setDevAccessToken } from '@/services/api';
 import { TinyAIPage } from './TinyAIPage';
+import { groupSessions } from './sessionGroups';
 import { applyRunEvent, resetSavedChat } from './useTinyAiChat';
 
 let role = 'OWNER';
@@ -271,6 +272,53 @@ describe('TinyAI page', () => {
     await userEvent.paste({ files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })], getData: () => '' });
     expect(await screen.findByText('Check the attached images')).toBeInTheDocument();
     expect(screen.queryByText('a.pdf')).not.toBeInTheDocument();
+  });
+
+  it('shows each session as generating, then done or failed, in the history', async () => {
+    let feed;
+    const live = () => new Response(new ReadableStream({ start: (controller) => { feed = controller; } }));
+    const push = (id, type, payload = {}) =>
+      feed.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ id, event_type: type, payload })}\n\n`));
+    mockBackend({ events: [live, () => sse([['run.failed', { error: 'No model.' }]])] });
+    renderPage();
+    const box = screen.getByLabelText('Message TinyAI');
+    await userEvent.type(box, 'first{Enter}');
+    const today = within(await screen.findByRole('region', { name: 'Today' }));
+    expect(today.getByTitle('first')).toHaveTextContent('Generating...');
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking...');
+    expect(screen.getByTestId('answer-skeleton')).toBeInTheDocument();
+
+    // The first answer keeps generating while another session is used.
+    await waitFor(() => expect(feed).toBeDefined());
+    await userEvent.click(screen.getByRole('button', { name: /new session/i }));
+    await userEvent.type(box, 'second{Enter}');
+    await waitFor(() => expect(today.getByTitle('second')).toHaveTextContent('Failed'));
+    expect(today.getByTitle('first')).toHaveTextContent('Generating...');
+
+    push('1', 'assistant.message', { content: 'All clear' });
+    push('2', 'run.completed');
+    await waitFor(() => expect(today.getByTitle('first')).toHaveTextContent(/Done · \d/));
+    await userEvent.click(today.getByTitle('first'));
+    expect(await screen.findByText('All clear')).toBeInTheDocument();
+    expect(screen.queryByTestId('answer-skeleton')).not.toBeInTheDocument();
+  });
+
+  it('groups sessions by IST day', () => {
+    const at = (id, updatedAt) => ({ id, updatedAt });
+    const groups = groupSessions(
+      [
+        at('a', '2026-12-26T18:30:00Z'), // 00:00 IST on the 27th
+        at('b', '2026-12-26T18:29:00Z'),
+        at('c', '2026-12-25T18:00:00Z'),
+        at('d', undefined),
+      ],
+      '2026-12-27',
+    );
+    expect(groups.map(({ label, items }) => [label, items.map((item) => item.id)])).toEqual([
+      ['Today', ['a']],
+      ['Yesterday', ['b']],
+      ['Older', ['c', 'd']],
+    ]);
   });
 
   it('measures the whole run from server times', () => {

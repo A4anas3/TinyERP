@@ -1,13 +1,15 @@
 import { useRef } from 'react';
 import { MessagePrimitive } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
-import { AlertTriangle, Loader2, Paperclip, RotateCcw, User } from 'lucide-react';
+import { AlertTriangle, Paperclip, RotateCcw } from 'lucide-react';
 import remarkGfm from 'remark-gfm';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/cn';
 import { printAnswer } from '../chatActions';
 import { ActionButtons } from './ActionButtons';
 import { StepRow, StepsCard, TaskChecklist } from './StepsCard';
 import { TinyAiAvatar } from './TinyAiAvatar';
+import { WaitingAnswer } from './WaitingAnswer';
 
 const markdownComponents = {
   table: ({ children }) => (
@@ -33,9 +35,9 @@ const groupSteps = (part) =>
 
 export function UserMessage({ message }) {
   return (
-    <MessagePrimitive.Root className="flex justify-end gap-2">
+    <MessagePrimitive.Root className="flex justify-end">
       <div className="flex max-w-[85%] min-w-0 flex-col items-end gap-1 sm:max-w-[78%]">
-        <p className="w-fit max-w-full rounded-2xl border border-indigo-200 bg-indigo-100 px-4 py-2 text-xs break-words whitespace-pre-wrap text-black sm:text-sm">
+        <p className="w-fit max-w-full rounded-2xl border border-indigo-200 bg-indigo-100 px-3 py-1.5 text-xs break-words whitespace-pre-wrap text-black sm:text-sm">
           {message.text}
         </p>
         {message.imageCount > 0 && (
@@ -45,9 +47,6 @@ export function UserMessage({ message }) {
           </span>
         )}
       </div>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-zinc-700" aria-hidden="true">
-        <User className="size-4" />
-      </span>
     </MessagePrimitive.Root>
   );
 }
@@ -89,12 +88,7 @@ export function AssistantMessage({ message, canRetry, onRetry, onActionDone }) {
           </div>
         );
       case 'indicator':
-        return (
-          <p className="flex items-center gap-2 text-xs text-zinc-700">
-            <Loader2 className="size-3.5 animate-spin text-indigo-600" aria-hidden="true" />
-            Thinking…
-          </p>
-        );
+        return <WaitingAnswer label={message.steps.length > 0 ? 'Writing the answer...' : 'Thinking...'} />;
       default:
         return <></>;
     }
@@ -102,8 +96,8 @@ export function AssistantMessage({ message, canRetry, onRetry, onActionDone }) {
 
   return (
     <MessagePrimitive.Root className="flex gap-2">
-      <TinyAiAvatar />
-      <div className="min-w-0 flex-1 space-y-3">
+      <TinyAiAvatar className={cn('size-7 rounded-lg', running && 'animate-pulse')} />
+      <div className="min-w-0 flex-1 space-y-2">
         <MessagePrimitive.GroupedParts groupBy={groupSteps}>{renderPart}</MessagePrimitive.GroupedParts>
         {message.status === 'stopped' && <p className="text-xs text-zinc-700">Stopped.</p>}
         {message.status === 'failed' && (

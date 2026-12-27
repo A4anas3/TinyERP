@@ -56,11 +56,11 @@ function StatusIcon({ status }) {
 export function TaskChecklist({ todos }) {
   const completed = todos.filter((todo) => todo.status === 'completed').length;
   return (
-    <div className="px-3.5 py-2.5">
+    <div className="px-3 py-2">
       <p className="mb-1.5 text-[11px] font-semibold text-zinc-700">
         Task progress {completed}/{todos.length}
       </p>
-      <ul className="space-y-1.5">
+      <ul className="space-y-1">
         {todos.map((todo, index) => (
           <li key={index} className="flex items-start gap-2 text-xs text-black">
             <span className="mt-0.5 shrink-0">
@@ -76,7 +76,12 @@ export function TaskChecklist({ todos }) {
 
 export function StepRow({ step }) {
   return (
-    <div className="flex items-center gap-2.5 px-3.5 py-2 text-xs">
+    <div
+      className={cn(
+        'animate-in fade-in slide-in-from-top-1 flex items-center gap-2 px-3 py-1.5 text-xs transition-colors duration-300',
+        step.status === 'running' && 'bg-indigo-50',
+      )}
+    >
       {createElement(stepIcon(step), { className: 'size-3.5 shrink-0 text-indigo-600', 'aria-hidden': true })}
       <span className="min-w-0 flex-1 truncate font-medium text-black">
         {step.title}
@@ -108,7 +113,7 @@ export function StepsCard({ steps, running, durationMs, children }) {
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setUserChoice(!open)}
-        className="flex w-full cursor-pointer items-center gap-2 px-3.5 py-2.5 text-left text-xs hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none focus-visible:ring-inset"
+        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none focus-visible:ring-inset"
       >
         <StatusIcon status={running ? 'running' : failed ? 'failed' : 'completed'} />
         <span className="min-w-0 truncate font-medium text-black">
@@ -124,6 +129,11 @@ export function StepsCard({ steps, running, durationMs, children }) {
           aria-hidden="true"
         />
       </button>
+      {running && (
+        <div className="h-0.5 overflow-hidden bg-indigo-100" aria-hidden="true">
+          <div className="tinyai-progress h-full rounded-full bg-indigo-600" />
+        </div>
+      )}
       {open && (
         <div id={contentId} className="divide-y divide-slate-200 border-t border-slate-200 bg-slate-50">
           {children}

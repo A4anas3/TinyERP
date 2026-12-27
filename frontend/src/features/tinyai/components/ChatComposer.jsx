@@ -1,5 +1,5 @@
 import { AttachmentPrimitive, AuiIf, ComposerPrimitive, useAuiEvent, useAuiState } from '@assistant-ui/react';
-import { ArrowUp, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Plus, Square, X } from 'lucide-react';
 import { useToast } from '@/context/ToastContext';
 
 const MAX_PROMPT_LENGTH = 4000;
@@ -48,25 +48,16 @@ export function ChatComposer({ canStop }) {
   return (
     <ComposerPrimitive.Root
       onSubmit={checkBeforeSend}
-      className="mx-auto w-full max-w-3xl rounded-3xl border border-slate-300 bg-white p-2.5 shadow-md focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-200"
+      className="mx-auto w-full max-w-5xl rounded-2xl border border-slate-300 bg-white p-1.5 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-200"
     >
       {imageCount > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2 px-1" role="group" aria-label="Attached images">
+        <div className="mb-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Attached images">
           <ComposerPrimitive.Attachments>
             {({ attachment }) => <ImageAttachment attachment={attachment} />}
           </ComposerPrimitive.Attachments>
         </div>
       )}
-      <ComposerPrimitive.Input
-        aria-label="Message TinyAI"
-        placeholder="Message TinyAI..."
-        rows={1}
-        maxRows={7}
-        maxLength={MAX_PROMPT_LENGTH}
-        cancelOnEscape={false}
-        className="min-h-10 w-full resize-none bg-transparent px-3 py-2 text-sm text-black outline-none placeholder:text-zinc-700"
-      />
-      <div className="flex items-center gap-2 px-1">
+      <div className="flex items-end gap-1.5">
         <ComposerPrimitive.AddAttachment
           aria-label="Attach images"
           disabled={imageCount >= MAX_IMAGES}
@@ -74,15 +65,20 @@ export function ChatComposer({ canStop }) {
         >
           <Plus className="size-4" aria-hidden="true" />
         </ComposerPrimitive.AddAttachment>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800">
-          <Sparkles className="size-3.5" aria-hidden="true" />
-          TinyAI
-        </span>
+        <ComposerPrimitive.Input
+          aria-label="Message TinyAI"
+          placeholder="Message TinyAI..."
+          rows={1}
+          maxRows={7}
+          maxLength={MAX_PROMPT_LENGTH}
+          cancelOnEscape={false}
+          className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-3 text-sm sm:min-h-8 sm:py-1.5 text-black outline-none placeholder:text-zinc-700"
+        />
         <AuiIf condition={(state) => state.thread.isRunning}>
           <ComposerPrimitive.Cancel
             aria-label="Stop"
             disabled={!canStop}
-            className={`${roundButton} ml-auto bg-rose-600 text-white hover:bg-rose-700`}
+            className={`${roundButton} bg-rose-600 text-white hover:bg-rose-700`}
           >
             <Square className="size-3 fill-current" aria-hidden="true" />
           </ComposerPrimitive.Cancel>
@@ -93,7 +89,7 @@ export function ChatComposer({ canStop }) {
             type="submit"
             aria-label="Send"
             disabled={!hasText}
-            className={`${roundButton} ml-auto bg-indigo-600 text-white hover:bg-indigo-700`}
+            className={`${roundButton} bg-indigo-600 text-white hover:bg-indigo-700`}
           >
             <ArrowUp className="size-4 stroke-[2.5]" aria-hidden="true" />
           </button>

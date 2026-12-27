@@ -75,6 +75,14 @@ export function formatIstDate(value) {
 }
 
 /**
+ * Returns the Asia/Kolkata calendar day of an instant as YYYY-MM-DD, or '' if it is not valid.
+ */
+export function istDateOnly(value) {
+  const date = parseInstant(value);
+  return date ? istDateOnlyInputFormatter.format(date) : '';
+}
+
+/**
  * Returns today's date in Asia/Kolkata as YYYY-MM-DD.
  */
 export function todayIst() {

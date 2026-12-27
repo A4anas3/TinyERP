@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react';
-import { History } from 'lucide-react';
+import { ArrowDown, History } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAuth } from '@/context/AuthContext';
@@ -11,6 +11,7 @@ import { AssistantMessage, UserMessage } from './components/ChatMessages';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ServiceStatus } from './components/ServiceStatus';
 import { TinyAiAvatar } from './components/TinyAiAvatar';
+import { sessionStatus } from './sessionGroups';
 import { useTinyAiRuntime } from './tinyAiRuntime';
 import { useTinyAiChat } from './useTinyAiChat';
 
@@ -24,13 +25,15 @@ const OWNER_SUGGESTION = 'How much did we bill and receive this month?';
 
 function Welcome({ suggestions }) {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-3 text-center">
-      <TinyAiAvatar className="size-14 rounded-2xl" />
-      <h2 className="text-lg font-bold text-black sm:text-2xl">What would you like to know?</h2>
+    <div className="flex min-h-full flex-col items-center justify-center gap-2 text-center">
+      <div className="flex items-center gap-2.5">
+        <TinyAiAvatar className="size-9" />
+        <h2 className="text-lg font-bold text-black sm:text-2xl">What would you like to know?</h2>
+      </div>
       <p className="text-xs text-zinc-700 sm:text-sm">
         Answers come from live TinyERP records and follow your access rights.
       </p>
-      <div className="mt-2 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
+      <div className="mt-1 grid w-full max-w-4xl gap-2 sm:grid-cols-2">
         {suggestions.map((text) => (
           <ThreadPrimitive.Suggestion key={text} prompt={text} send asChild>
             <Button type="button" variant="secondary" className="justify-start text-left whitespace-normal">
@@ -66,7 +69,7 @@ export function TinyAIPage() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div className="flex h-[calc(100dvh-10.5rem)] min-h-96 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-sm lg:h-[calc(100dvh-6.5rem)]">
-        <aside aria-label="Chat history" className="hidden w-60 shrink-0 border-r border-slate-200 bg-white p-3 lg:block">
+        <aside aria-label="Chat history" className="hidden w-52 shrink-0 border-r border-slate-200 bg-white p-2 lg:block">
           {sidebar}
         </aside>
         <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
@@ -76,9 +79,12 @@ export function TinyAIPage() {
         </Dialog>
 
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-            <Button type="button" variant="ghost" size="icon" className="lg:hidden" aria-label="Open sessions" onClick={() => setHistoryOpen(true)}>
+          <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+            <Button type="button" variant="ghost" size="icon" className="relative lg:hidden" aria-label="Open sessions" onClick={() => setHistoryOpen(true)}>
               <History aria-hidden="true" />
+              {chat.sessions.some((session) => sessionStatus(session) === 'running') && (
+                <span className="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-indigo-600" aria-hidden="true" />
+              )}
             </Button>
             <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-black">{chat.title ?? 'TinyAI'}</h1>
             <div className="xl:hidden">
@@ -87,9 +93,9 @@ export function TinyAIPage() {
           </header>
 
           <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-            <ThreadPrimitive.Viewport role="log" aria-label="Conversation" aria-busy={Boolean(running)} className="erp-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+            <ThreadPrimitive.Viewport role="log" aria-label="Conversation" aria-busy={Boolean(running)} className="erp-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2">
               {messages.length === 0 && <Welcome suggestions={suggestions} />}
-              <div className="mx-auto max-w-3xl space-y-5">
+              <div className="mx-auto max-w-5xl space-y-3">
                 <ThreadPrimitive.Messages>
                   {({ message: { metadata } }) => {
                     const message = metadata.custom.source;
@@ -109,9 +115,15 @@ export function TinyAIPage() {
               </div>
             </ThreadPrimitive.Viewport>
 
-            <div className="px-3 pb-2">
+            <div className="relative shrink-0 px-3 pt-1 pb-1.5">
+              <ThreadPrimitive.ScrollToBottom
+                aria-label="Jump to latest message"
+                className="absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-slate-300 bg-white text-black shadow-md hover:bg-indigo-50 disabled:hidden"
+              >
+                <ArrowDown className="size-4" aria-hidden="true" />
+              </ThreadPrimitive.ScrollToBottom>
               <ChatComposer canStop={Boolean(running?.runId)} />
-              <p className="mt-1.5 text-center text-[11px] text-zinc-700">
+              <p className="mt-1 text-center text-[10px] text-zinc-700">
                 TinyAI can make mistakes. Check important figures in TinyERP.
               </p>
             </div>
