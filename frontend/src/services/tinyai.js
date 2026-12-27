@@ -22,6 +22,16 @@ export const tinyAiService = {
       },
     }),
 
+  sendWhatsApp: (enquiryId, message) =>
+    request(`/tinyerp/whatsapp/enquiries/${encodeURIComponent(enquiryId)}/messages`, {
+      method: 'POST',
+      mode: 'tinyai',
+      body: { message },
+    }),
+
+  whatsAppStatus: (messageId, signal) =>
+    request(`/tinyerp/whatsapp/messages/${encodeURIComponent(messageId)}`, { mode: 'tinyai', signal }),
+
   cancelRun: (runId) => request(`${runPath(runId)}/cancel`, { method: 'POST', mode: 'tinyai' }),
 };
 

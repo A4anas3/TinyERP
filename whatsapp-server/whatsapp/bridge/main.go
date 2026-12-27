@@ -242,8 +242,9 @@ func extractTextContent(msg *waProto.Message) string {
 
 // SendMessageResponse represents the response for the send message API
 type SendMessageResponse struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
+	Success   bool   `json:"success"`
+	Message   string `json:"message"`
+	MessageID string `json:"message_id,omitempty"` // text messages only; see /api/message/status
 }
 
 // SendMessageRequest represents the request body for the send message API
@@ -259,6 +260,10 @@ type SendMessageRequest struct {
 	ReplyToText   string   `json:"reply_to_text,omitempty"`
 	Mentions      []string `json:"mentions,omitempty"`
 	Forwarded     bool     `json:"forwarded,omitempty"`
+	// VerifyRecipient rejects a phone number that has no WhatsApp account.
+	VerifyRecipient bool `json:"verify_recipient,omitempty"`
+
+	messageID string
 }
 
 // ForwardMessageRequest represents the request body for forwarding a stored message
@@ -561,7 +566,8 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 		msg.Conversation = proto.String(req.Message)
 	}
 
-	_, err = client.SendMessage(context.Background(), recipientJID, msg)
+	// An empty ID makes whatsmeow generate one.
+	_, err = client.SendMessage(context.Background(), recipientJID, msg, whatsmeow.SendRequestExtra{ID: types.MessageID(req.messageID)})
 	if err != nil {
 		return false, fmt.Sprintf("Error sending message: %v", err)
 	}
@@ -1394,18 +1400,38 @@ setInterval(refreshState, 2500);
 			return
 		}
 
-		fmt.Println("Sending message to", req.Recipient, "len:", len(req.Message), "replyTo:", req.ReplyToID)
+		// No phone number here: this log is kept.
+		fmt.Println("Sending message, len:", len(req.Message), "replyTo:", req.ReplyToID)
+
+		w.Header().Set("Content-Type", "application/json")
+		if req.VerifyRecipient && client.IsConnected() {
+			found, err := isOnWhatsApp(client, req.Recipient)
+			if err != nil || !found {
+				status, reason := http.StatusUnprocessableEntity, "This number is not on WhatsApp"
+				if err != nil {
+					status, reason = http.StatusBadGateway, "Could not check the number on WhatsApp"
+				}
+				w.WriteHeader(status)
+				json.NewEncoder(w).Encode(SendMessageResponse{Message: reason})
+				return
+			}
+		}
+		if req.MediaPath == "" && req.MediaBase64 == "" {
+			req.messageID = string(client.GenerateMessageID())
+			deliveries.start(req.messageID)
+		}
 
 		success, message := sendWhatsAppMessage(client, messageStore, req)
-		w.Header().Set("Content-Type", "application/json")
 		if !success {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 		json.NewEncoder(w).Encode(SendMessageResponse{
-			Success: success,
-			Message: message,
+			Success:   success,
+			Message:   message,
+			MessageID: req.messageID,
 		})
 	}
+	http.HandleFunc("/api/message/status", messageStatusHandler)
 	http.HandleFunc("/api/send", sendHandler)
 	http.HandleFunc("/send", sendHandler)
 
@@ -2587,6 +2613,9 @@ func main() {
 		case *events.HistorySync:
 			// Process history sync events
 			handleHistorySync(client, messageStore, v, logger)
+
+		case *events.Receipt:
+			deliveries.onReceipt(v)
 
 		case *events.Connected:
 			setQRState("", false, "connected", "")

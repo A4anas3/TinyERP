@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { dialNumber } from '@/lib/phone';
 import { isAppPath, WRITE_ACTIONS } from '../chatActions';
 import { ActionDialog } from './ActionDialog';
+import { WhatsAppDialog } from './WhatsAppDialog';
+import { WhatsAppStatus } from './WhatsAppStatus';
 
 const actionKey = (row, action) => `${row.id}:${action.type}`;
 
@@ -31,6 +33,14 @@ function ActionButton({ action, done, onWrite, onExport }) {
     const number = dialNumber(action.phone);
     if (!number) return null;
     const whatsapp = action.type === 'whatsapp';
+    if (whatsapp && action.record_id) {
+      return (
+        <Button type="button" variant="success" size="sm" onClick={onWrite}>
+          <MessageCircle aria-hidden="true" />
+          {action.label}
+        </Button>
+      );
+    }
     return (
       <Button asChild variant={whatsapp ? 'success' : 'default'} size="sm">
         <a
@@ -55,7 +65,7 @@ function ActionButton({ action, done, onWrite, onExport }) {
 }
 
 /** Action buttons for the records an answer mentions. Unknown action types are not shown. */
-export function ActionButtons({ actions, doneActions = [], onDone, onExport }) {
+export function ActionButtons({ actions, doneActions = [], whatsAppResults = {}, onWhatsAppResult, onDone, onExport }) {
   const [pending, setPending] = useState(null);
   const { rows = [], links = [], more_rows: moreRows = 0 } = actions ?? {};
   if (rows.length === 0 && links.length === 0) return null;
@@ -71,6 +81,12 @@ export function ActionButtons({ actions, doneActions = [], onDone, onExport }) {
                 {row.subtitle && <p className="truncate text-[11px] text-zinc-700">{row.subtitle}</p>}
               </div>
               <div className="flex flex-wrap gap-1.5 sm:justify-end">
+                {whatsAppResults[row.id] && (
+                  <WhatsAppStatus
+                    result={whatsAppResults[row.id]}
+                    onResult={(result) => onWhatsAppResult(row.id, result)}
+                  />
+                )}
                 {row.actions.map((action) => (
                   <ActionButton
                     key={`${action.type}:${action.label}`}
@@ -96,7 +112,15 @@ export function ActionButtons({ actions, doneActions = [], onDone, onExport }) {
           ))}
         </div>
       )}
-      {pending && (
+      {pending?.action.type === 'whatsapp' && (
+        <WhatsAppDialog
+          action={pending.action}
+          row={pending.row}
+          onClose={() => setPending(null)}
+          onResult={(result) => onWhatsAppResult(pending.row.id, result)}
+        />
+      )}
+      {pending && pending.action.type !== 'whatsapp' && (
         <ActionDialog
           action={pending.action}
           row={pending.row}

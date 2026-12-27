@@ -28,13 +28,14 @@ def _nav(label: str, path: str) -> Dict[str, Any]:
     return {"type": "navigate", "label": label, "path": path}
 
 
-def _contact(phone: Any) -> List[Dict[str, Any]]:
+def _contact(phone: Any, enquiry_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """With an enquiry ID the WhatsApp button sends through the bridge. Without one it is a wa.me link."""
     if not phone:
         return []
-    return [
-        {"type": "call", "label": "Call now", "phone": str(phone)},
-        {"type": "whatsapp", "label": "WhatsApp", "phone": str(phone)},
-    ]
+    whatsapp = {"type": "whatsapp", "label": "WhatsApp", "phone": str(phone)}
+    if enquiry_id:
+        whatsapp["record_id"] = enquiry_id
+    return [{"type": "call", "label": "Call now", "phone": str(phone)}, whatsapp]
 
 
 def _learner(row: Dict[str, Any], key: str = "learnerId", tab: str = "") -> List[Dict[str, Any]]:
@@ -54,7 +55,7 @@ def _enquiry(row):
     enquiry_id = _uuid(row.get("id"))
     if not enquiry_id:
         return None
-    actions = _contact(row.get("phone"))
+    actions = _contact(row.get("phone"), enquiry_id)
     if row.get("status") in OPEN_ENQUIRY:
         actions += [
             {"type": "enquiry_contacted", "label": "Mark contacted", "record_id": enquiry_id},

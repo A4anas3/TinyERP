@@ -101,6 +101,7 @@ export function TinyAIPage() {
                         canRetry={!running}
                         onRetry={() => void chat.send(message.prompt, message.images)}
                         onActionDone={chat.markActionDone}
+                        onWhatsAppResult={chat.setWhatsAppResult}
                       />
                     );
                   }}

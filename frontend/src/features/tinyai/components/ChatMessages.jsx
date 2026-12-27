@@ -51,7 +51,7 @@ export function UserMessage({ message }) {
   );
 }
 
-export function AssistantMessage({ message, canRetry, onRetry, onActionDone }) {
+export function AssistantMessage({ message, canRetry, onRetry, onActionDone, onWhatsAppResult }) {
   const contentRef = useRef(null);
   const running = message.status === 'running';
 
@@ -72,6 +72,8 @@ export function AssistantMessage({ message, canRetry, onRetry, onActionDone }) {
             actions={part.data}
             doneActions={message.doneActions}
             onDone={(key) => onActionDone(message.id, key)}
+            whatsAppResults={message.whatsAppResults}
+            onWhatsAppResult={(rowId, result) => onWhatsAppResult(message.id, rowId, result)}
             onExport={() => printAnswer(contentRef.current, message.prompt)}
           />
         );

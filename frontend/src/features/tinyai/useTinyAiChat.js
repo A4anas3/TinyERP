@@ -229,6 +229,15 @@ export function useTinyAiChat(userId) {
     [activeId, updateMessage],
   );
 
+  const setWhatsAppResult = useCallback(
+    (messageId, rowId, result) =>
+      updateMessage(activeId, messageId, (item) => ({
+        ...item,
+        whatsAppResults: { ...item.whatsAppResults, [rowId]: result },
+      })),
+    [activeId, updateMessage],
+  );
+
   return {
     sessions: chat.sessions,
     activeId,
@@ -241,5 +250,6 @@ export function useTinyAiChat(userId) {
     openSession,
     deleteSession,
     markActionDone,
+    setWhatsAppResult,
   };
 }

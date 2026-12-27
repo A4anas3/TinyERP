@@ -23,6 +23,8 @@ from tinyerp.erp.store import erp_store
 from tinyerp.skills.api.admin import router as skills_admin_router
 from tinyerp.strands.api.routes import api_routes as tinyerp_router
 from tinyerp.strands.models.factory import model_proxy_reachable
+from tinyerp.whatsapp.bridge import bridge_online
+from tinyerp.whatsapp.routes import whatsapp_router
 
 logger = logging.getLogger("tinyerp")
 
@@ -62,6 +64,7 @@ app.include_router(a2a_router)
 app.include_router(erp_router)
 app.include_router(admin_erp_router)
 app.include_router(tinyerp_router)
+app.include_router(whatsapp_router)
 app.include_router(skills_admin_router)
 
 
@@ -80,9 +83,13 @@ async def root():
 @app.get("/health")
 async def health():
     """Liveness plus dependency state. Stays 200 so a down ERP or model does not restart this service."""
-    erp, llm = await asyncio.gather(erp_reachable(), model_proxy_reachable())
+    erp, llm, whatsapp = await asyncio.gather(erp_reachable(), model_proxy_reachable(), bridge_online())
     return {
         "status": "ok",
         "service": "tinyai",
-        "dependencies": {"erp": "up" if erp else "down", "llm": "up" if llm else "down"},
+        "dependencies": {
+            "erp": "up" if erp else "down",
+            "llm": "up" if llm else "down",
+            "whatsapp": "up" if whatsapp else "down",
+        },
     }

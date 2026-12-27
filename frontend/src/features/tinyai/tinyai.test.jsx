@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -409,6 +409,66 @@ describe('TinyAI action buttons', () => {
     expect(screen.getByRole('link', { name: 'Open Enquiries page' })).toHaveAttribute('href', '/staff/enquiries?followUpDue=true');
     expect(screen.queryByText('Bad link')).not.toBeInTheDocument();
     expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
+  });
+
+  describe('WhatsApp to an enquiry', () => {
+    const whatsapp = actions.rows[0].actions[1];
+    beforeEach(() => { whatsapp.record_id = 'e1'; });
+    afterEach(() => { delete whatsapp.record_id; });
+
+    async function openDialog(sendReply, delivery = 'delivered') {
+      await ask(() => json({}));
+      const base = globalThis.fetch.getMockImplementation();
+      const sent = [];
+      globalThis.fetch.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.includes('/tinyerp/whatsapp/messages/')) return json({ status: delivery });
+        if (!url.includes('/tinyerp/whatsapp/')) return base(input, init);
+        sent.push({ url, body: JSON.parse(init.body) });
+        return sendReply();
+      });
+      expect(screen.queryByRole('link', { name: 'WhatsApp' })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'WhatsApp' }));
+      return sent;
+    }
+    const confirm = () => userEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    it('sends only after confirmation and shows delivery', async () => {
+      const sent = await openDialog(() => json({ status: 'sent', message_id: '3EB0ABCDEF' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(sent).toHaveLength(0);
+      await userEvent.click(screen.getByRole('button', { name: 'WhatsApp' }));
+      await confirm();
+      expect(await screen.findByText('WhatsApp: Delivered')).toBeInTheDocument();
+      expect(sent).toHaveLength(1);
+      expect(sent[0].url).toContain('/tinyerp/whatsapp/enquiries/e1/messages');
+      expect(Object.keys(sent[0].body)).toEqual(['message']);
+    });
+
+    it('does not call a sent message delivered', async () => {
+      await openDialog(() => json({ status: 'sent', message_id: '3EB0ABCDEF' }), 'sent');
+      await confirm();
+      expect(await screen.findByText('WhatsApp: Sent, waiting for delivery')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['failed', () => json({ status: 'failed', detail: 'This number is not on WhatsApp.' }), /Failed.*not on WhatsApp/],
+      ['unconfirmed', () => json({ detail: 'Bad gateway' }, 502), /Not confirmed/],
+    ])('shows %s without a wa.me link', async (_name, reply, text) => {
+      await openDialog(reply);
+      await confirm();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Open in WhatsApp' })).not.toBeInTheDocument();
+    });
+
+    it('offers wa.me with the message only when the bridge is offline', async () => {
+      await openDialog(() => json({ status: 'offline' }));
+      expect(screen.queryByRole('link', { name: 'Open in WhatsApp' })).not.toBeInTheDocument();
+      await confirm();
+      expect(await screen.findByRole('link', { name: 'Open in WhatsApp' })).toHaveAttribute(
+        'href', expect.stringMatching(/^https:\/\/wa\.me\/919876543210\?text=Hello%20Asha/),
+      );
+    });
   });
 
   it('writes a follow-up as the user only after confirmation', async () => {

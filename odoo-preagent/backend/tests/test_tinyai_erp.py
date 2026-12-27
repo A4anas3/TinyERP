@@ -486,8 +486,8 @@ def test_a2a_uses_live_erp_and_role_rules(api, erp):
 
 
 def test_health_reports_dependencies_without_failing(api, erp):
-    assert api["client"].get("/health").json()["dependencies"] == {"erp": "up", "llm": "up"}
+    assert api["client"].get("/health").json()["dependencies"] == {"erp": "up", "llm": "up", "whatsapp": "down"}
     erp["status"] = "offline"
     response = api["client"].get("/health")
     assert response.status_code == 200
-    assert response.json()["dependencies"] == {"erp": "down", "llm": "down"}
+    assert response.json()["dependencies"] == {"erp": "down", "llm": "down", "whatsapp": "down"}
