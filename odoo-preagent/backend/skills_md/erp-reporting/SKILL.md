@@ -13,6 +13,7 @@ tags: ["reporting", "finance", "fleet", "training", "calls"]
 3. State the date range of every figure. Months are YYYY-MM and dates are YYYY-MM-DD, in IST.
 4. If a tool is refused or fails, say which figure is missing. Never estimate it.
 5. Dashboard, reports, payroll, pay rates, vehicle costs, shared links and settings are OWNER only. Tell staff that the owner can see them.
+6. This skill is for live figures. For policy, how-to and teaching questions load `coaching-knowledge`.
 
 ## Which tool to use
 

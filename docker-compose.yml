@@ -175,6 +175,8 @@ services:
       LITELLM_PROXY_URL: http://litellm:4000/v1
       # Not ":?" because Compose would then demand it even when this profile is off.
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+      QDRANT_URL: http://qdrant:6333
+      COACHING_EMBEDDING_MODEL: ${COACHING_EMBEDDING_MODEL:-gemini-embedding-001}
       ERP_DEMO_SEED: "false"
       TINYAI_SESSION_DIR: /app/sessions
     ports:
@@ -187,6 +189,18 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  # Coaching knowledge for TinyAI. Load it with: docker compose exec tinyai python -m tinyerp.rag.ingest
+  qdrant:
+    profiles: ["ai"]
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6335}:6333"
+    volumes:
+      - tinyai_qdrant:/qdrant/storage
 
   # Holds the AI provider keys and routes TinyAI's model calls. Not published to the host.
   litellm:
@@ -230,4 +244,5 @@ volumes:
   postgres_data:
   driving_school_files:
   tinyai_sessions:
+  tinyai_qdrant:
   whatsapp_store:

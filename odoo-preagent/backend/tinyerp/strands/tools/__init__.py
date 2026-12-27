@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, List
 from tinyerp.erp.store import load_erp_tools_config
 from tinyerp.strands.diagrams.generator import generate_svg
 from tinyerp.strands.tools.erp_tools import ERP_TOOLS
+from tinyerp.strands.tools.knowledge_tools import search_coaching_knowledge
 from tinyerp.strands.tools.skill_tools import list_skills, load_skill_catalog_prompt, view_skill
 from tinyerp.strands.tools.ui_tools import render_a2ui_surface
 from tinyerp.strands.tools.web_tools import tavily_web_search
@@ -14,6 +15,7 @@ from tinyerp.strands.tools.workspace_pdf_tools import create_pdf, write_workspac
 
 STRANDS_TOOL_MAP: Dict[str, Any] = {
     **ERP_TOOLS,
+    "search_coaching_knowledge": search_coaching_knowledge,
     "tavily_web_search": tavily_web_search,
     "generate_svg": generate_svg,
     "list_skills": list_skills,

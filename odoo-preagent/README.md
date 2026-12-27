@@ -2,7 +2,7 @@
 
 `backend/` is the service behind the **TinyAI** page in the main TinyERP frontend. It answers questions about learners, schedule, fleet and finance from live TinyERP data.
 
-- **Read-only.** It has 66 lookup tools and each one is a `GET` on the TinyERP API. It cannot change records.
+- **Read-only.** It has 66 lookup tools and each one is a `GET` on the TinyERP API, plus one search tool for the coaching guide. It cannot change records.
 - **Same access as the user.** It calls TinyERP with the signed-in user's own token, so TinyERP applies its normal role rules. Only `OWNER` and `STAFF` can use it. Income dashboard and reports are `OWNER` only.
 - **Personal data.** Birth dates, addresses, parent contacts, licence numbers and file links are removed before the model sees a record. Learner names and phone numbers are sent to the configured AI provider.
 
@@ -32,8 +32,21 @@ Start the model proxy as described in `litellm/README.md`. `/health` shows wheth
 | `AUTH_JWKS_URL`, `AUTH_ISSUER` | `http://localhost:8081...` | Checks the user's token. The issuer must equal `JWT_ISSUER` |
 | `CORS_ORIGINS` | local dev ports | Web addresses allowed to call TinyAI |
 | `LITELLM_PROXY_URL`, `LITELLM_MASTER_KEY` | `http://127.0.0.1:4001/v1` | Model proxy |
+| `QDRANT_URL`, `QDRANT_API_KEY` | `http://127.0.0.1:6335` | Coaching knowledge search |
+| `COACHING_EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model on the proxy. `local` never calls a provider |
 
 Tools are listed in `backend/tinyerp/core/config/erp_tools.yaml` (set `enabled: false` to turn one off). The assistant's instructions are in `backend/tinyerp/strands/config/strands_config.yaml`. Run one worker only: active runs are kept in memory.
+
+### Coaching knowledge
+
+Policy, licence process, lesson plan and teaching questions are answered from `backend/knowledge/coaching/*.md` through `search_coaching_knowledge`, with the source named. Live records always come from TinyERP. After starting Qdrant, and after every change to these files, load them:
+
+```bash
+docker compose exec tinyai python -m tinyerp.rag.ingest     # Docker
+cd backend && python -m tinyerp.rag.ingest                  # without Docker
+```
+
+If the embedding model cannot be reached, ingest uses a local keyword embedder and says so. Run it again when the model is available. Each `##` heading becomes one searchable passage.
 
 Tests: `cd backend && pytest tests`
 

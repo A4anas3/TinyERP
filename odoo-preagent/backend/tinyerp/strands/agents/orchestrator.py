@@ -128,6 +128,7 @@ _STRANDS_TOOL_LABELS: Dict[str, tuple[str, str]] = {
     "erp_list_payments": ("Reading payments...", "Read payments"),
     "erp_get_business_dashboard": ("Reading business totals...", "Read business totals"),
     "erp_get_report": ("Reading report...", "Read report"),
+    "search_coaching_knowledge": ("Searching coaching guide...", "Searched coaching guide"),
     "generate_svg": ("Drawing vector diagram...", "Drew vector diagram"),
     "tavily_web_search": ("Searching the web...", "Searched the web"),
     "view_skill": ("Loading skill...", "Loaded skill"),

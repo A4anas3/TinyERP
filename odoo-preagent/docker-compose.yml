@@ -16,6 +16,14 @@ services:
     image: redis:7-alpine
     ports: ["6379:6379"]
 
+  # Coaching knowledge for TinyAI. Load it with: docker compose exec backend python -m tinyerp.rag.ingest
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports: ["127.0.0.1:6335:6333"]
+    volumes: ["tinyerp_qdrant:/qdrant/storage"]
+
   litellm:
     build:
       context: .
@@ -37,10 +45,11 @@ services:
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017}
       REDIS_URI: ${REDIS_URI:-redis://redis:6379/0}
       LITELLM_PROXY_URL: ${LITELLM_PROXY_URL:-http://litellm:4000/v1}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports: ["8000:8000"]
-    depends_on: [mongo, redis, litellm]
+    depends_on: [mongo, redis, litellm, qdrant]
 
   frontend:
     build:
@@ -54,3 +63,4 @@ services:
 
 volumes:
   tinyerp_mongo:
+  tinyerp_qdrant:

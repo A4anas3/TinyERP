@@ -136,8 +136,8 @@ def test_registry_agents_and_code_agree_and_are_read_only():
     used = set(settings.orchestrator.tools)
     for spec in settings.specialists.values():
         used |= set(spec.tools)
-    # view_skill only returns bundled instructions.
-    assert used - {"view_skill"} == set(ERP_TOOLS)  # no web search, PDF or write tool can see school data
+    # view_skill and the coaching search only return bundled guidance.
+    assert used - {"view_skill", "search_coaching_knowledge"} == set(ERP_TOOLS)  # no web search, PDF or write tool can see school data
 
 
 def test_disabled_tool_is_not_given_to_agents(monkeypatch):
