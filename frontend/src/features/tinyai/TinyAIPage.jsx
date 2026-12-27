@@ -1,107 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Check, Loader2, Plus, RotateCcw, SendHorizontal, Sparkles, Square } from 'lucide-react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { useState } from 'react';
+import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react';
+import { History } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { ModuleHeader } from '@/components/erp/ModuleHeader';
-import { EmptyState } from '@/components/erp/States';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Textarea } from '@/components/ui/textarea';
-import { tinyAiService } from '@/services/tinyai';
+import { AssistantPanel } from './components/AssistantPanel';
+import { ChatComposer } from './components/ChatComposer';
+import { AssistantMessage, UserMessage } from './components/ChatMessages';
+import { HistorySidebar } from './components/HistorySidebar';
+import { ServiceStatus } from './components/ServiceStatus';
+import { TinyAiAvatar } from './components/TinyAiAvatar';
+import { useTinyAiRuntime } from './tinyAiRuntime';
 import { useTinyAiChat } from './useTinyAiChat';
 
 const SHARED_SUGGESTIONS = [
-  'What needs my attention today?',
-  'Which lessons are booked for tomorrow?',
+  'Which enquiry follow-ups are due today?',
+  'Which RTO tests are coming up this week?',
   'Which learners have overdue fees?',
   'Are any vehicle papers or services due soon?',
 ];
 const OWNER_SUGGESTION = 'How much did we bill and receive this month?';
-const MAX_PROMPT_LENGTH = 4000;
 
-const markdownComponents = {
-  table: ({ children }) => (
-    <div className="my-2 overflow-x-auto rounded-md border border-slate-200">
-      <table className="w-full text-left text-xs sm:text-sm">{children}</table>
-    </div>
-  ),
-  th: ({ children }) => (
-    <th className="border-b border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-black">{children}</th>
-  ),
-  td: ({ children }) => (
-    <td className="border-b border-slate-100 px-3 py-2 align-top tabular-nums">{children}</td>
-  ),
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 underline">
-      {children}
-    </a>
-  ),
-};
-
-function ServiceStatus() {
-  const { data, isPending, isError } = useQuery({
-    queryKey: ['tinyai', 'health'],
-    queryFn: ({ signal }) => tinyAiService.health(signal),
-    refetchInterval: 60_000,
-  });
-  if (isPending) return null;
-  if (isError) return <Badge tone="danger">Offline</Badge>;
-  if (data.dependencies?.erp === 'down') return <Badge tone="warning">ERP data unavailable</Badge>;
-  if (data.dependencies?.llm === 'down') return <Badge tone="warning">AI model offline</Badge>;
-  return <Badge tone="success">Online</Badge>;
-}
-
-function StepIcon({ status }) {
-  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />;
-  if (status === 'completed') return <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />;
-  return <AlertTriangle className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />;
-}
-
-function Answer({ message, onRetry, canRetry }) {
-  const running = message.status === 'running';
+function Welcome({ suggestions }) {
   return (
-    <div className="max-w-full space-y-2 sm:max-w-[85%]">
-      {message.steps.length > 0 && (
-        <ul className="space-y-1 text-xs text-zinc-700" aria-label="Lookups">
-          {message.steps.map((step) => (
-            <li key={step.id} className="flex items-center gap-1.5">
-              <StepIcon status={step.status} />
-              {step.title}
-            </li>
-          ))}
-        </ul>
-      )}
-      {running && !message.text && (
-        <p className="flex items-center gap-2 text-xs text-zinc-700 sm:text-sm">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Working on it…
-        </p>
-      )}
-      {message.text && (
-        <div className="space-y-2 text-xs leading-relaxed break-words text-black sm:text-sm [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
-          <Markdown remarkPlugins={[remarkGfm]} disallowedElements={['img']} components={markdownComponents}>
-            {message.text}
-          </Markdown>
-        </div>
-      )}
-      {message.status === 'stopped' && <p className="text-xs text-zinc-700">Stopped.</p>}
-      {message.status === 'failed' && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-950"
-        >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-          <span className="min-w-0 flex-1">{message.error}</span>
-          <Button type="button" variant="secondary" size="sm" disabled={!canRetry} onClick={onRetry}>
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Try again
-          </Button>
-        </div>
-      )}
+    <div className="flex min-h-full flex-col items-center justify-center gap-3 text-center">
+      <TinyAiAvatar className="size-14 rounded-2xl" />
+      <h2 className="text-lg font-bold text-black sm:text-2xl">What would you like to know?</h2>
+      <p className="text-xs text-zinc-700 sm:text-sm">
+        Answers come from live TinyERP records and follow your access rights.
+      </p>
+      <div className="mt-2 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
+        {suggestions.map((text) => (
+          <ThreadPrimitive.Suggestion key={text} prompt={text} send asChild>
+            <Button type="button" variant="secondary" className="justify-start text-left whitespace-normal">
+              {text}
+            </Button>
+          </ThreadPrimitive.Suggestion>
+        ))}
+      </div>
     </div>
   );
 }
@@ -109,121 +46,80 @@ function Answer({ message, onRetry, canRetry }) {
 export function TinyAIPage() {
   const { user } = useAuth();
   const { pushToast } = useToast();
-  const { messages, running, send, stop, startNew } = useTinyAiChat(user.authUserId);
-  const [draft, setDraft] = useState('');
-  const endRef = useRef(null);
+  const chat = useTinyAiChat(user.authUserId);
+  const { messages, running, activeId } = chat;
+  const [historyOpen, setHistoryOpen] = useState(false);
   const suggestions = user.role === 'OWNER' ? [OWNER_SUGGESTION, ...SHARED_SUGGESTIONS] : SHARED_SUGGESTIONS;
 
-  useEffect(() => {
-    if (messages.length > 0) endRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [messages]);
+  const report = (title) => (error) => pushToast({ title, description: error.message, tone: 'error' });
+  const runtime = useTinyAiRuntime(chat, { onStopError: report('Could not stop the answer') });
 
-  const submit = (event) => {
-    event?.preventDefault();
-    if (!draft.trim() || running) return;
-    void send(draft);
-    setDraft('');
-  };
-
-  const handleKeyDown = (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
-  };
-
-  const handleStop = async () => {
-    try {
-      await stop();
-    } catch (error) {
-      pushToast({ title: 'Could not stop the answer', description: error.message, tone: 'error' });
-    }
-  };
+  const sidebar = (
+    <HistorySidebar
+      sessions={chat.sessions}
+      activeId={activeId}
+      onSelect={() => setHistoryOpen(false)}
+      onDelete={(id) => void chat.deleteSession(id).catch(report('Could not stop the deleted session'))}
+    />
+  );
 
   return (
-    <div className="flex h-[calc(100dvh-10.5rem)] min-h-96 flex-col lg:h-[calc(100dvh-6.5rem)]">
-      <ModuleHeader
-        title="TinyAI"
-        subtitle="Ask about learners, schedule, fleet and fees. TinyAI only reads data. It never changes records."
-        actions={
-          <>
-            <ServiceStatus />
-            <Button type="button" variant="secondary" size="sm" disabled={messages.length === 0} onClick={startNew}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              New chat
-            </Button>
-          </>
-        }
-      />
+    <AssistantRuntimeProvider runtime={runtime}>
+      <div className="flex h-[calc(100dvh-10.5rem)] min-h-96 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-sm lg:h-[calc(100dvh-6.5rem)]">
+        <aside aria-label="Chat history" className="hidden w-60 shrink-0 border-r border-slate-200 bg-white p-3 lg:block">
+          {sidebar}
+        </aside>
+        <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+          <DialogContent title="Sessions" size="sm">
+            <div className="h-[60vh]">{sidebar}</div>
+          </DialogContent>
+        </Dialog>
 
-      <Card className="flex min-h-0 flex-1 flex-col">
-        <div
-          role="log"
-          aria-label="Conversation"
-          aria-busy={Boolean(running)}
-          className="erp-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-4"
-        >
-          {messages.length === 0 ? (
-            <EmptyState
-              title="What would you like to know?"
-              description="Answers come from live TinyERP records and follow your access rights."
-              icon={<Sparkles className="h-5 w-5" aria-hidden="true" />}
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  {suggestions.map((text) => (
-                    <Button key={text} type="button" variant="secondary" size="sm" className="whitespace-normal" onClick={() => void send(text)}>
-                      {text}
-                    </Button>
-                  ))}
-                </div>
-              }
-            />
-          ) : (
-            messages.map((message) =>
-              message.role === 'user' ? (
-                <p
-                  key={message.id}
-                  className="ml-auto w-fit max-w-[85%] rounded-lg bg-brand-100 px-3 py-2 text-xs break-words whitespace-pre-wrap text-black sm:text-sm"
-                >
-                  {message.text}
-                </p>
-              ) : (
-                <Answer
-                  key={message.id}
-                  message={message}
-                  canRetry={!running}
-                  onRetry={() => void send(message.prompt)}
-                />
-              ),
-            )
-          )}
-          <div ref={endRef} />
-        </div>
+        <section className="flex min-w-0 flex-1 flex-col">
+          <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
+            <Button type="button" variant="ghost" size="icon" className="lg:hidden" aria-label="Open sessions" onClick={() => setHistoryOpen(true)}>
+              <History aria-hidden="true" />
+            </Button>
+            <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-black">{chat.title ?? 'TinyAI'}</h1>
+            <div className="xl:hidden">
+              <ServiceStatus />
+            </div>
+          </header>
 
-        <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-3">
-          <Textarea
-            aria-label="Message TinyAI"
-            placeholder="Ask a question…"
-            rows={1}
-            maxLength={MAX_PROMPT_LENGTH}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={handleKeyDown}
-            className="max-h-40 min-h-11 flex-1 resize-none sm:min-h-9"
-          />
-          {running ? (
-            <Button type="button" variant="secondary" disabled={!running.runId} onClick={() => void handleStop()}>
-              <Square className="h-3.5 w-3.5" aria-hidden="true" />
-              Stop
-            </Button>
-          ) : (
-            <Button type="submit" disabled={!draft.trim()}>
-              <SendHorizontal className="h-4 w-4" aria-hidden="true" />
-              Send
-            </Button>
-          )}
-        </form>
-      </Card>
-      <p className="mt-1.5 text-center text-[11px] text-zinc-700">
-        TinyAI can make mistakes. Check important figures in TinyERP.
-      </p>
-    </div>
+          <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+            <ThreadPrimitive.Viewport role="log" aria-label="Conversation" aria-busy={Boolean(running)} className="erp-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+              {messages.length === 0 && <Welcome suggestions={suggestions} />}
+              <div className="mx-auto max-w-3xl space-y-5">
+                <ThreadPrimitive.Messages>
+                  {({ message: { metadata } }) => {
+                    const message = metadata.custom.source;
+                    // assistant-ui may add a placeholder of its own for a moment while a run starts.
+                    if (!message) return null;
+                    if (message.role === 'user') return <UserMessage message={message} />;
+                    return (
+                      <AssistantMessage
+                        message={message}
+                        canRetry={!running}
+                        onRetry={() => void chat.send(message.prompt, message.images)}
+                        onActionDone={chat.markActionDone}
+                      />
+                    );
+                  }}
+                </ThreadPrimitive.Messages>
+              </div>
+            </ThreadPrimitive.Viewport>
+
+            <div className="px-3 pb-2">
+              <ChatComposer canStop={Boolean(running?.runId)} />
+              <p className="mt-1.5 text-center text-[11px] text-zinc-700">
+                TinyAI can make mistakes. Check important figures in TinyERP.
+              </p>
+            </div>
+          </ThreadPrimitive.Root>
+        </section>
+
+        <AssistantPanel />
+      </div>
+    </AssistantRuntimeProvider>
   );
 }

@@ -149,6 +149,7 @@ async def get_run_status(
         "error_message": rec.error_message,
         "total_tokens": rec.total_tokens,
         "pdf_meta": rec.pdf_meta,
+        "actions": rec.actions,
     }
 
 

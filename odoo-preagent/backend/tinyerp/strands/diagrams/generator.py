@@ -4,14 +4,13 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
-from functools import lru_cache
-from pathlib import Path
 from uuid import uuid4
 
 from beanie.exceptions import CollectionWasNotInitialized
 from pymongo.errors import PyMongoError
 from strands import Agent, ToolContext, tool
 
+from tinyerp.core.file_skills import bundled_skills
 from tinyerp.core.media import scrub_secrets
 from tinyerp.skills.models import SkillDefinitionDocument
 from tinyerp.skills.repository import skill_repo
@@ -33,10 +32,8 @@ class DiagramSession:
     instructions: str | None = None
 
 
-@lru_cache(maxsize=1)
 def _local_instructions():
-    skill = Path(__file__).with_name(SKILL_ID) / "SKILL.md"
-    return skill.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+    return bundled_skills()[SKILL_ID]["instructions"]
 
 
 async def _instructions(state):

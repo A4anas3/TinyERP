@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from strands import ToolContext, tool
 
+from tinyerp.core.file_skills import chat_skill_instructions, chat_skills
 from tinyerp.core.skill_loader import load_skill_instructions, normalize_task_mode
 from tinyerp.skills.registry import skill_registry
 
@@ -43,14 +44,16 @@ async def load_skill_catalog_prompt() -> str:
     """
     Loads the compact L0 skill directory from `skill_registry` (fail-open if offline)
     so the orchestrator can discover published skills and their tool workflows.
+    Without a registry the skills bundled in `skills_md/` are offered.
     """
     if not _skills_backend_available(getattr(skill_registry, "get_catalogue", None)):
-        return ""
-    try:
-        catalogue = await asyncio.wait_for(skill_registry.get_catalogue(), timeout=1.5)
-    except Exception as exc:
-        logger.debug("[StrandsSkills] L0 catalog lookup skipped: %s", exc)
-        return ""
+        catalogue = chat_skills()
+    else:
+        try:
+            catalogue = await asyncio.wait_for(skill_registry.get_catalogue(), timeout=1.5)
+        except Exception as exc:
+            logger.debug("[StrandsSkills] L0 catalog lookup skipped: %s", exc)
+            return ""
 
     if not isinstance(catalogue, list) or not catalogue:
         return ""
@@ -72,7 +75,7 @@ async def load_skill_catalog_prompt() -> str:
         return ""
     return (
         "[AVAILABLE SKILLS — DOMAIN RULES & TOOL-CALLING WORKFLOWS]:\n"
-        "Call `view_skill(skill_id=...)` to load full skill steps (and `list_skills()` to refresh), "
+        "When a question matches a skill, call `view_skill(skill_id=...)` first to load its steps, "
         "then invoke any tools directed by the skill:\n"
         + "\n".join(lines)
     )
@@ -151,6 +154,12 @@ async def view_skill(
                 ]
         except Exception as exc:
             logger.debug("[StrandsSkills] Full component load fallback for %s: %s", req_skill, exc)
+
+    if not blocks and not _skills_backend_available(getattr(skill_registry, "get_active_components", None)):
+        bundled = chat_skill_instructions(req_skill)
+        if not bundled:
+            return json.dumps({"error": f"No published instructions found for '{req_skill}'."})
+        blocks = [f"--- SKILL [{req_skill}] ---\n{bundled}"]
 
     if not blocks:
         blocks = await load_skill_instructions(

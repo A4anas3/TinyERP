@@ -24,6 +24,7 @@ from tinyerp.core.auth_context import caller_auth_context
 from tinyerp.erp import client as erp_client
 from tinyerp.erp.store import load_erp_tools_config
 from tinyerp.strands.agents import orchestrator
+from tinyerp.strands.agents.actions import RunActions
 from tinyerp.strands.config.settings import get_strands_settings
 from tinyerp.strands.memory import session_memory
 from tinyerp.strands.tools import resolve_strands_tools
@@ -71,7 +72,8 @@ def test_registry_agents_and_code_agree_and_are_read_only():
     used = set(settings.orchestrator.tools)
     for spec in settings.specialists.values():
         used |= set(spec.tools)
-    assert used == set(ERP_TOOLS)  # no web search, PDF or write tool can see school data
+    # view_skill only returns bundled instructions.
+    assert used - {"view_skill"} == set(ERP_TOOLS)  # no web search, PDF or write tool can see school data
 
 
 def test_disabled_tool_is_not_given_to_agents(monkeypatch):
@@ -261,6 +263,65 @@ def test_missing_model_gives_a_setup_message(api):
     run = finish(client, client.post("/tinyerp/runs", json={"prompt": "dues"}).json()["run_id"])
     assert run["status"] == "failed"
     assert "language model is not available" in run["error_message"]
+
+
+# ── Skills, steps and action buttons ─────────────────────────────────────────
+
+def published(client, run_id):
+    raw = client.get(f"/tinyerp/runs/{run_id}/events").text
+    return [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
+
+
+def test_loading_a_skill_is_a_named_step(api):
+    api["model"] = ScriptedModel("view_skill", {"skill_id": "erp-reporting"})
+    client = api["client"]
+    run = finish(client, client.post("/tinyerp/runs", json={"prompt": "month end"}).json()["run_id"])
+    assert "School Reporting SOP" in run["final_text"]
+    step = [e["payload"] for e in published(client, run["run_id"]) if e["event_type"] == "task.progress"][-1]
+    assert (step["kind"], step["title"], step["status"]) == ("skill", "Loaded skill: erp-reporting", "completed")
+
+
+def test_unknown_or_internal_skill_is_not_loaded(api):
+    client = api["client"]
+    for skill_id in ("generate-svg", "../../main"):
+        api["model"] = ScriptedModel("view_skill", {"skill_id": skill_id})
+        run = finish(client, client.post("/tinyerp/runs", json={"prompt": skill_id}).json()["run_id"])
+        steps = [e["payload"] for e in published(client, run["run_id"]) if e["event_type"] == "task.progress"]
+        assert steps[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("mode", ["single", "agents_as_tools"])
+def test_answer_carries_timed_steps_and_actions_for_the_rows_it_names(api, erp, mode):
+    erp["body"] = {"totalItems": 2, "items": [
+        {"id": LEARNER_ID, "fullName": "Asha Patil", "phone": "9876543210", "status": "NEW", "enquiryNo": "E-1"},
+        {"id": "not-a-uuid", "fullName": "Broken Row", "phone": "1"},
+    ]}
+    api["model"] = ScriptedModel("erp_list_enquiries", {"follow_up_due": True})
+    client = api["client"]
+    run = finish(client, client.post("/tinyerp/runs", json={"prompt": "follow ups", "mode": mode}).json()["run_id"])
+    events = published(client, run["run_id"])
+    step = [e["payload"] for e in events if e["event_type"] == "task.progress"][-1]
+    assert step["duration_ms"] >= 1 and step["detail"] == "2 records"
+    actions = next(e["payload"]["actions"] for e in events if e["event_type"] == "assistant.message")
+    assert actions == run["actions"]
+    assert [row["title"] for row in actions["rows"]] == ["Asha Patil"]
+    assert [a["type"] for a in actions["rows"][0]["actions"]] == [
+        "call", "whatsapp", "enquiry_contacted", "enquiry_callback", "navigate",
+    ]
+    assert actions["links"][0]["path"] == "/staff/enquiries?followUpDue=true"
+    assert all(request.method == "GET" for request in erp["requests"])
+
+
+def test_rto_tests_offer_car_and_learner_and_unnamed_rows_are_left_out():
+    actions = RunActions()
+    row = {"id": LEARNER_ID, "licenceCaseId": LEARNER_ID, "learnerId": LEARNER_ID, "learnerName": "Ravi", "status": "BOOKED"}
+    data = {"testsWithoutCar": [row], "upcomingTestsIn7Days": [row], "followUpsDue": []}
+    actions.add("erp_get_today_queue", {}, {"content": [{"text": json.dumps({"source": "tinyerp", "data": data})}]})
+    built = actions.build("Ravi has a test tomorrow")
+    assert [a["label"] for a in built["rows"][0]["actions"]] == ["Confirm car", "View learner"]
+    assert len(built["rows"]) == 1
+    assert actions.build("Nothing urgent")["rows"] == []
+    assert RunActions().build("Hello") == {"rows": [], "more_rows": 0, "links": []}
 
 
 # ── A2A and health ───────────────────────────────────────────────────────────

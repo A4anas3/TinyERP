@@ -35,6 +35,7 @@ from tinyerp.core.skill_loader import load_skill_instructions
 from tinyerp.core.auth_context import caller_auth_context
 from tinyerp.core.web_search import append_search_gallery, search_image_scope
 from tinyerp.strands.agents.images import PreparedImages, prepare_images, with_images
+from tinyerp.strands.agents.actions import RunActions, result_detail
 from tinyerp.strands.agents.execution_hooks import ExecutionHooks
 from tinyerp.strands.agents.todos import RunTodos
 from tinyerp.strands.agents.run_lifecycle import (
@@ -86,6 +87,7 @@ class StrandsRunRecord:
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     steps: List[Dict[str, Any]] = field(default_factory=list)
     pdf_meta: Optional[Dict[str, Any]] = None
+    actions: Optional[Dict[str, Any]] = None
     pdf_builder: str = "reportlab"
     pdf_mode: str = "standard"
     memory_meta: Optional[Dict[str, Any]] = None
@@ -128,7 +130,7 @@ _STRANDS_TOOL_LABELS: Dict[str, tuple[str, str]] = {
     "erp_get_report": ("Reading report...", "Read report"),
     "generate_svg": ("Drawing vector diagram...", "Drew vector diagram"),
     "tavily_web_search": ("Searching the web...", "Searched the web"),
-    "view_skill": ("Loading ERP SOP...", "Loaded ERP SOP"),
+    "view_skill": ("Loading skill...", "Loaded skill"),
     "write_workspace_file": ("Writing draft to workspace...", "Saved draft to workspace"),
     "create_pdf": ("Building PDF document...", "Built PDF document"),
     "render_a2ui_surface": ("Rendering interactive view...", "Rendered interactive view"),
@@ -580,22 +582,29 @@ class StrandsExecutionEngine:
             "mode": effective_mode, "engine": "aws_strands", "can_steer": not record.steering.closed,
         })
 
-        async def _record_step(step_id: str, tool_name: str, title: str, status: str) -> None:
+        async def _record_step(step_id: str, tool_name: str, title: str, status: str, detail: str = "") -> None:
             if tool_name == "todo_write":
                 return  # The native hook publishes one evolving checklist.
+            now = time.time()
             step_item = {
                 "step_id": step_id,
                 "kind": "skill" if tool_name == "view_skill" else "tool",
                 "tool_name": tool_name,
                 "title": title,
                 "status": status,
-                "timestamp": time.time(),
+                "timestamp": now,
+                "started_at": now,
             }
+            if detail:
+                step_item["detail"] = detail
             existing_idx = next(
                 (idx for idx, item in enumerate(record.steps) if item.get("step_id") == step_id),
                 -1,
             )
             if existing_idx != -1:
+                step_item["started_at"] = record.steps[existing_idx]["started_at"]
+                if status != "running":
+                    step_item["duration_ms"] = max(1, round((now - step_item["started_at"]) * 1000))
                 record.steps[existing_idx] = step_item
             else:
                 record.steps.append(step_item)
@@ -696,7 +705,9 @@ class StrandsExecutionEngine:
             else:
                 validated_images, blocks = [], []
             run_todos = RunTodos(record, self._publish_event, self._settings.runtime.completed_run_ttl_seconds)
+            run_actions = RunActions()
             invocation_state: Dict[str, Any] = {
+                "run_actions": run_actions,
                 "run_id": active_run_id,
                 "tenant_id": tenant_id,
                 "user_id": user_id,
@@ -767,6 +778,7 @@ class StrandsExecutionEngine:
                     else with_images(reconcile_turns(agent, shared, active_run_id, prompt), blocks)
                 )
                 seen_tools: Dict[str, str] = {}
+                skill_ids: Dict[str, str] = {}
                 completed_tools: set[str] = set()
                 turn_chunks: List[str] = []
                 last_result = None
@@ -815,6 +827,8 @@ class StrandsExecutionEngine:
                                         tu = b["toolUse"]
                                         tu_id = str(tu.get("toolUseId") or tu.get("name") or "")
                                         tu_name = str(tu.get("name") or "")
+                                        if tu_name == "view_skill" and isinstance(tu.get("input"), dict):
+                                            skill_ids[tu_id] = str(tu["input"].get("skill_id") or "")[:64]
                                         if tu_id and tu_name and tu_id not in seen_tools:
                                             seen_tools[tu_id] = tu_name
                                             await _record_step(
@@ -833,12 +847,14 @@ class StrandsExecutionEngine:
                                         completed_tools.add(tr_id)
                                         tr_name = seen_tools.get(tr_id, "tool")
                                         step_status = "failed" if tr_status == "error" else "completed"
-                                        await _record_step(
-                                            tr_id,
-                                            tr_name,
-                                            _format_strands_tool_label(tr_name, step_status),
-                                            step_status,
-                                        )
+                                        title = _format_strands_tool_label(tr_name, step_status)
+                                        if step_status == "completed" and skill_ids.get(tr_id):
+                                            title = f"{title}: {skill_ids[tr_id]}"
+                                        await _record_step(tr_id, tr_name, title, step_status, result_detail(tr))
+                                        if tr_name == "generate_svg" and step_status == "completed":
+                                            await _record_step(
+                                                f"skill_{tr_id}", "view_skill", "Loaded skill: generate-svg", "completed",
+                                            )
                     if "result" in event:
                         last_result = event["result"]
                         usage.observe(last_result)
@@ -899,6 +915,7 @@ class StrandsExecutionEngine:
                 await self._publish_event(active_run_id, "assistant.tool_call", {"tool_call": ui_tc})
 
             record.final_response = final_text
+            record.actions = run_actions.build(final_text)
             saved_images = await save_uploaded_images(
                 object_store_ref=private_object_store, validated_images=validated_images,
                 user_id=user_id, conversation_id=conversation_id, run_id=active_run_id,
@@ -960,6 +977,7 @@ class StrandsExecutionEngine:
                     "content": final_text,
                     "steering": record.steering.entries,
                     "tool_calls": record.tool_calls,
+                    "actions": record.actions,
                     "input_images": [
                         {k: v for k, v in item.items() if k in (
                             "image_id", "filename", "mime_type", "width", "height", "size_bytes", "url"

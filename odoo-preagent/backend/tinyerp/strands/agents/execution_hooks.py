@@ -158,6 +158,9 @@ class ExecutionHooks(HookProvider):
         result = event.result
         failed = event.exception or not isinstance(result, dict) or result.get("status") == "error"
         _count(event, "tool_errors" if failed else "tool_results")
+        actions = event.invocation_state.get("run_actions")
+        if actions and not failed:
+            actions.add(event.tool_use["name"], event.tool_use.get("input"), result)
         if self.track_todos and not failed and event.tool_use["name"] == "todo_write":
             progress = event.invocation_state.get("run_todos")
             if progress:

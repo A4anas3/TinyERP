@@ -1,10 +1,9 @@
 import { Phone } from 'lucide-react';
+import { dialNumber } from '@/lib/phone';
 
 export function LearnerContact({ phone, proposal }) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  const national = digits.replace(/^0(?=\d{10}$)/, '');
-  const number = national.length === 10 && !String(phone).trim().startsWith('+') ? '91' + national : national;
-  if (!/^[1-9]\d{7,14}$/.test(number)) return <span>Phone unavailable</span>;
+  const number = dialNumber(phone);
+  if (!number) return <span>Phone unavailable</span>;
 
   const text = !proposal ? 'Hello from FirstGear Driving School. What lesson times, pickup location or instructor would you prefer?' : 'Hello from FirstGear Driving School. Can you confirm this lesson schedule?\n' +
     proposal + '\nPlease reply Yes to agree or let us know what needs to change.';

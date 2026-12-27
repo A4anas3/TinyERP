@@ -10,11 +10,16 @@ const runPath = (runId) => `/tinyerp/runs/${encodeURIComponent(runId)}`;
 export const tinyAiService = {
   health: (signal) => request('/health', { mode: 'tinyai', requireAuth: false, signal }),
 
-  startRun: ({ prompt, conversationId, submissionId }) =>
+  startRun: ({ prompt, conversationId, submissionId, images }) =>
     request('/tinyerp/runs', {
       method: 'POST',
       mode: 'tinyai',
-      body: { prompt, conversation_id: conversationId, submission_id: submissionId },
+      body: {
+        prompt,
+        conversation_id: conversationId,
+        submission_id: submissionId,
+        ...(images?.length ? { images } : {}),
+      },
     }),
 
   cancelRun: (runId) => request(`${runPath(runId)}/cancel`, { method: 'POST', mode: 'tinyai' }),
