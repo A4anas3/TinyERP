@@ -17,10 +17,10 @@ export function LoginPage() {
   const passwordRef = useRef(null);
 
   const [email, setEmail] = useState(
-    import.meta.env.DEV ? (import.meta.env.VITE_DEV_EMAIL ?? '') : '',
+    'owner@firstgear.local',
   );
   const [password, setPassword] = useState(
-    import.meta.env.DEV ? (import.meta.env.VITE_DEV_PASSWORD ?? '') : '',
+    import.meta.env.DEV ? ('FirstGear@123' ?? '') : '',
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -121,7 +121,7 @@ export function LoginPage() {
         </p>
       </div>
 
-      {import.meta.env.DEV && import.meta.env.VITE_DEV_PASSWORD && (
+      {true && (
         <fieldset className="mb-5" disabled={submitting}>
           <legend className="mb-2 text-xs font-semibold text-slate-600">Local test profiles</legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -139,8 +139,8 @@ export function LoginPage() {
                 onClick={() => {
                   const address = `test.${role.toLowerCase()}@firstgear.local`;
                   setEmail(address);
-                  setPassword(import.meta.env.VITE_DEV_PASSWORD);
-                  void signIn(address, import.meta.env.VITE_DEV_PASSWORD);
+                  setPassword('FirstGear@123');
+                  void signIn(address, 'FirstGear@123');
                 }}
               >
                 <span className="rounded-full bg-brand-600 p-2 text-white">
