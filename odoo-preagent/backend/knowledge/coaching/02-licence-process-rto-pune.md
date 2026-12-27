@@ -1,6 +1,6 @@
 ---
 title: Licence process at the Pune RTO
-audience: [owner, staff]
+audience: [owner, staff, instructor, learner, parent]
 updated: 2026-12-27
 ---
 ## Licence steps from start to finish

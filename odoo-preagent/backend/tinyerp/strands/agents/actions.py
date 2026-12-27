@@ -157,6 +157,11 @@ def _instructor(row):
     return _row("instructor", row, row.get("fullName"), row.get("code"), [link] + _contact(row.get("phone")))
 
 
+def _own_lesson(name_key: str, phone_key: str) -> Callable:
+    """A lesson on the caller's own timetable: contact the other person on it."""
+    return lambda row: _row("lesson", row, row.get(name_key), row.get("fromAt"), _contact(row.get(phone_key)))
+
+
 def _learner_history(row):
     learner = row.get("learner")
     return _learner_row(learner) if isinstance(learner, dict) else None
@@ -171,7 +176,8 @@ _TOOLS: Dict[str, tuple[Optional[Callable], str, str, Dict[str, str]]] = {
     "erp_list_enquiries": (_enquiry, "Open Enquiries page", "/staff/enquiries",
                            {"q": "query", "status": "status", "followUpDue": "follow_up_due"}),
     "erp_get_today_queue": (None, "Open Today page", "/staff/today", {}),
-    "erp_list_rto_tests": (_rto_test, "Open RTO tests", "/staff/licence?tab=tests", {"testStatus": "status"}),
+    "erp_list_rto_tests": (_rto_test, "Open RTO tests", "/staff/licence?tab=tests",
+                           {"testQ": "query", "testStatus": "status"}),
     "erp_list_licence_cases": (_licence_case, "Open Licence page", "/staff/licence",
                                {"q": "query", "stage": "stage", "expiringInDays": "expiring_in_days"}),
     "erp_list_dues": (_due, "Open Dues page", "/staff/billing?tab=dues", {"q": "query"}),
@@ -223,11 +229,11 @@ _TOOLS: Dict[str, tuple[Optional[Callable], str, str, Dict[str, str]]] = {
                                 "/staff/scheduling?tab=classes", {}),
     "erp_get_lesson_note": (_learner_ref("lesson_note", "progress", "lessonNo"), "", "", {}),
     "erp_list_lesson_feedback": (_learner_ref("feedback", "progress", "lessonNo"), "Open Feedback",
-                                 "/staff/training?tab=feedback", {"maxRating": "max_rating"}),
+                                 "/staff/training?tab=feedback", {"q": "query", "maxRating": "max_rating"}),
     "erp_list_mock_readiness": (_learner_ref("readiness", "progress", "vehicleType"), "Open Mock Readiness",
-                                "/staff/training?tab=readiness", {"ready": "ready"}),
-    "erp_list_skills": (None, "Open Skills", "/staff/training?tab=skills", {}),
-    "erp_list_questions": (None, "Open Question Bank", "/staff/training?tab=questions", {"topic": "topic"}),
+                                "/staff/training?tab=readiness", {"q": "query", "ready": "ready"}),
+    "erp_list_skills": (None, "Open Skills", "/staff/training?tab=skills", {"q": "query"}),
+    "erp_list_questions": (None, "Open Question Bank", "/staff/training?tab=questions", {"q": "query", "topic": "topic"}),
     # Operator calls
     "erp_list_call_tasks": (_call_task, "Open Calls page", "/staff/calls",
                             {"view": "view", "date": "day", "status": "status", "type": "task_type"}),
@@ -248,10 +254,30 @@ _TOOLS: Dict[str, tuple[Optional[Callable], str, str, Dict[str, str]]] = {
     "erp_list_credit_notes": (None, "Open learner billing", "/staff/learners/{learner_id}?tab=billing", {}),
     "erp_list_expenses": (None, "Open Expenses", "/staff/billing?tab=expenses", {"category": "category"}),
     "erp_list_payroll": (None, "Open Payroll", "/owner/payroll", {}),
+    "erp_list_payroll_history": (None, "Open Payroll", "/owner/payroll", {}),
     "erp_list_report_shares": (None, "Open shared reports", "/owner/reports?tab=shares", {}),
-    # Notifications have no staff page link: the chat only opens /staff and /owner pages.
+    # Notifications have no page link: they open from the bell in the header.
     "erp_list_notifications": (None, "", "", {}),
     "erp_list_settings": (None, "Open Settings", "/owner/settings", {}),
+    # Own records
+    "erp_my_profile": (None, "Open my profile", "/learner/profile", {}),
+    "erp_my_lessons": (_own_lesson("instructorName", "instructorPhone"), "Open my lessons", "/learner/lessons", {}),
+    "erp_my_packages": (None, "Open my course", "/learner/course", {}),
+    "erp_my_free_slots": (None, "Open my lessons", "/learner/lessons", {}),
+    "erp_my_progress": (None, "Open my progress", "/learner/progress", {}),
+    "erp_my_classes": (None, "Open my lessons", "/learner/lessons", {}),
+    "erp_my_mock_tests": (None, "Open my progress", "/learner/progress", {}),
+    "erp_my_account": (None, "Open my account", "/learner/account", {}),
+    "erp_my_documents": (None, "Open my profile", "/learner/profile", {}),
+    "erp_my_timetable": (_own_lesson("learnerName", "learnerPhone"), "Open my timetable", "/instructor/timetable", {}),
+    "erp_my_notes_to_write": (None, "Open notes and progress", "/instructor/progress", {}),
+    "erp_my_earnings": (None, "Open my earnings", "/instructor/earnings", {}),
+    "erp_my_breakdown_reports": (None, "Open fuel and breakdown", "/instructor/fleet", {}),
+    "erp_my_learner_progress": (None, "Open notes and progress", "/instructor/progress", {}),
+    "erp_my_children": (None, "Open my children", "/parent", {}),
+    "erp_child_lessons": (None, "Open lessons", "/parent/lessons", {}),
+    "erp_child_progress": (None, "Open progress", "/parent/progress", {}),
+    "erp_child_account": (None, "Open account", "/parent/account", {}),
 }
 _TODAY_LISTS = {
     "followUpsDue": _enquiry, "testsWithoutCar": _rto_test, "upcomingTestsIn7Days": _rto_test,
@@ -308,7 +334,9 @@ def result_detail(result: Any) -> str:
 class RunActions:
     """Collects rows and page links while tools run, then keeps the ones the answer is about."""
 
-    def __init__(self) -> None:
+    def __init__(self, role: Optional[str] = None) -> None:
+        # Learners, instructors and parents can only open their own pages.
+        self.area = f"/{role}" if role in ("learner", "instructor", "parent") else "/"
         self.rows: Dict[str, Dict[str, Any]] = {}
         self.links: Dict[str, Dict[str, Any]] = {}
 
@@ -329,7 +357,7 @@ class RunActions:
                 self.rows.setdefault(item["id"], item)
         args = args if isinstance(args, dict) else {}
         path = _fill_path(path, args)
-        if label and path:
+        if label and path and path.startswith(self.area):
             query = {name: args[arg] for name, arg in filters.items() if args.get(arg) not in (None, "")}
             query = {name: str(value).lower() if isinstance(value, bool) else value for name, value in query.items()}
             if query:

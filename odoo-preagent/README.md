@@ -2,9 +2,23 @@
 
 `backend/` is the service behind the **TinyAI** page in the main TinyERP frontend. It answers questions about learners, schedule, fleet and finance from live TinyERP data.
 
-- **Read-only.** It has 66 lookup tools and each one is a `GET` on the TinyERP API, plus one search tool for the coaching guide. It cannot change records.
-- **Same access as the user.** It calls TinyERP with the signed-in user's own token, so TinyERP applies its normal role rules. Only `OWNER` and `STAFF` can use it. Income dashboard and reports are `OWNER` only.
+- **Read-only.** It has 85 lookup tools and each one only sends `GET` requests to the TinyERP API, plus one search tool for the coaching guide. It cannot change records.
+- **Same access as the user.** It calls TinyERP with the signed-in user's own token, so TinyERP applies its normal role rules. Each role is also offered only its own tools (table below).
 - **Personal data.** Birth dates, addresses, parent contacts, licence numbers and file links are removed before the model sees a record. Learner names and phone numbers are sent to the configured AI provider.
+
+### What each role can ask
+
+| Role | Page | Reads |
+|---|---|---|
+| `OWNER` | `/staff/tinyai` | Whole school |
+| `STAFF` | `/staff/tinyai` | Whole school, except payroll, pay rates, reports, running costs, income dashboard and settings |
+| `INSTRUCTOR` | `/instructor/tinyai` | Own timetable, notes to write, earnings and breakdown reports; progress of learners they teach |
+| `LEARNER` | `/learner/tinyai` | Own record, lessons, packages, classes, progress, mock tests, documents and fees |
+| `PARENT` | `/parent/tinyai` | Own children's summary, lessons, progress and fees, when parent viewing is on |
+
+Everyone can also read the course list, their own notifications and the coaching guide passages meant for them (`audience` in each guide file). With several roles, the highest one in this table is used. The office specialists and `/a2a` stay `OWNER` and `STAFF` only.
+
+`AUTH_ROLE_MAP_USER` and `AUTH_ROLE_MAP_ADMIN` work as in `driving-school`, for logins without a school role. Set both services the same, or leave them blank.
 
 ## Run TinyAI
 

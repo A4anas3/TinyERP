@@ -18,4 +18,8 @@ export const learnerRoutes = [
   { path: 'licence', element: <LearnerLicencePage /> },
   { path: 'profile', element: <LearnerProfilePage /> },
   { path: 'account/*', element: <LearnerAccountPage /> },
+  {
+    path: 'tinyai',
+    lazy: async () => ({ Component: (await import('@/features/tinyai/TinyAIPage')).TinyAIPage }),
+  },
 ];

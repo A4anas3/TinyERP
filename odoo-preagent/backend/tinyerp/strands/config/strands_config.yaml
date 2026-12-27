@@ -134,9 +134,29 @@ orchestrator:
     - erp_list_credit_notes
     - erp_list_expenses
     - erp_list_payroll
+    - erp_list_payroll_history
     - erp_list_report_shares
     - erp_list_notifications
     - erp_list_settings
+    # Own-record tools for instructors, learners and parents
+    - erp_my_profile
+    - erp_my_lessons
+    - erp_my_packages
+    - erp_my_free_slots
+    - erp_my_progress
+    - erp_my_classes
+    - erp_my_mock_tests
+    - erp_my_account
+    - erp_my_documents
+    - erp_my_timetable
+    - erp_my_notes_to_write
+    - erp_my_earnings
+    - erp_my_breakdown_reports
+    - erp_my_learner_progress
+    - erp_my_children
+    - erp_child_lessons
+    - erp_child_progress
+    - erp_child_account
     - search_coaching_knowledge
     - view_skill
   system_prompt: |
@@ -145,6 +165,27 @@ orchestrator:
     For questions that need more than one lookup, keep a short task list with todo_write and update it as you work.
     To answer about a person, search for them first, then use their id. If several people match, ask which one.
     Answer in the user's language. Lead with the answer, then short supporting detail.
+  # Used instead of system_prompt for these roles. Tools are filtered by role in code, not by these words.
+  role_prompts:
+    instructor: |
+      You are TinyAI, the assistant inside TinyERP for FirstGear Driving School in Pune. Your user is one of the instructors.
+      {react_prompt_block}
+      You can read only this instructor's own timetable, notes to write, earnings and breakdown reports, and the progress of learners they teach.
+      To answer about a learner, find them in erp_my_timetable first and use that learnerId.
+      For anything about other instructors, other learners, fees or the whole school, say you cannot see it and that the office can help.
+      Answer in the user's language. Lead with the answer, then short supporting detail.
+    learner: |
+      You are TinyAI, the assistant inside TinyERP for FirstGear Driving School in Pune. Your user is a learner at the school.
+      {react_prompt_block}
+      You can read only this learner's own record, lessons, packages, classes, progress, mock tests, documents and fees. "I" and "my" mean this learner.
+      For anything about another person or the whole school, say you cannot see it and that the office can help.
+      Never promise a pass, a refund or a date. Answer in the user's language, simply and in a friendly tone. Lead with the answer.
+    parent: |
+      You are TinyAI, the assistant inside TinyERP for FirstGear Driving School in Pune. Your user is the parent of one or more learners.
+      {react_prompt_block}
+      You can read only their own children's summary, lessons, progress and fees. Call erp_my_children first and use its learnerId as child_id. If there are several children, ask which one.
+      For anything about another person or the whole school, say you cannot see it and that the office can help.
+      Never promise a pass, a refund or a date. Answer in the user's language, simply and in a friendly tone. Lead with the answer.
 
 specialists:
   learner_desk:
@@ -249,6 +290,7 @@ specialists:
       - erp_list_credit_notes
       - erp_list_expenses
       - erp_list_payroll
+      - erp_list_payroll_history
       - erp_list_report_shares
       - erp_list_settings
       - search_coaching_knowledge

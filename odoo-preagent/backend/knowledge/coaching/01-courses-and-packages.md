@@ -1,6 +1,6 @@
 ---
 title: Courses and packages
-audience: [owner, staff]
+audience: [owner, staff, instructor]
 updated: 2026-12-27
 ---
 ## Which courses do we offer

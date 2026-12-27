@@ -93,6 +93,11 @@ _STATUS_MESSAGES = {
 
 async def erp_get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
     """GET an ERP endpoint as the current caller and return compacted JSON."""
+    return compact(await erp_get_full(path, params))
+
+
+async def erp_get_full(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    """GET without compacting, for checks inside a tool. Never return this to the model."""
     token = get_caller_jwt()
     if not token:
         raise ErpApiError(401, _STATUS_MESSAGES[401])
@@ -112,7 +117,7 @@ async def erp_get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
 
     if response.is_success:
         try:
-            return compact(response.json())
+            return response.json()
         except ValueError as exc:
             raise ErpApiError(502, "TinyERP returned an unreadable response.") from exc
 

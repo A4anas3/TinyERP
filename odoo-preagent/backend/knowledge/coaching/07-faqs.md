@@ -1,6 +1,6 @@
 ---
 title: Frequently asked questions
-audience: [owner, staff]
+audience: [owner, staff, instructor, learner, parent]
 updated: 2026-12-27
 ---
 ## How many days does it take to learn driving

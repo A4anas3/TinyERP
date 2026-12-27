@@ -1,6 +1,6 @@
 # TinyAI tool registry: published at /api/erp/tools and in the A2A agent card.
 # Implementations: tinyerp/strands/tools/erp_tools.py. `enabled: false` removes a tool from every agent.
-# Roles here are descriptive; they are enforced in code and again by the ERP itself.
+# Roles here are descriptive (a test keeps them equal to the code); they are enforced in code and again by the ERP itself.
 
 version: "2.0"
 
@@ -59,7 +59,7 @@ tools:
     category: "learners"
     read_only: true
     roles: ["owner", "staff"]
-    description: "List RTO licence tests by date range and status, including test car and result."
+    description: "List RTO licence tests by date range and status, including test car and result. query matches learner, phone, RTO office or car."
 
   erp_get_today_queue:
     enabled: true
@@ -72,7 +72,7 @@ tools:
     enabled: true
     category: "learners"
     read_only: true
-    roles: ["owner", "staff"]
+    roles: ["owner", "staff", "instructor", "learner", "parent"]
     description: "List courses with price, number of lessons and what is included."
 
   erp_get_timetable:
@@ -94,7 +94,7 @@ tools:
     category: "schedule"
     read_only: true
     roles: ["owner", "staff"]
-    description: "Find free lesson slots between two dates (YYYY-MM-DD, at most 7 days). Give learner_id, or vehicle_type when there is no learner."
+    description: "Find free lesson slots between two dates (YYYY-MM-DD, at most 7 days). Give learner_id, or vehicle_type when there is no learner, such as a trial lesson: each slot lists the instructors who can take it."
 
   erp_list_instructors:
     enabled: true
@@ -311,21 +311,21 @@ tools:
     category: "training"
     read_only: true
     roles: ["owner", "staff"]
-    description: "Learner feedback on lessons with rating, comment and whether it was handled. max_rating=2 finds unhappy learners."
+    description: "Learner feedback on lessons with rating, comment and whether it was handled. max_rating=2 finds unhappy learners. query matches learner, instructor or comment."
 
   erp_list_mock_readiness:
     enabled: true
     category: "training"
     read_only: true
     roles: ["owner", "staff"]
-    description: "Mock test readiness per learner: last score, passes in a row and tests taken. ready=false finds learners not ready."
+    description: "Mock test readiness per learner: last score, passes in a row and tests taken. ready=false finds learners not ready; attempted=false finds learners who never took a mock test."
 
   erp_list_skills:
     enabled: true
     category: "training"
     read_only: true
-    roles: ["owner", "staff"]
-    description: "Skills taught and rated in lessons, by vehicle type."
+    roles: ["owner", "staff", "instructor"]
+    description: "Skills taught and rated in lessons, by vehicle type, name or code."
 
   erp_list_questions:
     enabled: true
@@ -446,6 +446,13 @@ tools:
     roles: ["owner"]
     description: "OWNER only. Instructor payroll for one month (YYYY-MM, default this month): lessons, minutes, gross, adjustments, net and paid status."
 
+  erp_list_payroll_history:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Payroll of all months, newest first, by instructor UUID, instructor name or status. status=APPROVED finds payroll approved but not paid."
+
   erp_list_report_shares:
     enabled: true
     category: "finance"
@@ -457,7 +464,7 @@ tools:
     enabled: true
     category: "system"
     read_only: true
-    roles: ["owner", "staff"]
+    roles: ["owner", "staff", "instructor", "learner", "parent"]
     description: "The signed-in user's own notifications, newest first. unread_only=true shows what is new."
 
   erp_list_settings:
@@ -466,6 +473,132 @@ tools:
     read_only: true
     roles: ["owner"]
     description: "OWNER only. School rules and settings: opening hours, cancellation window, GST rate, booking limits and test rules."
+
+  erp_my_profile:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own record: course, lessons used and left, fee due, licence stage, enrolments and RTO tests."
+
+  erp_my_lessons:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own lessons, latest date first: time, instructor, car, status and whether you can still cancel free."
+
+  erp_my_packages:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own lesson packages: lessons used, booked and left to book, and preferences."
+
+  erp_my_free_slots:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Free slots you could book between two dates (YYYY-MM-DD, at most 7 days)."
+
+  erp_my_progress:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own training progress: skill ratings, weak skills, lesson notes, next focus and mock readiness."
+
+  erp_my_classes:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Theory, road sign and simulator classes open to you, places left and your bookings."
+
+  erp_my_mock_tests:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own mock tests with score and result."
+
+  erp_my_account:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own fees: billed, paid, due, next due date, invoices, instalments and recent payments."
+
+  erp_my_documents:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["learner"]
+    description: "LEARNER only. Your own documents and whether each is verified or rejected."
+
+  erp_my_timetable:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["instructor"]
+    description: "INSTRUCTOR only. Your own lessons between two dates (YYYY-MM-DD, default today): learner, time, car and status."
+
+  erp_my_notes_to_write:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["instructor"]
+    description: "INSTRUCTOR only. Your own closed lessons that still need a lesson note."
+
+  erp_my_earnings:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["instructor"]
+    description: "INSTRUCTOR only. Your own earnings for one month (YYYY-MM, default this month): lessons, hours, gross, net and paid status."
+
+  erp_my_breakdown_reports:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["instructor"]
+    description: "INSTRUCTOR only. Breakdowns you reported and what happened to the affected lessons."
+
+  erp_my_learner_progress:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["instructor"]
+    description: "INSTRUCTOR only. Skill ratings, notes and next focus of a learner you teach. Take learner_id from erp_my_timetable. Works for lessons in the last 90 or next 30 days."
+
+  erp_my_children:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["parent"]
+    description: "PARENT only. Your children at the school: course, lessons left, fee due, licence stage and next test. Use first to get child_id."
+
+  erp_child_lessons:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["parent"]
+    description: "PARENT only. Lessons of one of your children, latest date first. child_id is learnerId from erp_my_children."
+
+  erp_child_progress:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["parent"]
+    description: "PARENT only. Training progress of one of your children. child_id is learnerId from erp_my_children."
+
+  erp_child_account:
+    enabled: true
+    category: "own_records"
+    read_only: true
+    roles: ["parent"]
+    description: "PARENT only. Fees of one of your children: billed, paid, due, invoices and payments. child_id is learnerId from erp_my_children."
 
 a2a:
   agent_name: "TinyAI"

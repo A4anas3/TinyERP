@@ -57,7 +57,7 @@ export function getRoleLabel(role) {
 
 export const MENU_ACCESS = {
   dashboard: ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'],
-  tinyai: ['OWNER', 'STAFF'],
+  tinyai: ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'],
   enquiries: ['OWNER', 'STAFF'],
   learners: ['OWNER', 'STAFF', 'LEARNER', 'PARENT'],
   courses: ['OWNER', 'STAFF', 'LEARNER', 'PARENT'],
@@ -362,6 +362,16 @@ export const MENU_ITEMS = [
     mobilePrimary: true,
   },
   {
+    id: 'instructor-tinyai',
+    menuKey: 'tinyai',
+    label: 'TinyAI',
+    path: '/instructor/tinyai',
+    group: 'overview',
+    order: 18,
+    icon: 'sparkles',
+    allowedRoles: ['INSTRUCTOR'],
+  },
+  {
     id: 'inst-progress',
     menuKey: 'training',
     label: 'Notes & Progress',
@@ -406,6 +416,16 @@ export const MENU_ITEMS = [
     icon: 'layout-dashboard',
     allowedRoles: ['LEARNER'],
     mobilePrimary: true,
+  },
+  {
+    id: 'learner-tinyai',
+    menuKey: 'tinyai',
+    label: 'TinyAI',
+    path: '/learner/tinyai',
+    group: 'overview',
+    order: 18,
+    icon: 'sparkles',
+    allowedRoles: ['LEARNER'],
   },
   {
     id: 'learner-lessons',
@@ -482,6 +502,16 @@ export const MENU_ITEMS = [
     icon: 'baby',
     allowedRoles: ['PARENT'],
     mobilePrimary: true,
+  },
+  {
+    id: 'parent-tinyai',
+    menuKey: 'tinyai',
+    label: 'TinyAI',
+    path: '/parent/tinyai',
+    group: 'overview',
+    order: 18,
+    icon: 'sparkles',
+    allowedRoles: ['PARENT'],
   },
   {
     id: 'parent-lessons',

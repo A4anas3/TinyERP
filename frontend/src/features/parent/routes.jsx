@@ -14,4 +14,8 @@ export const parentRoutes = [
   { path: 'progress', element: <ParentProgressPage /> },
   { path: 'licence', element: <ParentLicencePage /> },
   { path: 'account', element: <ParentAccountPage /> },
+  {
+    path: 'tinyai',
+    lazy: async () => ({ Component: (await import('@/features/tinyai/TinyAIPage')).TinyAIPage }),
+  },
 ];

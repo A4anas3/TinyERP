@@ -295,7 +295,7 @@ docker compose up -d                       # starts postgres, auth-service, driv
 
 Both are off by default. The ERP works without them.
 
-**TinyAI** is the "TinyAI" item in the sidebar for `OWNER` and `STAFF`. It answers questions from live ERP data and never changes records.
+**TinyAI** is the "TinyAI" item in the sidebar for every school role. It answers questions from live ERP data and never changes records. Owner and staff can ask about the school; instructors, learners and parents only about their own records.
 
 ```bash
 # .env: set LITELLM_MASTER_KEY and SARVAM_API_KEY

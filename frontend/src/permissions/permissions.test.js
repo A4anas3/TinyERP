@@ -54,10 +54,6 @@ describe('permissions & role matrix', () => {
     expect(staffMenus).toContain('tinyai');
     expect(staffMenus).toContain('users');
 
-    for (const menus of [instructorMenus, learnerMenus, parentMenus]) {
-      expect(menus).not.toContain('tinyai');
-    }
-
     expect(instructorMenus).not.toContain('enquiries');
     expect(instructorMenus).not.toContain('learners');
     expect(instructorMenus).not.toContain('licence');
@@ -73,6 +69,16 @@ describe('permissions & role matrix', () => {
     expect(parentMenus).not.toContain('vehicles');
     expect(parentMenus).not.toContain('instructors');
     expect(parentMenus).not.toContain('users');
+  });
+
+  it.each([
+    ['OWNER', '/staff/tinyai'],
+    ['STAFF', '/staff/tinyai'],
+    ['INSTRUCTOR', '/instructor/tinyai'],
+    ['LEARNER', '/learner/tinyai'],
+    ['PARENT', '/parent/tinyai'],
+  ])('gives %s one TinyAI tab inside their own workspace', (role, path) => {
+    expect(getMenuForRole(role).filter((item) => item.menuKey === 'tinyai').map((item) => item.path)).toEqual([path]);
   });
 
   it.each(['OWNER', 'STAFF'])('puts user management last for %s on desktop and mobile', (role) => {

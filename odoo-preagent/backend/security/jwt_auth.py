@@ -85,6 +85,24 @@ def reset_jwks_client() -> None:
     _jwks_client_url = None
 
 
+# Highest first, the same order the TinyERP frontend uses to pick a workspace.
+APP_ROLES = ("owner", "staff", "instructor", "learner", "parent")
+
+
+def _with_role_alias(roles: Set[str]) -> Set[str]:
+    """Mirror the ERP's AUTH_ROLE_MAP_*: USER/ADMIN count as a school role only when the token has none."""
+    if roles & set(APP_ROLES):
+        return roles
+    mapped = {(os.getenv(f"AUTH_ROLE_MAP_{name.upper()}") or "").strip().lower() for name in roles & {"user", "admin"}}
+    return roles | (mapped & set(APP_ROLES))
+
+
+def primary_role(payload: Optional[Dict]) -> Optional[str]:
+    """The one school role TinyAI works as for this caller, or None."""
+    roles = extract_roles(payload or {})
+    return next((role for role in APP_ROLES if role in roles), None)
+
+
 def extract_roles(payload: Dict) -> Set[str]:
     """
     Extract normalized lowercase roles from an odoo-Auth JWT payload.
@@ -116,7 +134,7 @@ def extract_roles(payload: Dict) -> Set[str]:
         if clean:
             normalized.add(clean.lower())
 
-    return normalized
+    return _with_role_alias(normalized)
 
 
 def is_admin_payload(payload: Dict) -> bool:
@@ -256,12 +274,25 @@ async def require_staff_role(
 async def require_school_role(
     payload: dict = Depends(get_current_user_payload),
 ) -> dict:
-    """Require OWNER or STAFF: the only roles that may use TinyAI."""
+    """Require OWNER or STAFF, for school-wide access such as A2A delegation."""
     if not (extract_roles(payload) & {"owner", "staff"}):
+        logger.warning("[JWTAuth] School-wide access denied for user=%s.", payload.get("sub"))
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This is available to OWNER and STAFF only.",
+        )
+    return payload
+
+
+async def require_tinyai_role(
+    payload: dict = Depends(get_current_user_payload),
+) -> dict:
+    """Require any school role. What each role can read is decided per tool."""
+    if primary_role(payload) is None:
         logger.warning("[JWTAuth] TinyAI access denied for user=%s.", payload.get("sub"))
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="TinyAI is available to OWNER and STAFF only.",
+            detail="TinyAI needs a school role. Ask the office to set up your account.",
         )
     return payload
 

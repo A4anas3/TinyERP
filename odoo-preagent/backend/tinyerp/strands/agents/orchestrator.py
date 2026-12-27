@@ -32,7 +32,8 @@ from tinyerp.core.persistence.service import save_uploaded_images
 from tinyerp.core.history import recent_history
 from tinyerp.core.storage import private_object_store
 from tinyerp.core.skill_loader import load_skill_instructions
-from tinyerp.core.auth_context import caller_auth_context
+from security.jwt_auth import primary_role
+from tinyerp.core.auth_context import caller_auth_context, get_caller_claims
 from tinyerp.core.web_search import append_search_gallery, search_image_scope
 from tinyerp.strands.agents.images import PreparedImages, prepare_images, with_images
 from tinyerp.strands.agents.actions import RunActions, result_detail
@@ -66,6 +67,7 @@ from tinyerp.strands.memory import (
     resolve_tenant_id,
 )
 from tinyerp.strands.models.factory import build_strands_litellm_model, is_model_unavailable
+from tinyerp.strands.tools.erp_tools import SCHOOL_ROLES
 from tinyerp.strands.tools import STRANDS_TOOL_MAP, load_skill_catalog_prompt, resolve_strands_tools
 
 logger = logging.getLogger(__name__)
@@ -128,6 +130,25 @@ _STRANDS_TOOL_LABELS: Dict[str, tuple[str, str]] = {
     "erp_list_payments": ("Reading payments...", "Read payments"),
     "erp_get_business_dashboard": ("Reading business totals...", "Read business totals"),
     "erp_get_report": ("Reading report...", "Read report"),
+    "erp_my_profile": ("Reading your record...", "Read your record"),
+    "erp_my_lessons": ("Reading your lessons...", "Read your lessons"),
+    "erp_my_packages": ("Reading your packages...", "Read your packages"),
+    "erp_my_free_slots": ("Reading free slots...", "Read free slots"),
+    "erp_my_progress": ("Reading your progress...", "Read your progress"),
+    "erp_my_classes": ("Reading classes...", "Read classes"),
+    "erp_my_mock_tests": ("Reading your mock tests...", "Read your mock tests"),
+    "erp_my_account": ("Reading your account...", "Read your account"),
+    "erp_my_documents": ("Reading your documents...", "Read your documents"),
+    "erp_my_timetable": ("Reading your timetable...", "Read your timetable"),
+    "erp_my_notes_to_write": ("Reading notes to write...", "Read notes to write"),
+    "erp_my_earnings": ("Reading your earnings...", "Read your earnings"),
+    "erp_my_breakdown_reports": ("Reading your breakdown reports...", "Read your breakdown reports"),
+    "erp_my_learner_progress": ("Reading learner progress...", "Read learner progress"),
+    "erp_my_children": ("Reading your children's records...", "Read your children's records"),
+    "erp_child_lessons": ("Reading your child's lessons...", "Read your child's lessons"),
+    "erp_child_progress": ("Reading your child's progress...", "Read your child's progress"),
+    "erp_child_account": ("Reading your child's account...", "Read your child's account"),
+    "erp_list_notifications": ("Reading notifications...", "Read notifications"),
     "search_coaching_knowledge": ("Searching coaching guide...", "Searched coaching guide"),
     "generate_svg": ("Drawing vector diagram...", "Drew vector diagram"),
     "tavily_web_search": ("Searching the web...", "Searched the web"),
@@ -357,7 +378,8 @@ class StrandsExecutionEngine:
                 skill_catalog_prompt=skill_catalog_prompt,
             )
 
-        system_prompt = cfg.render_prompt(cfg.orchestrator.system_prompt)
+        role = primary_role(get_caller_claims())
+        system_prompt = cfg.render_prompt(cfg.orchestrator.role_prompts.get(role) or cfg.orchestrator.system_prompt)
         if skill_catalog_prompt:
             system_prompt = f"{system_prompt}\n\n{skill_catalog_prompt}".strip()
         if memory_bundle is not None and cfg.memory.inject_memory_prompt:
@@ -660,7 +682,7 @@ class StrandsExecutionEngine:
 
         try:
             async def _load_skills() -> str:
-                if not self._settings.runtime.enable_skill_catalog_prompt:
+                if not self._settings.runtime.enable_skill_catalog_prompt or primary_role(caller_claims) not in SCHOOL_ROLES:
                     return ""
                 return await load_skill_catalog_prompt()
 
@@ -706,7 +728,7 @@ class StrandsExecutionEngine:
             else:
                 validated_images, blocks = [], []
             run_todos = RunTodos(record, self._publish_event, self._settings.runtime.completed_run_ttl_seconds)
-            run_actions = RunActions()
+            run_actions = RunActions(primary_role(caller_claims))
             invocation_state: Dict[str, Any] = {
                 "run_actions": run_actions,
                 "run_id": active_run_id,

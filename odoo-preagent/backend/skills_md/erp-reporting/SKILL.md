@@ -21,7 +21,7 @@ tags: ["reporting", "finance", "fleet", "training", "calls"]
 |---|---|
 | Month end, income, GST | `erp_get_business_dashboard`, then `erp_get_report` for one detailed report |
 | Expenses, fuel spend of the whole school | `erp_get_report` EXPENSES for totals (owner), `erp_list_expenses` for the rows |
-| Payroll | `erp_list_payroll`, `erp_list_instructor_rates` |
+| Payroll | `erp_list_payroll` for one month, `erp_list_payroll_history` for past months or one instructor, `erp_list_instructor_rates` |
 | Dues, one bill, one receipt | `erp_list_dues`, `erp_get_invoice`, `erp_list_payments`, `erp_get_receipt`, `erp_list_credit_notes` |
 | Vehicle cost by month | `erp_get_fleet_costs` |
 | One vehicle | `erp_get_vehicle`, `erp_list_vehicle_papers`, `erp_list_vehicle_services`, `erp_list_vehicle_fuel`, `erp_list_vehicle_usage` |

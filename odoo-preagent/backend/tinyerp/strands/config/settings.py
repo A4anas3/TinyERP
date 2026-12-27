@@ -75,6 +75,8 @@ class StrandsOrchestratorConfig(BaseModel):
     model_id: str = "main-agent"
     tools: List[str] = Field(default_factory=list)
     system_prompt: str = ""
+    # Replaces system_prompt for callers with this role.
+    role_prompts: Dict[str, str] = Field(default_factory=dict)
 
 
 class StrandsSpecialistConfig(BaseModel):

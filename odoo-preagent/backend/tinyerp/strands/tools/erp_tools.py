@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import functools
 import json
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Dict, Literal, Optional
 
 from strands import tool
 
 from tinyerp.core.auth_context import requires
-from tinyerp.erp.client import IST, ErpApiError, clean_uuid, erp_get
+from tinyerp.erp.client import IST, ErpApiError, clean_uuid, erp_get, erp_get_full
 
 SCHOOL_ROLES = ("owner", "staff")
+ALL_ROLES = (*SCHOOL_ROLES, "instructor", "learner", "parent")
+# tool name -> roles that may call it. Agents are only given the tools of the caller's role.
+ERP_TOOL_ROLES: Dict[str, tuple[str, ...]] = {}
 MAX_PAGE_SIZE = 50
 
 
@@ -33,7 +36,8 @@ def _erp_tool(description: str, *roles: str) -> Callable:
                 return json.dumps({"error": exc.message, "status_code": exc.status_code})
             return json.dumps({"source": "tinyerp", "data": data}, ensure_ascii=False)
 
-        guarded = requires(*(roles or SCHOOL_ROLES))(run)
+        ERP_TOOL_ROLES[func.__name__] = roles or SCHOOL_ROLES
+        guarded = requires(*ERP_TOOL_ROLES[func.__name__])(run)
         return tool(name=func.__name__, description=description)(guarded)
 
     return decorate
@@ -153,8 +157,9 @@ async def erp_list_licence_cases(
     })
 
 
-@_erp_tool("List RTO licence tests by date range and status, including test car and result.")
+@_erp_tool("List RTO licence tests by date range and status, including test car and result. query matches learner, phone, RTO office or car.")
 async def erp_list_rto_tests(
+    query: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     status: Optional[Literal["BOOKED", "PASSED", "FAILED", "ABSENT", "RESCHEDULED", "CANCELLED"]] = None,
@@ -164,6 +169,7 @@ async def erp_list_rto_tests(
     size: int = 20,
 ) -> Any:
     return await erp_get("/api/v1/rto-tests", {
+        "q": query,
         "testType": test_type, "licenceCaseId": _uuid(licence_case_id, "licence_case_id"),
         "fromDate": _day(from_date, "from_date"), "toDate": _day(to_date, "to_date"), "status": status,
         **_page(page, size),
@@ -175,7 +181,7 @@ async def erp_get_today_queue() -> Any:
     return await erp_get("/api/v1/staff/today")
 
 
-@_erp_tool("List courses with price, number of lessons and what is included.")
+@_erp_tool("List courses with price, number of lessons and what is included.", *ALL_ROLES)
 async def erp_list_courses() -> Any:
     return await erp_get("/api/v1/courses")
 
@@ -210,7 +216,7 @@ async def erp_list_lessons(
     })
 
 
-@_erp_tool("Find free lesson slots between two dates (YYYY-MM-DD, at most 7 days). Give learner_id, or vehicle_type when there is no learner.")
+@_erp_tool("Find free lesson slots between two dates (YYYY-MM-DD, at most 7 days). Give learner_id, or vehicle_type when there is no learner, such as a trial lesson: each slot lists the instructors who can take it.")
 async def erp_find_free_slots(
     from_date: str,
     to_date: str,
@@ -499,9 +505,10 @@ async def erp_get_lesson_note(lesson_id: str) -> Any:
 
 @_erp_tool(
     "Learner feedback on lessons with rating, comment and whether it was handled. max_rating=2 finds "
-    "unhappy learners.",
+    "unhappy learners. query matches learner, instructor or comment.",
 )
 async def erp_list_lesson_feedback(
+    query: Optional[str] = None,
     max_rating: Optional[int] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -509,6 +516,7 @@ async def erp_list_lesson_feedback(
     size: int = 20,
 ) -> Any:
     return await erp_get("/api/v1/lesson-feedback", {
+        "q": query,
         "maxRating": max_rating, "from": _day(from_date, "from_date"), "to": _day(to_date, "to_date"),
         **_page(page, size),
     })
@@ -516,27 +524,32 @@ async def erp_list_lesson_feedback(
 
 @_erp_tool(
     "Mock test readiness per learner: last score, passes in a row and tests taken. ready=false finds "
-    "learners not ready.",
+    "learners not ready; attempted=false finds learners who never took a mock test.",
 )
 async def erp_list_mock_readiness(
+    query: Optional[str] = None,
     vehicle_type: Optional[Literal["CAR", "SCOOTER"]] = None,
     ready: Optional[bool] = None,
+    attempted: Optional[bool] = None,
     page: int = 0,
     size: int = 20,
 ) -> Any:
     return await erp_get("/api/v1/mock-readiness", {
-        "vehicleType": vehicle_type, "ready": ready, **_page(page, size),
+        "q": query, "vehicleType": vehicle_type, "ready": ready, "attempted": attempted, **_page(page, size),
     })
 
 
-@_erp_tool("Skills taught and rated in lessons, by vehicle type.")
+@_erp_tool("Skills taught and rated in lessons, by vehicle type, name or code.", *SCHOOL_ROLES, "instructor")
 async def erp_list_skills(
+    query: Optional[str] = None,
     vehicle_type: Optional[Literal["CAR", "SCOOTER"]] = None,
     active: Optional[bool] = None,
     page: int = 0,
     size: int = 20,
 ) -> Any:
-    return await erp_get("/api/v1/skills", {"vehicleType": vehicle_type, "active": active, **_page(page, size)})
+    return await erp_get("/api/v1/skills", {
+        "q": query, "vehicleType": vehicle_type, "active": active, **_page(page, size),
+    })
 
 
 @_erp_tool("Search the mock test question bank by topic, vehicle type or text.")
@@ -730,6 +743,23 @@ async def erp_list_payroll(month: Optional[str] = None) -> Any:
     return await erp_get("/api/v1/payroll", {"month": _month(month)})
 
 
+@_erp_tool(
+    "OWNER only. Payroll of all months, newest first, by instructor UUID, instructor name or status. "
+    "status=APPROVED finds payroll approved but not paid.",
+    "owner",
+)
+async def erp_list_payroll_history(
+    query: Optional[str] = None,
+    instructor_id: Optional[str] = None,
+    status: Optional[Literal["DRAFT", "APPROVED", "PAID"]] = None,
+    page: int = 0,
+    size: int = 20,
+) -> Any:
+    return await erp_get("/api/v1/payroll/history", {
+        "q": query, "instructorId": _uuid(instructor_id, "instructor_id"), "status": status, **_page(page, size),
+    })
+
+
 @_erp_tool("OWNER only. Report links shared outside the school: period, expiry, views and whether revoked.", "owner")
 async def erp_list_report_shares(page: int = 0, size: int = 20) -> Any:
     return await erp_get("/api/v1/report-shares", {**_page(page, size)})
@@ -737,7 +767,7 @@ async def erp_list_report_shares(page: int = 0, size: int = 20) -> Any:
 
 # ── Notifications and settings ──────────────────────────────────────────────────
 
-@_erp_tool("The signed-in user's own notifications, newest first. unread_only=true shows what is new.")
+@_erp_tool("The signed-in user's own notifications, newest first. unread_only=true shows what is new.", *ALL_ROLES)
 async def erp_list_notifications(unread_only: bool = False, page: int = 0, size: int = 20) -> Any:
     return await erp_get("/api/v1/notifications", {"unreadOnly": unread_only, **_page(page, size)})
 
@@ -749,6 +779,128 @@ async def erp_list_notifications(unread_only: bool = False, page: int = 0, size:
 )
 async def erp_list_settings() -> Any:
     return await erp_get("/api/v1/settings")
+
+
+# ── Own records: learners, instructors and parents ──────────────────────────────
+# The ERP finds the person from the token, so these take no "whose record" argument unless it is checked.
+
+VehicleType = Literal["CAR", "SCOOTER"]
+OWN_LEARNER_PAST_DAYS = 90
+OWN_LEARNER_FUTURE_DAYS = 30
+
+
+@_erp_tool("LEARNER only. Your own record: course, lessons used and left, fee due, licence stage, enrolments and RTO tests.", "learner")
+async def erp_my_profile() -> Any:
+    return await erp_get("/api/v1/me/learner")
+
+
+@_erp_tool("LEARNER only. Your own lessons, latest date first: time, instructor, car, status and whether you can still cancel free.", "learner")
+async def erp_my_lessons(page: int = 0, size: int = 20) -> Any:
+    return await erp_get("/api/v1/me/lessons", _page(page, size))
+
+
+@_erp_tool("LEARNER only. Your own lesson packages: lessons used, booked and left to book, and preferences.", "learner")
+async def erp_my_packages() -> Any:
+    return await erp_get("/api/v1/me/packages")
+
+
+@_erp_tool("LEARNER only. Free slots you could book between two dates (YYYY-MM-DD, at most 7 days).", "learner")
+async def erp_my_free_slots(from_date: str, to_date: str, vehicle_type: Optional[VehicleType] = None) -> Any:
+    return await erp_get("/api/v1/me/slots", {
+        "from": _day(from_date, "from_date"), "to": _day(to_date, "to_date"), "vehicleType": vehicle_type,
+    })
+
+
+@_erp_tool("LEARNER only. Your own training progress: skill ratings, weak skills, lesson notes, next focus and mock readiness.", "learner")
+async def erp_my_progress(vehicle_type: Optional[VehicleType] = None) -> Any:
+    return await erp_get("/api/v1/me/progress", {"vehicleType": vehicle_type})
+
+
+@_erp_tool("LEARNER only. Theory, road sign and simulator classes open to you, places left and your bookings.", "learner")
+async def erp_my_classes(
+    from_date: Optional[str] = None, to_date: Optional[str] = None, page: int = 0, size: int = 20,
+) -> Any:
+    return await erp_get("/api/v1/me/classes", {
+        "from": _instant(from_date, "from_date"), "to": _instant(to_date, "to_date", end=True), **_page(page, size),
+    })
+
+
+@_erp_tool("LEARNER only. Your own mock tests with score and result.", "learner")
+async def erp_my_mock_tests(vehicle_type: Optional[VehicleType] = None, page: int = 0, size: int = 20) -> Any:
+    return await erp_get("/api/v1/me/mock-tests", {"vehicleType": vehicle_type, **_page(page, size)})
+
+
+@_erp_tool("LEARNER only. Your own fees: billed, paid, due, next due date, invoices, instalments and recent payments.", "learner")
+async def erp_my_account() -> Any:
+    return await erp_get("/api/v1/me/account")
+
+
+@_erp_tool("LEARNER only. Your own documents and whether each is verified or rejected.", "learner")
+async def erp_my_documents() -> Any:
+    me = await erp_get_full("/api/v1/me/learner")
+    return await erp_get(f"/api/v1/learners/{clean_uuid(me.get('id'), 'learner')}/documents")
+
+
+@_erp_tool("INSTRUCTOR only. Your own lessons between two dates (YYYY-MM-DD, default today): learner, time, car and status.", "instructor")
+async def erp_my_timetable(from_date: Optional[str] = None, to_date: Optional[str] = None) -> Any:
+    return await erp_get("/api/v1/me/timetable", {
+        "from": _day(from_date, "from_date"), "to": _day(to_date, "to_date"),
+    })
+
+
+@_erp_tool("INSTRUCTOR only. Your own closed lessons that still need a lesson note.", "instructor")
+async def erp_my_notes_to_write(page: int = 0, size: int = 20) -> Any:
+    return await erp_get("/api/v1/me/notes-to-write", _page(page, size))
+
+
+@_erp_tool("INSTRUCTOR only. Your own earnings for one month (YYYY-MM, default this month): lessons, hours, gross, net and paid status.", "instructor")
+async def erp_my_earnings(month: Optional[str] = None) -> Any:
+    return await erp_get("/api/v1/me/earnings", {"month": _month(month)})
+
+
+@_erp_tool("INSTRUCTOR only. Breakdowns you reported and what happened to the affected lessons.", "instructor")
+async def erp_my_breakdown_reports() -> Any:
+    return await erp_get("/api/v1/breakdowns/mine")
+
+
+@_erp_tool(
+    "INSTRUCTOR only. Skill ratings, notes and next focus of a learner you teach. Take learner_id from erp_my_timetable. "
+    "Works for lessons in the last 90 or next 30 days.",
+    "instructor",
+)
+async def erp_my_learner_progress(learner_id: str, vehicle_type: Optional[VehicleType] = None) -> Any:
+    learner_id = clean_uuid(learner_id, "learner_id")
+    # The ERP lets an instructor open any learner's progress, so check here that this one is theirs.
+    today = datetime.now(IST).date()
+    lessons = await erp_get_full("/api/v1/me/timetable", {
+        "from": (today - timedelta(days=OWN_LEARNER_PAST_DAYS)).isoformat(),
+        "to": (today + timedelta(days=OWN_LEARNER_FUTURE_DAYS)).isoformat(),
+    })
+    if not any(row.get("learnerId") == learner_id and row.get("status") != "CANCELLED" for row in lessons):
+        raise ErpApiError(403, "You can only see the progress of learners you teach.")
+    return await erp_get(f"/api/v1/learners/{learner_id}/progress", {"vehicleType": vehicle_type})
+
+
+@_erp_tool("PARENT only. Your children at the school: course, lessons left, fee due, licence stage and next test. Use first to get child_id.", "parent")
+async def erp_my_children() -> Any:
+    return await erp_get("/api/v1/me/children")
+
+
+@_erp_tool("PARENT only. Lessons of one of your children, latest date first. child_id is learnerId from erp_my_children.", "parent")
+async def erp_child_lessons(child_id: str, page: int = 0, size: int = 20) -> Any:
+    return await erp_get(f"/api/v1/me/children/{clean_uuid(child_id, 'child_id')}/lessons", _page(page, size))
+
+
+@_erp_tool("PARENT only. Training progress of one of your children. child_id is learnerId from erp_my_children.", "parent")
+async def erp_child_progress(child_id: str, vehicle_type: Optional[VehicleType] = None) -> Any:
+    return await erp_get(
+        f"/api/v1/me/children/{clean_uuid(child_id, 'child_id')}/progress", {"vehicleType": vehicle_type},
+    )
+
+
+@_erp_tool("PARENT only. Fees of one of your children: billed, paid, due, invoices and payments. child_id is learnerId from erp_my_children.", "parent")
+async def erp_child_account(child_id: str) -> Any:
+    return await erp_get(f"/api/v1/me/children/{clean_uuid(child_id, 'child_id')}/account")
 
 
 ERP_TOOLS: Dict[str, Any] = {
@@ -767,7 +919,11 @@ ERP_TOOLS: Dict[str, Any] = {
         erp_list_skills, erp_list_questions, erp_list_call_tasks, erp_get_call_summary, erp_get_call_task,
         erp_list_call_logs, erp_get_vehicle, erp_list_vehicle_papers, erp_list_vehicle_services,
         erp_list_vehicle_fuel, erp_list_vehicle_usage, erp_get_fine, erp_get_fleet_costs, erp_get_invoice,
-        erp_get_receipt, erp_list_credit_notes, erp_list_expenses, erp_list_payroll, erp_list_report_shares,
-        erp_list_notifications, erp_list_settings,
+        erp_get_receipt, erp_list_credit_notes, erp_list_expenses, erp_list_payroll,
+        erp_list_payroll_history, erp_list_report_shares, erp_list_notifications, erp_list_settings,
+        erp_my_profile, erp_my_lessons, erp_my_packages, erp_my_free_slots, erp_my_progress, erp_my_classes,
+        erp_my_mock_tests, erp_my_account, erp_my_documents, erp_my_timetable, erp_my_notes_to_write,
+        erp_my_earnings, erp_my_breakdown_reports, erp_my_learner_progress, erp_my_children, erp_child_lessons,
+        erp_child_progress, erp_child_account,
     )
 }

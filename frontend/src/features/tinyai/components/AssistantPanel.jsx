@@ -1,15 +1,7 @@
-import { CalendarDays, Car, IndianRupee, PhoneCall } from 'lucide-react';
 import { AvatarVideo } from './AvatarVideo';
 import { ServiceStatus } from './ServiceStatus';
 
-const TOPICS = [
-  { icon: PhoneCall, text: 'Enquiries and follow-ups' },
-  { icon: CalendarDays, text: 'Lessons, licences and RTO tests' },
-  { icon: Car, text: 'Vehicles, papers and services' },
-  { icon: IndianRupee, text: 'Dues, invoices and payments' },
-];
-
-export function AssistantPanel() {
+export function AssistantPanel({ topics }) {
   return (
     <aside
       aria-label="About TinyAI"
@@ -21,7 +13,7 @@ export function AssistantPanel() {
         <ServiceStatus />
       </div>
       <ul className="space-y-1.5 px-0.5 text-[11px] leading-4 text-zinc-700">
-        {TOPICS.map(({ icon: Icon, text }) => (
+        {topics.map(({ icon: Icon, text }) => (
           <li key={text} className="flex items-start gap-1.5">
             <Icon className="mt-0.5 size-3.5 shrink-0 text-indigo-600" aria-hidden="true" />
             {text}

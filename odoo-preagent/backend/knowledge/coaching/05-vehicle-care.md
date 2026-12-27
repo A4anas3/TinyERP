@@ -1,6 +1,6 @@
 ---
 title: Vehicle care
-audience: [owner, staff]
+audience: [owner, staff, instructor]
 updated: 2026-12-27
 ---
 ## Daily check before the first lesson

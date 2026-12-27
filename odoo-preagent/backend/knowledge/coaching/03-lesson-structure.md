@@ -1,6 +1,6 @@
 ---
 title: Lesson structure and training plan
-audience: [owner, staff]
+audience: [owner, staff, instructor]
 updated: 2026-12-27
 ---
 ## How a 45 minute car lesson runs

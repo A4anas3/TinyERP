@@ -1,6 +1,6 @@
 ---
 title: Instructor coaching tips
-audience: [owner, staff]
+audience: [owner, staff, instructor]
 updated: 2026-12-27
 ---
 ## Teaching clutch control and stopping the car from stalling

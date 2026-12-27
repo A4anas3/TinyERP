@@ -11,19 +11,12 @@ import { AssistantMessage, UserMessage } from './components/ChatMessages';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ServiceStatus } from './components/ServiceStatus';
 import { TinyAiAvatar } from './components/TinyAiAvatar';
+import { ROLE_CONTENT } from './roleContent';
 import { sessionStatus } from './sessionGroups';
 import { useTinyAiRuntime } from './tinyAiRuntime';
 import { useTinyAiChat } from './useTinyAiChat';
 
-const SHARED_SUGGESTIONS = [
-  'Which enquiry follow-ups are due today?',
-  'Which RTO tests are coming up this week?',
-  'Which learners have overdue fees?',
-  'Are any vehicle papers or services due soon?',
-];
-const OWNER_SUGGESTION = 'How much did we bill and receive this month?';
-
-function Welcome({ suggestions }) {
+function Welcome({ scope, suggestions }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-2 text-center">
       <div className="flex items-center gap-2.5">
@@ -31,7 +24,7 @@ function Welcome({ suggestions }) {
         <h2 className="text-lg font-bold text-black sm:text-2xl">What would you like to know?</h2>
       </div>
       <p className="text-xs text-zinc-700 sm:text-sm">
-        Answers come from live TinyERP records and follow your access rights.
+        {scope}
       </p>
       <div className="mt-1 grid w-full max-w-4xl gap-2 sm:grid-cols-2">
         {suggestions.map((text) => (
@@ -52,7 +45,7 @@ export function TinyAIPage() {
   const chat = useTinyAiChat(user.authUserId);
   const { messages, running, activeId } = chat;
   const [historyOpen, setHistoryOpen] = useState(false);
-  const suggestions = user.role === 'OWNER' ? [OWNER_SUGGESTION, ...SHARED_SUGGESTIONS] : SHARED_SUGGESTIONS;
+  const { scope, suggestions, topics } = ROLE_CONTENT[user.role];
 
   const report = (title) => (error) => pushToast({ title, description: error.message, tone: 'error' });
   const runtime = useTinyAiRuntime(chat, { onStopError: report('Could not stop the answer') });
@@ -94,7 +87,7 @@ export function TinyAIPage() {
 
           <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
             <ThreadPrimitive.Viewport role="log" aria-label="Conversation" aria-busy={Boolean(running)} className="erp-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2">
-              {messages.length === 0 && <Welcome suggestions={suggestions} />}
+              {messages.length === 0 && <Welcome scope={scope} suggestions={suggestions} />}
               <div className="mx-auto max-w-5xl space-y-3">
                 <ThreadPrimitive.Messages>
                   {({ message: { metadata } }) => {
@@ -130,7 +123,7 @@ export function TinyAIPage() {
           </ThreadPrimitive.Root>
         </section>
 
-        <AssistantPanel />
+        <AssistantPanel topics={topics} />
       </div>
     </AssistantRuntimeProvider>
   );

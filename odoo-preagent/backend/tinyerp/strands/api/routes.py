@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from security.jwt_auth import get_current_user, get_current_user_payload, require_school_role
+from security.jwt_auth import get_current_user, get_current_user_payload, primary_role, require_tinyai_role
 from tinyerp.core.auth_context import normalize_jwt
 from tinyerp.core.database.redis import get_redis_client
 from tinyerp.core.idempotency import SubmissionId, reserve_submission
@@ -23,12 +23,13 @@ from tinyerp.core.steering_api import SteerRequest, steer_owned_run
 from tinyerp.memory.models import AgentSessionDocument, AgentSessionMessageDocument
 from tinyerp.strands.agents.orchestrator import StrandsRunRecord, strands_engine
 from tinyerp.strands.memory import resolve_tenant_id
+from tinyerp.strands.tools.erp_tools import SCHOOL_ROLES
 
 logger = logging.getLogger(__name__)
 api_routes = APIRouter(
     prefix="/tinyerp",
     tags=["TinyAI"],
-    dependencies=[Depends(require_school_role)],
+    dependencies=[Depends(require_tinyai_role)],
 )
 
 
@@ -80,6 +81,9 @@ async def create_run(
     user_email = str(caller_claims.get("email") or "").strip().lower()
     caller_jwt = normalize_jwt(request.headers.get("authorization"))
     effective_mode = req.mode or strands_engine.settings.runtime.default_mode
+    if primary_role(caller_claims) not in SCHOOL_ROLES:
+        # The specialists are office desks. Everyone else gets the single assistant with their own tools.
+        effective_mode, req.target_agent = "single", None
 
     validated_photos = []
     if req.images:

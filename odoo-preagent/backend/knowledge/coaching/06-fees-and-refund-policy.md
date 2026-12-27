@@ -1,6 +1,6 @@
 ---
 title: Fees, cancellation and refund policy
-audience: [owner, staff]
+audience: [owner, staff, instructor]
 updated: 2026-12-27
 ---
 ## Paying fees

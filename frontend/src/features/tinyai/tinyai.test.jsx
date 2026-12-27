@@ -5,6 +5,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/context/ToastContext';
 import { clearTokens, registerSessionCallbacks, setDevAccessToken } from '@/services/api';
+import { instructorRoutes } from '@/features/instructor/routes';
+import { learnerRoutes } from '@/features/learner/routes';
+import { parentRoutes } from '@/features/parent/routes';
+import { staffRoutes } from '@/features/staff/routes';
+import { isAppPath } from './chatActions';
 import { TinyAIPage } from './TinyAIPage';
 import { groupSessions } from './sessionGroups';
 import { applyRunEvent, resetSavedChat } from './useTinyAiChat';
@@ -204,6 +209,35 @@ describe('TinyAI page', () => {
     role = 'STAFF';
     renderPage();
     expect(screen.queryByRole('button', { name: /bill and receive/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['INSTRUCTOR', 'What lessons do I have today?'],
+    ['LEARNER', 'When is my next lesson?'],
+    ['PARENT', 'How is my child progressing?'],
+  ])('suggests only own-record questions to %s', (current, question) => {
+    mockBackend();
+    role = current;
+    renderPage();
+    expect(screen.getByRole('button', { name: question })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /overdue fees|bill and receive/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Enquiries and follow-ups')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['instructor', instructorRoutes], ['learner', learnerRoutes], ['parent', parentRoutes], ['staff', staffRoutes],
+  ])('has a TinyAI route in the %s workspace', async (_, routes) => {
+    const route = routes.find((item) => item.path === 'tinyai');
+    expect((await route.lazy()).Component).toBe(TinyAIPage);
+  });
+
+  it('opens only pages inside the app', () => {
+    for (const path of ['/learner/lessons', '/parent', '/instructor/timetable', '/staff/licence?tab=tests']) {
+      expect(isAppPath(path)).toBe(true);
+    }
+    for (const path of ['//evil.test', '/learnerx', '/login', 'https://evil.test/staff/', undefined]) {
+      expect(isAppPath(path)).toBe(false);
+    }
   });
 
   it('keeps sessions after a reload, and can search, reopen and delete them', async () => {

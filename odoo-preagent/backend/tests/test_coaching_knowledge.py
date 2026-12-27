@@ -85,13 +85,13 @@ async def test_unrelated_question_returns_nothing(qdrant, query):
 
 
 @pytest.mark.asyncio
-async def test_only_owner_and_staff_may_search_and_audience_is_applied(qdrant, tmp_path):
+async def test_audience_is_applied_and_sign_in_is_needed(qdrant, tmp_path):
     write_doc(tmp_path, "a.md", "[owner, staff]", "## Clutch care\nClutch wear.")
     write_doc(tmp_path, "b.md", "[owner]", "## Clutch budget\nClutch budget.")
     await knowledge.ingest("local", tmp_path)
     assert len((await ask("clutch", OWNER))["passages"]) == 2
     assert [p["document"] for p in (await ask("clutch", STAFF))["passages"]] == ["a.md"]
-    assert (await ask("clutch", LEARNER))["status_code"] == 403
+    assert (await ask("clutch", LEARNER))["passages"] == []
     assert (await search_coaching_knowledge(query="clutch"))["status_code"] == 401
 
 

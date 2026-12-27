@@ -52,7 +52,7 @@ export const WRITE_ACTIONS = {
 };
 
 /** Buttons may only open pages inside this app. */
-export const isAppPath = (path) => /^\/(staff|owner)\/[\w\-/]*(\?[^#]*)?$/.test(path ?? '');
+export const isAppPath = (path) => /^\/(staff|owner|instructor|learner|parent)(\/[\w\-/]*)?(\?[^#]*)?$/.test(path ?? '');
 
 /** Opens the print dialog with just this answer, where the user can choose "Save as PDF". */
 export function printAnswer(contentElement, title) {

@@ -8,7 +8,7 @@ from strands import tool
 
 from tinyerp.core.auth_context import extract_caller_roles, get_caller_claims, requires
 from tinyerp.rag.knowledge import KnowledgeError, search
-from tinyerp.strands.tools.erp_tools import SCHOOL_ROLES
+from tinyerp.strands.tools.erp_tools import ALL_ROLES
 
 MAX_QUERY_CHARS = 300
 
@@ -21,7 +21,7 @@ MAX_QUERY_CHARS = 300
         "coaching questions, never for records of people, lessons, vehicles or money. Leave personal details out of the query."
     ),
 )
-@requires(*SCHOOL_ROLES)
+@requires(*ALL_ROLES)
 async def search_coaching_knowledge(query: str, limit: int = 4) -> str:
     """Search the coaching guide.
 

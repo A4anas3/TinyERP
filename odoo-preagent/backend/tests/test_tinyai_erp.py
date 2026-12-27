@@ -30,7 +30,7 @@ from tinyerp.strands.agents.actions import RunActions
 from tinyerp.strands.config.settings import get_strands_settings
 from tinyerp.strands.memory import session_memory
 from tinyerp.strands.tools import resolve_strands_tools
-from tinyerp.strands.tools.erp_tools import ERP_TOOLS
+from tinyerp.strands.tools.erp_tools import ERP_TOOL_ROLES, ERP_TOOLS
 
 OWNER = {"sub": "u-owner", "email": "owner@example.test", "roles": ["OWNER"]}
 STAFF = {"sub": "u-staff", "email": "staff@example.test", "roles": ["STAFF"]}
@@ -38,6 +38,7 @@ LEARNER = {"sub": "u-learner", "email": "learner@example.test", "roles": ["LEARN
 LEARNER_ID = "4f9022cd-751f-41c4-a967-67a3ebc4dec8"
 OWNER_ONLY = {
     "erp_get_business_dashboard", "erp_get_report", "erp_get_fleet_costs", "erp_list_payroll",
+    "erp_list_payroll_history",
     "erp_list_instructor_rates", "erp_list_report_shares", "erp_list_settings",
 }
 
@@ -64,9 +65,10 @@ ENDPOINTS = [
     ("erp_get_class", {"class_id": "ID"}, "/classes/ID", {}),
     ("erp_list_class_bookings", {"class_id": "ID"}, "/classes/ID/bookings", {"page": "0", "size": "20"}),
     ("erp_get_lesson_note", {"lesson_id": "ID"}, "/lessons/ID/note", {}),
-    ("erp_list_lesson_feedback", {"max_rating": 2}, "/lesson-feedback", {"maxRating": "2", "page": "0", "size": "20"}),
-    ("erp_list_mock_readiness", {"ready": False}, "/mock-readiness", {"ready": "false", "page": "0", "size": "20"}),
-    ("erp_list_skills", {"active": True}, "/skills", {"active": "true", "page": "0", "size": "20"}),
+    ("erp_list_lesson_feedback", {"query": "late", "max_rating": 2}, "/lesson-feedback", {"q": "late", "maxRating": "2", "page": "0", "size": "20"}),
+    ("erp_list_mock_readiness", {"query": "Asha", "ready": False, "attempted": False}, "/mock-readiness",
+     {"q": "Asha", "ready": "false", "attempted": "false", "page": "0", "size": "20"}),
+    ("erp_list_skills", {"query": "park", "active": True}, "/skills", {"q": "park", "active": "true", "page": "0", "size": "20"}),
     ("erp_list_questions", {"topic": "SAFETY"}, "/questions", {"topic": "SAFETY", "page": "0", "size": "20"}),
     ("erp_list_call_tasks", {"task_type": "MANUAL"}, "/call-tasks",
      {"view": "DUE", "type": "MANUAL", "page": "0", "size": "20"}),
@@ -91,6 +93,12 @@ ENDPOINTS = [
     ("erp_list_expenses", {"category": "FUEL", "from_date": "2026-12-01"}, "/expenses",
      {"category": "FUEL", "from": "2026-12-01", "page": "0", "size": "20"}),
     ("erp_list_payroll", {"month": "2026-12"}, "/payroll", {"month": "2026-12"}),
+    ("erp_list_payroll_history", {"query": "Ravi", "instructor_id": "ID", "status": "APPROVED"}, "/payroll/history",
+     {"q": "Ravi", "instructorId": "ID", "status": "APPROVED", "page": "0", "size": "20"}),
+    ("erp_list_rto_tests", {"query": "Asha", "status": "BOOKED"}, "/rto-tests",
+     {"q": "Asha", "status": "BOOKED", "page": "0", "size": "20"}),
+    ("erp_find_free_slots", {"from_date": "2026-12-28", "to_date": "2026-12-28", "vehicle_type": "CAR", "instructor_id": "ID"},
+     "/slots", {"from": "2026-12-28", "to": "2026-12-28", "vehicleType": "CAR", "instructorId": "ID"}),
     ("erp_list_report_shares", {}, "/report-shares", {"page": "0", "size": "20"}),
     ("erp_list_notifications", {"unread_only": True}, "/notifications", {"unreadOnly": "true", "page": "0", "size": "20"}),
     ("erp_list_settings", {}, "/settings", {}),
@@ -128,6 +136,7 @@ def test_registry_agents_and_code_agree_and_are_read_only():
     assert set(config) == set(ERP_TOOLS)
     assert all(meta["read_only"] for meta in config.values())
     assert {name for name, meta in config.items() if meta["roles"] == ["owner"]} == OWNER_ONLY
+    assert {name: tuple(meta["roles"]) for name, meta in config.items()} == ERP_TOOL_ROLES
     assert {name: meta["description"] for name, meta in config.items()} == {
         name: fn.tool_spec["description"] for name, fn in ERP_TOOLS.items()
     }
@@ -174,8 +183,9 @@ async def test_new_tools_call_the_right_endpoint_for_the_right_roles(erp, name, 
     assert dict(request.url.params) == _with_id(query)
 
     assert ("data" in await call(name, claims=STAFF, **_with_id(kwargs))) is (name not in OWNER_ONLY)
-    assert "error" in await call(name, claims=LEARNER, **_with_id(kwargs))
-    assert len(erp["requests"]) == (1 if name in OWNER_ONLY else 2)
+    shared = name in ("erp_list_notifications",)
+    assert ("data" in await call(name, claims=LEARNER, **_with_id(kwargs))) is shared
+    assert len(erp["requests"]) == (1 if name in OWNER_ONLY else 3 if shared else 2)
 
     erp["status"] = 404
     assert (await call(name, claims=OWNER, **_with_id(kwargs)))["status_code"] == 404
@@ -336,14 +346,17 @@ def test_repeated_submission_reuses_the_run_and_rejects_changed_input(api):
     assert client.post("/tinyerp/runs", json={**body, "prompt": "Other"}).status_code == 409
 
 
-def test_only_owner_and_staff_and_only_own_runs(api):
+def test_only_school_roles_and_only_own_runs(api):
     client = api["client"]
     run_id = client.post("/tinyerp/runs", json={"prompt": "dues"}).json()["run_id"]
     finish(client, run_id)
     api["claims"] = OWNER
     assert client.get(f"/tinyerp/runs/{run_id}").status_code == 404
     api["claims"] = LEARNER
-    assert client.post("/tinyerp/runs", json={"prompt": "dues"}).status_code == 403
+    assert client.get(f"/tinyerp/runs/{run_id}").status_code == 404
+    for roles in ([], ["USER"], ["ADMIN"]):
+        api["claims"] = {"sub": "u-none", "roles": roles}
+        assert client.post("/tinyerp/runs", json={"prompt": "dues"}).status_code == 403
 
 
 def test_cancel_endpoint_responds(api):
@@ -451,7 +464,7 @@ def test_vehicle_codes_match_exactly_and_links_only_use_real_ids():
 def test_every_tool_link_opens_an_app_page(tool):
     ids = {name: LEARNER_ID for name in ERP_TOOLS[tool].tool_spec["inputSchema"]["json"]["properties"]}
     for link in collected(tool, ids, {}).links.values():
-        assert re.fullmatch(r"/(staff|owner)/[\w\-/]*(\?[^#]*)?", link["path"])
+        assert re.fullmatch(r"/(staff|owner|instructor|learner|parent)(/[\w\-/]*)?(\?[^#]*)?", link["path"])
 
 
 # ── A2A and health ───────────────────────────────────────────────────────────
