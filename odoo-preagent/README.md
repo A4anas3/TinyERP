@@ -2,7 +2,7 @@
 
 `backend/` is the service behind the **TinyAI** page in the main TinyERP frontend. It answers questions about learners, schedule, fleet and finance from live TinyERP data.
 
-- **Read-only.** It has 24 lookup tools and each one is a `GET` on the TinyERP API. It cannot change records.
+- **Read-only.** It has 66 lookup tools and each one is a `GET` on the TinyERP API. It cannot change records.
 - **Same access as the user.** It calls TinyERP with the signed-in user's own token, so TinyERP applies its normal role rules. Only `OWNER` and `STAFF` can use it. Income dashboard and reports are `OWNER` only.
 - **Personal data.** Birth dates, addresses, parent contacts, licence numbers and file links are removed before the model sees a record. Learner names and phone numbers are sent to the configured AI provider.
 

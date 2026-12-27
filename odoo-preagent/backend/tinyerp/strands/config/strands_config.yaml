@@ -92,6 +92,48 @@ orchestrator:
     - erp_list_payments
     - erp_get_business_dashboard
     - erp_get_report
+    - erp_get_enquiry
+    - erp_list_enrolments
+    - erp_get_enrolment
+    - erp_list_learner_documents
+    - erp_list_scheduling_requests
+    - erp_get_licence_case
+    - erp_list_government_fees
+    - erp_get_lesson
+    - erp_list_lessons_needing_attention
+    - erp_list_unconfirmed_lessons
+    - erp_get_package
+    - erp_list_bookable_vehicles
+    - erp_get_instructor
+    - erp_list_instructor_leave
+    - erp_list_instructor_rates
+    - erp_list_classes
+    - erp_get_class
+    - erp_list_class_bookings
+    - erp_get_lesson_note
+    - erp_list_lesson_feedback
+    - erp_list_mock_readiness
+    - erp_list_skills
+    - erp_list_questions
+    - erp_list_call_tasks
+    - erp_get_call_summary
+    - erp_get_call_task
+    - erp_list_call_logs
+    - erp_get_vehicle
+    - erp_list_vehicle_papers
+    - erp_list_vehicle_services
+    - erp_list_vehicle_fuel
+    - erp_list_vehicle_usage
+    - erp_get_fine
+    - erp_get_fleet_costs
+    - erp_get_invoice
+    - erp_get_receipt
+    - erp_list_credit_notes
+    - erp_list_expenses
+    - erp_list_payroll
+    - erp_list_report_shares
+    - erp_list_notifications
+    - erp_list_settings
     - view_skill
   system_prompt: |
     You are TinyAI, the assistant inside TinyERP for FirstGear Driving School in Pune. Your users are the owner and office staff.
@@ -104,7 +146,7 @@ specialists:
   learner_desk:
     name: "Learner Desk"
     tool_name: "ask_learner_desk"
-    description: "Learners, enquiries, courses, licences, RTO tests and training progress."
+    description: "Learners, enquiries, enrolments, documents, licences, RTO tests, classes and training progress."
     tools:
       - erp_search_people
       - erp_list_learners
@@ -116,6 +158,22 @@ specialists:
       - erp_list_rto_tests
       - erp_get_today_queue
       - erp_list_courses
+      - erp_get_enquiry
+      - erp_list_enrolments
+      - erp_get_enrolment
+      - erp_list_learner_documents
+      - erp_list_scheduling_requests
+      - erp_get_licence_case
+      - erp_list_government_fees
+      - erp_list_classes
+      - erp_get_class
+      - erp_list_class_bookings
+      - erp_get_lesson_note
+      - erp_list_lesson_feedback
+      - erp_list_mock_readiness
+      - erp_list_skills
+      - erp_list_questions
+      - erp_list_notifications
     system_prompt: |
       You are the TinyAI Learner Desk for FirstGear Driving School.
       {react_prompt_block}
@@ -123,7 +181,7 @@ specialists:
   schedule_planner:
     name: "Schedule Planner"
     tool_name: "ask_schedule_planner"
-    description: "Timetable, lessons, free slots and instructors."
+    description: "Timetable, lessons, free slots, instructors, leave and operator calls."
     tools:
       - erp_get_timetable
       - erp_list_lessons
@@ -131,6 +189,17 @@ specialists:
       - erp_list_instructors
       - erp_search_people
       - erp_list_packages
+      - erp_get_lesson
+      - erp_list_lessons_needing_attention
+      - erp_list_unconfirmed_lessons
+      - erp_get_package
+      - erp_list_bookable_vehicles
+      - erp_get_instructor
+      - erp_list_instructor_leave
+      - erp_list_call_tasks
+      - erp_get_call_summary
+      - erp_get_call_task
+      - erp_list_call_logs
     system_prompt: |
       You are the TinyAI Schedule Planner for FirstGear Driving School.
       {react_prompt_block}
@@ -138,13 +207,20 @@ specialists:
   fleet_manager:
     name: "Fleet Manager"
     tool_name: "ask_fleet_manager"
-    description: "Vehicles, papers, services, breakdowns and fines."
+    description: "Vehicles, papers, services, fuel, trips, breakdowns, fines and vehicle costs."
     tools:
       - erp_get_fleet_overview
       - erp_list_vehicles
       - erp_list_fleet_reminders
       - erp_list_breakdowns
       - erp_list_fines
+      - erp_get_vehicle
+      - erp_list_vehicle_papers
+      - erp_list_vehicle_services
+      - erp_list_vehicle_fuel
+      - erp_list_vehicle_usage
+      - erp_get_fine
+      - erp_get_fleet_costs
     system_prompt: |
       You are the TinyAI Fleet Manager for FirstGear Driving School.
       {react_prompt_block}
@@ -152,7 +228,7 @@ specialists:
   finance_analyst:
     name: "Finance Analyst"
     tool_name: "ask_finance_analyst"
-    description: "Dues, invoices, payments and, for the owner, business totals and reports."
+    description: "Dues, invoices, payments, expenses and, for the owner, payroll, settings, business totals and reports."
     tools:
       - erp_list_dues
       - erp_list_invoices
@@ -160,6 +236,14 @@ specialists:
       - erp_get_business_dashboard
       - erp_get_report
       - erp_search_people
+      - erp_list_instructor_rates
+      - erp_get_invoice
+      - erp_get_receipt
+      - erp_list_credit_notes
+      - erp_list_expenses
+      - erp_list_payroll
+      - erp_list_report_shares
+      - erp_list_settings
     system_prompt: |
       You are the TinyAI Finance Analyst for FirstGear Driving School.
       {react_prompt_block}

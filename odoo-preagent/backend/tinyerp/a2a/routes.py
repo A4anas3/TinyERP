@@ -127,6 +127,15 @@ def _extract_prompt_text(body: Dict[str, Any]) -> str:
 
 # First match wins. Anything else must name a skill explicitly.
 _PROMPT_SKILLS = (
+    (("payroll", "salary", "salaries"), "erp_list_payroll"),
+    (("expense",), "erp_list_expenses"),
+    (("notification",), "erp_list_notifications"),
+    (("call list", "call task", "call queue", "operator call"), "erp_list_call_tasks"),
+    (("call log", "call history"), "erp_list_call_logs"),
+    (("unconfirmed",), "erp_list_unconfirmed_lessons"),
+    (("feedback",), "erp_list_lesson_feedback"),
+    (("mock test", "mock readiness"), "erp_list_mock_readiness"),
+    (("enrolment", "enrollment"), "erp_list_enrolments"),
     (("dues", "owe", "overdue", "outstanding"), "erp_list_dues"),
     (("invoice", "bill"), "erp_list_invoices"),
     (("payment",), "erp_list_payments"),

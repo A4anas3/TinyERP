@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,7 @@ from security.jwt_auth import get_current_user_payload
 from tinyerp.core.auth_context import caller_auth_context
 from tinyerp.erp import client as erp_client
 from tinyerp.erp.store import load_erp_tools_config
+from tinyerp.strands.agents import actions as actions_module
 from tinyerp.strands.agents import orchestrator
 from tinyerp.strands.agents.actions import RunActions
 from tinyerp.strands.config.settings import get_strands_settings
@@ -34,7 +36,65 @@ OWNER = {"sub": "u-owner", "email": "owner@example.test", "roles": ["OWNER"]}
 STAFF = {"sub": "u-staff", "email": "staff@example.test", "roles": ["STAFF"]}
 LEARNER = {"sub": "u-learner", "email": "learner@example.test", "roles": ["LEARNER"]}
 LEARNER_ID = "4f9022cd-751f-41c4-a967-67a3ebc4dec8"
-OWNER_ONLY = {"erp_get_business_dashboard", "erp_get_report"}
+OWNER_ONLY = {
+    "erp_get_business_dashboard", "erp_get_report", "erp_get_fleet_costs", "erp_list_payroll",
+    "erp_list_instructor_rates", "erp_list_report_shares", "erp_list_settings",
+}
+
+# New tools: arguments -> ERP path and query. "ID" stands for a record UUID.
+ENDPOINTS = [
+    ("erp_get_enquiry", {"enquiry_id": "ID"}, "/enquiries/ID", {}),
+    ("erp_list_enrolments", {"status": "AWAITING_SIGNATURE", "learner_id": "ID"}, "/enrolments",
+     {"status": "AWAITING_SIGNATURE", "learnerId": "ID", "page": "0", "size": "20"}),
+    ("erp_get_enrolment", {"enrolment_id": "ID"}, "/enrolments/ID", {}),
+    ("erp_list_learner_documents", {"learner_id": "ID"}, "/learners/ID/documents", {}),
+    ("erp_list_scheduling_requests", {"learner_id": "ID"}, "/learners/ID/scheduling-requests", {}),
+    ("erp_get_licence_case", {"licence_case_id": "ID"}, "/licence-cases/ID", {}),
+    ("erp_list_government_fees", {"licence_case_id": "ID"}, "/licence-cases/ID/government-fees", {}),
+    ("erp_get_lesson", {"lesson_id": "ID"}, "/lessons/ID", {}),
+    ("erp_list_lessons_needing_attention", {}, "/lessons/needs-attention", {}),
+    ("erp_list_unconfirmed_lessons", {"day": "2026-12-28"}, "/lessons/unconfirmed", {"date": "2026-12-28"}),
+    ("erp_get_package", {"package_id": "ID"}, "/packages/ID", {}),
+    ("erp_list_bookable_vehicles", {"vehicle_type": "CAR"}, "/bookable-vehicles", {"type": "CAR"}),
+    ("erp_get_instructor", {"instructor_id": "ID"}, "/instructors/ID", {}),
+    ("erp_list_instructor_leave", {"instructor_id": "ID"}, "/instructors/ID/leave", {}),
+    ("erp_list_instructor_rates", {"instructor_id": "ID"}, "/instructors/ID/rates", {}),
+    ("erp_list_classes", {"session_type": "THEORY", "from_date": "2026-12-28", "to_date": "2026-12-28"}, "/classes",
+     {"sessionType": "THEORY", "from": "2026-12-27T18:30:00Z", "to": "2026-12-28T18:29:59Z", "page": "0", "size": "20"}),
+    ("erp_get_class", {"class_id": "ID"}, "/classes/ID", {}),
+    ("erp_list_class_bookings", {"class_id": "ID"}, "/classes/ID/bookings", {"page": "0", "size": "20"}),
+    ("erp_get_lesson_note", {"lesson_id": "ID"}, "/lessons/ID/note", {}),
+    ("erp_list_lesson_feedback", {"max_rating": 2}, "/lesson-feedback", {"maxRating": "2", "page": "0", "size": "20"}),
+    ("erp_list_mock_readiness", {"ready": False}, "/mock-readiness", {"ready": "false", "page": "0", "size": "20"}),
+    ("erp_list_skills", {"active": True}, "/skills", {"active": "true", "page": "0", "size": "20"}),
+    ("erp_list_questions", {"topic": "SAFETY"}, "/questions", {"topic": "SAFETY", "page": "0", "size": "20"}),
+    ("erp_list_call_tasks", {"task_type": "MANUAL"}, "/call-tasks",
+     {"view": "DUE", "type": "MANUAL", "page": "0", "size": "20"}),
+    ("erp_get_call_summary", {}, "/call-tasks/summary", {}),
+    ("erp_get_call_task", {"call_task_id": "ID"}, "/call-tasks/ID", {}),
+    ("erp_list_call_logs", {"from_date": "2026-12-28", "lesson_id": "ID"}, "/call-logs",
+     {"from": "2026-12-27T18:30:00Z", "lessonId": "ID", "page": "0", "size": "20"}),
+    ("erp_get_vehicle", {"vehicle_id": "ID"}, "/vehicles/ID", {}),
+    ("erp_list_vehicle_papers", {"vehicle_id": "ID", "current_only": True}, "/vehicles/ID/documents",
+     {"currentOnly": "true", "page": "0", "size": "20"}),
+    ("erp_list_vehicle_services", {"vehicle_id": "ID", "service_type": "REPAIR"}, "/vehicles/ID/services",
+     {"serviceType": "REPAIR", "page": "0", "size": "20"}),
+    ("erp_list_vehicle_fuel", {"vehicle_id": "ID", "to_date": "2026-12-28"}, "/vehicles/ID/fuel",
+     {"to": "2026-12-28T18:29:59Z", "page": "0", "size": "20"}),
+    ("erp_list_vehicle_usage", {"vehicle_id": "ID", "purpose": "TEST_DAY"}, "/vehicles/ID/usage",
+     {"purpose": "TEST_DAY", "page": "0", "size": "20"}),
+    ("erp_get_fine", {"fine_id": "ID"}, "/fines/ID", {}),
+    ("erp_get_fleet_costs", {"month": "2026-12"}, "/fleet/costs", {"month": "2026-12"}),
+    ("erp_get_invoice", {"invoice_id": "ID"}, "/invoices/ID", {}),
+    ("erp_get_receipt", {"payment_id": "ID"}, "/payments/ID/receipt", {"format": "json"}),
+    ("erp_list_credit_notes", {"learner_id": "ID"}, "/accounts/ID/credit-notes", {}),
+    ("erp_list_expenses", {"category": "FUEL", "from_date": "2026-12-01"}, "/expenses",
+     {"category": "FUEL", "from": "2026-12-01", "page": "0", "size": "20"}),
+    ("erp_list_payroll", {"month": "2026-12"}, "/payroll", {"month": "2026-12"}),
+    ("erp_list_report_shares", {}, "/report-shares", {"page": "0", "size": "20"}),
+    ("erp_list_notifications", {"unread_only": True}, "/notifications", {"unreadOnly": "true", "page": "0", "size": "20"}),
+    ("erp_list_settings", {}, "/settings", {}),
+]
 
 
 @pytest.fixture
@@ -68,6 +128,10 @@ def test_registry_agents_and_code_agree_and_are_read_only():
     assert set(config) == set(ERP_TOOLS)
     assert all(meta["read_only"] for meta in config.values())
     assert {name for name, meta in config.items() if meta["roles"] == ["owner"]} == OWNER_ONLY
+    assert {name: meta["description"] for name, meta in config.items()} == {
+        name: fn.tool_spec["description"] for name, fn in ERP_TOOLS.items()
+    }
+    assert set(actions_module._TOOLS) == set(ERP_TOOLS)
     settings = get_strands_settings()
     used = set(settings.orchestrator.tools)
     for spec in settings.specialists.values():
@@ -94,6 +158,37 @@ async def test_tool_forwards_the_callers_token_and_filters(erp):
     assert dict(request.url.params) == {
         "fromDate": "2026-12-26", "learnerId": LEARNER_ID, "page": "0", "size": "50",
     }
+
+
+def _with_id(values):
+    return {key: LEARNER_ID if value == "ID" else value for key, value in values.items()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, kwargs, path, query", ENDPOINTS, ids=[row[0] for row in ENDPOINTS])
+async def test_new_tools_call_the_right_endpoint_for_the_right_roles(erp, name, kwargs, path, query):
+    assert "data" in await call(name, claims=OWNER, **_with_id(kwargs))
+    request = erp["requests"][0]
+    assert request.method == "GET" and request.headers["authorization"] == "Bearer user-jwt"
+    assert request.url.path == "/api/v1" + path.replace("ID", LEARNER_ID)
+    assert dict(request.url.params) == _with_id(query)
+
+    assert ("data" in await call(name, claims=STAFF, **_with_id(kwargs))) is (name not in OWNER_ONLY)
+    assert "error" in await call(name, claims=LEARNER, **_with_id(kwargs))
+    assert len(erp["requests"]) == (1 if name in OWNER_ONLY else 2)
+
+    erp["status"] = 404
+    assert (await call(name, claims=OWNER, **_with_id(kwargs)))["status_code"] == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, kwargs", [
+    (row[0], {**_with_id(row[1]), arg: "../../payroll"})
+    for row in ENDPOINTS for arg, value in row[1].items() if value == "ID"
+])
+async def test_every_id_argument_must_be_a_uuid(erp, name, kwargs):
+    assert (await call(name, claims=OWNER, **kwargs))["status_code"] == 400
+    assert erp["requests"] == []
 
 
 @pytest.mark.asyncio
@@ -123,6 +218,7 @@ async def test_unauthenticated_call_never_reaches_erp(erp):
     ("erp_get_timetable", {"day": "tomorrow"}),
     ("erp_find_free_slots", {"from_date": "2026-12-26", "to_date": "2026-12-27"}),
     ("erp_search_people", {"query": " a "}),
+    ("erp_list_classes", {"from_date": "28-12-2026"}),
 ])
 async def test_bad_arguments_are_rejected_before_the_call(erp, name, kwargs):
     assert (await call(name, **kwargs))["status_code"] == 400
@@ -322,6 +418,40 @@ def test_rto_tests_offer_car_and_learner_and_unnamed_rows_are_left_out():
     assert len(built["rows"]) == 1
     assert actions.build("Nothing urgent")["rows"] == []
     assert RunActions().build("Hello") == {"rows": [], "more_rows": 0, "links": []}
+
+
+def collected(tool, args, data):
+    actions = RunActions()
+    actions.add(tool, args, {"content": [{"text": json.dumps({"source": "tinyerp", "data": data})}]})
+    return actions
+
+
+def test_single_records_and_call_tasks_get_buttons():
+    task = {"id": LEARNER_ID, "contactName": "Meera", "contactPhone": "98", "reasonText": "Confirm lesson"}
+    row = collected("erp_get_call_task", {"call_task_id": LEARNER_ID}, task).build("Call Meera")["rows"][0]
+    assert [a["type"] for a in row["actions"]] == ["call", "whatsapp", "navigate"]
+    wrong = collected("erp_list_call_tasks", {}, {"items": [{**task, "wrongNumber": True}]}).build("Meera")["rows"][0]
+    assert [a["type"] for a in wrong["actions"]] == ["navigate"]
+
+    invoice = {"id": LEARNER_ID, "learnerId": LEARNER_ID, "learnerName": "Ravi", "invoiceNo": "INV-7"}
+    row = collected("erp_get_invoice", {"invoice_id": LEARNER_ID}, invoice).build("Ravi owes")["rows"][0]
+    assert row["actions"][0]["path"] == f"/staff/billing?tab=invoices&invoiceId={LEARNER_ID}"
+
+
+def test_vehicle_codes_match_exactly_and_links_only_use_real_ids():
+    cars = [{"id": LEARNER_ID, "code": "CAR-1"}, {"id": "11111111-1111-4111-8111-111111111111", "code": "CAR-12"}]
+    actions = collected("erp_list_vehicles", {}, {"items": cars})
+    assert [row["title"] for row in actions.build("CAR-12 needs insurance")["rows"]] == ["CAR-12"]
+    papers = collected("erp_list_vehicle_papers", {"vehicle_id": LEARNER_ID}, {"items": []})
+    assert papers.build("")["links"][0]["path"] == f"/staff/vehicles/{LEARNER_ID}?tab=papers"
+    assert collected("erp_list_vehicle_papers", {"vehicle_id": "../x"}, {"items": []}).build("")["links"] == []
+
+
+@pytest.mark.parametrize("tool", sorted(ERP_TOOLS))
+def test_every_tool_link_opens_an_app_page(tool):
+    ids = {name: LEARNER_ID for name in ERP_TOOLS[tool].tool_spec["inputSchema"]["json"]["properties"]}
+    for link in collected(tool, ids, {}).links.values():
+        assert re.fullmatch(r"/(staff|owner)/[\w\-/]*(\?[^#]*)?", link["path"])
 
 
 # ── A2A and health ───────────────────────────────────────────────────────────

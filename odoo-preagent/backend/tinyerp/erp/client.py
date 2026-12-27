@@ -32,9 +32,12 @@ _PRIVATE_KEYS = frozenset({
     "parentName", "parentPhone", "parentEmail",
     "llNumber", "dlNumber", "llApplicationNo", "bookingRef", "referenceNo",
     "photoDownloadUrl", "photoUrl", "photoUrlExpiresAt", "fileUrl", "fileUrlExpiresAt",
+    "formPdfDownloadUrl", "downloadUrlExpiresAt", "receiptUrl", "receiptUrlExpiresAt", "billUrl", "billUrlExpiresAt",
+    "billPath", "pdfPath", "learnerAddress", "idLastFour", "otherContactName", "otherContactPhone",
+    "chassisNo", "engineNo", "paymentRef",
     "downloadUrl", "filePath", "objectKey", "fileKey", "signatureUrl", "token",
 })
-_NOISE_KEYS = frozenset({"version", "createdAt", "updatedAt"})
+_NOISE_KEYS = frozenset({"version", "createdAt", "updatedAt", "requestKey"})
 
 
 class ErpApiError(Exception):

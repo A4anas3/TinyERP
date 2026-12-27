@@ -94,7 +94,7 @@ tools:
     category: "schedule"
     read_only: true
     roles: ["owner", "staff"]
-    description: "Find free lesson slots between two dates (YYYY-MM-DD). Give learner_id, or vehicle_type when there is no learner."
+    description: "Find free lesson slots between two dates (YYYY-MM-DD, at most 7 days). Give learner_id, or vehicle_type when there is no learner."
 
   erp_list_instructors:
     enabled: true
@@ -171,10 +171,304 @@ tools:
     category: "finance"
     read_only: true
     roles: ["owner"]
-    description: "OWNER only. One detailed report for a date range (YYYY-MM-DD).owner"
+    description: "OWNER only. One detailed report for a date range (YYYY-MM-DD)."
+
+  erp_get_enquiry:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Full record of one enquiry: contact, course interest, trial lesson, notes and every follow-up. Needs enquiry UUID."
+
+  erp_list_enrolments:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List course enrolments with agreed price, discount, signature and status. Use for unsigned forms and sign-ups."
+
+  erp_get_enrolment:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One enrolment: course, lessons, licence help, price, discount, signature and cancellation. Needs enrolment UUID."
+
+  erp_list_learner_documents:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Documents of one learner with verification status and reject reason. Needs learner UUID."
+
+  erp_list_scheduling_requests:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Latest 20 scheduling requests recorded for one learner, with channel and who noted them. Needs learner UUID."
+
+  erp_get_licence_case:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One licence case: stage, missing documents, learner's licence dates, test car and attempts. Needs licence case UUID."
+
+  erp_list_government_fees:
+    enabled: true
+    category: "learners"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Government (RTO) fees paid for one licence case. These are not school income. Needs licence case UUID."
+
+  erp_get_lesson:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One lesson in full: people, vehicle, times, confirmation, calls, start and close details. Needs lesson UUID."
+
+  erp_list_lessons_needing_attention:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Lessons that need staff action now, such as a new instructor or vehicle, with the reason."
+
+  erp_list_unconfirmed_lessons:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Lessons the learner has not confirmed yet, for one day (YYYY-MM-DD, default tomorrow)."
+
+  erp_get_package:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One lesson package: lessons total/used/booked/left, late cancels, no-shows and preferences. Needs package UUID."
+
+  erp_list_bookable_vehicles:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Vehicles that can or cannot be booked on a day (YYYY-MM-DD), with the block reason."
+
+  erp_get_instructor:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One instructor: contact, what they teach, daily limit and weekly shifts. Needs instructor UUID."
+
+  erp_list_instructor_leave:
+    enabled: true
+    category: "schedule"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Leave of one instructor and how many lessons it affects. Needs instructor UUID."
+
+  erp_list_instructor_rates:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Hourly pay rate history of one instructor. Needs instructor UUID."
+
+  erp_list_classes:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List theory, road-sign and simulator classes with teacher, places left and status, by date range (YYYY-MM-DD)."
+
+  erp_get_class:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One theory, road-sign or simulator class: time, room, teacher, capacity and places left. Needs class UUID."
+
+  erp_list_class_bookings:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Learners booked in one class and their attendance. Needs class UUID."
+
+  erp_get_lesson_note:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Instructor note of one lesson: what was practised, skill ratings and next focus. Needs lesson UUID."
+
+  erp_list_lesson_feedback:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Learner feedback on lessons with rating, comment and whether it was handled. max_rating=2 finds unhappy learners."
+
+  erp_list_mock_readiness:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Mock test readiness per learner: last score, passes in a row and tests taken. ready=false finds learners not ready."
+
+  erp_list_skills:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Skills taught and rated in lessons, by vehicle type."
+
+  erp_list_questions:
+    enabled: true
+    category: "training"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Search the mock test question bank by topic, vehicle type or text."
+
+  erp_list_call_tasks:
+    enabled: true
+    category: "calls"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Operator call list, most urgent first: who to call, why, lesson, attempts and last outcome. view=DUE is what to call now, ALL is everything."
+
+  erp_get_call_summary:
+    enabled: true
+    category: "calls"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Counts of operator calls by status and how many are overdue, for one day (YYYY-MM-DD) or all days."
+
+  erp_get_call_task:
+    enabled: true
+    category: "calls"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One call task: reason, lesson, licence warning, earlier calls and other free times to offer. Needs call task UUID."
+
+  erp_list_call_logs:
+    enabled: true
+    category: "calls"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "History of calls made, with outcome and note, by date range (YYYY-MM-DD), caller email or lesson UUID."
+
+  erp_get_vehicle:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One vehicle: status, odometer, insurance/PUC/fitness expiry, next service and why it is blocked. Needs vehicle UUID."
+
+  erp_list_vehicle_papers:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Papers of one vehicle (insurance, PUC, fitness, permit) with issue, expiry and cost. Needs vehicle UUID."
+
+  erp_list_vehicle_services:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Services and repairs of one vehicle with garage, work done and cost. Needs vehicle UUID."
+
+  erp_list_vehicle_fuel:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Fuel fills of one vehicle with quantity, amount and km since the last fill, by date range (YYYY-MM-DD). Needs vehicle UUID."
+
+  erp_list_vehicle_usage:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Trips of one vehicle: who drove, for which lesson and km, by date range (YYYY-MM-DD). Needs vehicle UUID."
+
+  erp_get_fine:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One traffic fine: offence, amount, due date, who was driving and nearby trips. Needs fine UUID."
+
+  erp_get_fleet_costs:
+    enabled: true
+    category: "fleet"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Cost of every vehicle for one month (YYYY-MM, default this month): fuel, service, papers, fines, km run and downtime."
+
+  erp_get_invoice:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "One invoice: fee lines, GST, government fees, paid, due and instalment dates. Needs invoice UUID."
+
+  erp_get_receipt:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Receipt of one payment or refund, with what is still due on the invoice. Needs payment UUID."
+
+  erp_list_credit_notes:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "Credit notes issued to one learner. Needs learner UUID."
+
+  erp_list_expenses:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "List school expenses by category, vehicle or date range (YYYY-MM-DD). Salary rows are shown to the owner only."
+
+  erp_list_payroll:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Instructor payroll for one month (YYYY-MM, default this month): lessons, minutes, gross, adjustments, net and paid status."
+
+  erp_list_report_shares:
+    enabled: true
+    category: "finance"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. Report links shared outside the school: period, expiry, views and whether revoked."
+
+  erp_list_notifications:
+    enabled: true
+    category: "system"
+    read_only: true
+    roles: ["owner", "staff"]
+    description: "The signed-in user's own notifications, newest first. unread_only=true shows what is new."
+
+  erp_list_settings:
+    enabled: true
+    category: "system"
+    read_only: true
+    roles: ["owner"]
+    description: "OWNER only. School rules and settings: opening hours, cancellation window, GST rate, booking limits and test rules."
 
 a2a:
   agent_name: "TinyAI"
-  description: "Read-only TinyERP assistant for a driving school: learners, schedule, fleet and finance."
+  description: "Read-only TinyERP assistant for a driving school: enquiries, learners, licences, schedule, training, calls, fleet, finance and reports."
   protocol_version: "0.2.1"
   supported_modes: ["text", "json"]
