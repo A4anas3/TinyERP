@@ -1,8 +1,33 @@
+import { Columns3 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { Field, Select, Textarea } from '@/components/ui/field';
 import { enumLabel, statusTone } from '../utils';
+
+export function DetailToggle({ expanded, onChange }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" className="text-primary" onClick={() => onChange(!expanded)}>
+      <Columns3 aria-hidden="true" />{expanded ? 'Show less' : 'Show details'}
+    </Button>
+  );
+}
+
+export function ListSummary({ title, subtitle, status, children }) {
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="wrap-anywhere text-sm font-semibold">{title}</p>
+          <p className="wrap-anywhere text-muted-foreground">{subtitle}</p>
+        </div>
+        <StatusBadge status={status} />
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-muted-foreground">{children}</div>
+    </div>
+  );
+}
 
 export function StatusBadge({ status, label }) {
   if (!status) return <span className="text-slate-500">—</span>;

@@ -22,7 +22,7 @@ export function StatusPipeline({
     >
       {stages.map((stage, idx) => {
         const isCurrent = stage.key === currentStage;
-        const isCompleted = currentIndex >= 0 && idx < currentIndex && stage.tone !== 'danger';
+        const isCompleted = !isCurrent && (stage.completed ?? (currentIndex >= 0 && idx < currentIndex && stage.tone !== 'danger'));
         const clickable = Boolean(onSelectStage) && !isCurrent;
 
         const baseClasses = cn(

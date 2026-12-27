@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, RefreshCw, ShieldAlert, UserPlus, X } from 'lucide-react';
+import { Check, Clock3, Ellipsis, RefreshCw, Trash2, UserPlus, UserRoundCheck, UserRoundMinus, X } from 'lucide-react';
 import { DataTable } from '@/components/erp/DataTable';
+import { SearchBar } from '@/components/erp/SearchBar';
 import { ErrorState } from '@/components/erp/States';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
-import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
+import { ConfirmDialog, Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/context/ToastContext';
-import { AppError } from '@/types/api';
+import { useAuth } from '@/context/AuthContext';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { ownerApi } from '../api';
-import { useDebounce } from '../hooks/useDebounce';
 
 const SCHOOL_ROLES = ['OWNER', 'STAFF', 'INSTRUCTOR', 'LEARNER', 'PARENT'];
 const ASSIGNABLE_ROLES = [...SCHOOL_ROLES, 'USER', 'ADMIN'];
@@ -50,7 +53,7 @@ function AddUser({ onCreated }) {
 
   return (
     <>
-      <Button size="sm" onClick={() => { setError(''); setOpen(true); }}>
+      <Button size="sm" className="max-sm:order-4 max-sm:px-2 sm:min-h-9 max-[360px]:[&_svg]:hidden" onClick={() => { setError(''); setOpen(true); }}>
         <UserPlus className="h-4 w-4" /> Add User
       </Button>
       <Dialog open={open} onOpenChange={(next) => { if (!saving) setOpen(next); }}>
@@ -90,9 +93,9 @@ function roleBadgeTone(role) {
   switch (role) {
     case 'OWNER':
     case 'ADMIN':
-      return 'danger';
+      return 'primary';
     case 'STAFF':
-      return 'warning';
+      return 'neutral';
     case 'INSTRUCTOR':
       return 'info';
     case 'LEARNER':
@@ -103,302 +106,335 @@ function roleBadgeTone(role) {
   }
 }
 
+function UserIdentity({ user, self }) {
+  const name = user.fullName || user.email;
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('');
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 py-1">
+      <span aria-hidden="true" className="flex size-9 shrink-0 @min-[44rem]/list:@max-[58rem]/list:hidden items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-800 uppercase">
+        {initials}
+      </span>
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <p className="font-semibold">{user.fullName || 'Unnamed user'}{self && <span className="text-xs font-normal text-muted-foreground"> (you)</span>}</p>
+        <p className="text-xs text-muted-foreground">{user.email}</p>
+      </div>
+    </div>
+  );
+}
+
+function AssignRole({ user, onAssign, disabled }) {
+  const [selection, setSelection] = useState('');
+  const available = ASSIGNABLE_ROLES.filter((role) => !user.roles.includes(role));
+  if (!available.length) return <span className="text-xs text-muted-foreground">All roles assigned</span>;
+  const chosen = available.includes(selection) ? selection : '';
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <Select
+        aria-label={`Role to assign for ${user.email}`}
+        value={chosen}
+        onChange={(event) => setSelection(event.target.value)}
+        disabled={disabled}
+        className="min-w-0 flex-1 px-2 sm:min-h-8 sm:text-xs"
+      >
+        <option value="" disabled>Select role</option>
+        {available.map((role) => <option key={role}>{role}</option>)}
+      </Select>
+      <Button
+        size="sm"
+        variant={chosen ? 'primary' : 'outline'}
+        aria-label="Assign Role"
+        disabled={disabled || !chosen}
+        onClick={() => onAssign(chosen)}
+      >
+        <span>Assign <span className="@min-[44rem]/list:@max-[58rem]/list:sr-only">Role</span></span>
+      </Button>
+    </div>
+  );
+}
+
+function AccountMenu({ user, onAction, disabled }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" disabled={disabled} aria-label={`Account actions for ${user.email}`}>
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => onAction('status')}>
+          {user.enabled ? <UserRoundMinus /> : <UserRoundCheck />}
+          {user.enabled ? 'Deactivate user' : 'Activate user'}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem destructive onSelect={() => onAction('delete')}>
+          <Trash2 /> Remove user
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const userListKey = ['owner', 'auth-users'];
+
 export function UserRoleManager() {
   const qc = useQueryClient();
+  const { user: signedIn } = useAuth();
   const { pushToast } = useToast();
   const [page, setPage] = useState(0);
-  const [size] = useState(20);
+  const [size, setSize] = useState(20);
   const [search, setSearch] = useState('');
   const [pendingOnly, setPendingOnly] = useState(false);
-  const [selectedRoles, setSelectedRoles] = useState({});
-  const debSearch = useDebounce(search, 300);
+  const [status, setStatus] = useState('');
+  const [confirmation, setConfirmation] = useState(null);
 
+  const params = {
+    page,
+    size,
+    q: search.trim() || undefined,
+    pendingRole: pendingOnly || undefined,
+    enabled: status === '' ? undefined : status === 'active',
+  };
   const usersQuery = useQuery({
-    queryKey: ['owner', 'auth-users', { page, size, pendingRole: pendingOnly, q: debSearch }],
-    queryFn: ({ signal }) =>
-      ownerApi.listAuthUsers(
-        {
-          page,
-          size,
-          pendingRole: pendingOnly || undefined,
-          q: debSearch.trim() || undefined,
-        },
-        signal,
-      ),
-    retry: (failureCount, err) => {
-      if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
-        return false;
-      }
-      return failureCount < 1;
-    },
+    queryKey: [...userListKey, params],
+    queryFn: ({ signal }) => ownerApi.listAuthUsers(params, signal),
+    retry: (count, error) => ![401, 403].includes(error.status) && count < 1,
     placeholderData: (prev) => prev,
   });
 
-  const verifyMut = useMutation({
-    mutationFn: (userId) => ownerApi.verifyAuthUserEmail(userId),
-    onSuccess: (updated) => {
-      pushToast({
-        title: 'Email verified',
-        description: `${updated.email} can now sign in.`,
-        tone: 'success',
-      });
-      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+  const result = usersQuery.data;
+  const totalItems = result?.totalElements ?? result?.totalItems ?? 0;
+  const totalPages = result?.totalPages ?? Math.ceil(totalItems / size);
+  // A role or status change can remove the last row on a filtered page.
+  if (usersQuery.isSuccess && !usersQuery.isPlaceholderData && page > 0 && page >= totalPages) {
+    setPage(Math.max(0, totalPages - 1));
+  }
+
+  const update = useMutation({
+    mutationFn: (action) => action.run(),
+    onSuccess: (_, action) => {
+      setConfirmation(null);
+      pushToast({ title: action.success, description: action.user.email, tone: 'success' });
+      return qc.invalidateQueries({ queryKey: userListKey });
     },
-    onError: (err) => {
-      const msg = err instanceof AppError ? err.message : 'Failed to verify email.';
-      pushToast({ title: 'Could not verify email', description: msg, tone: 'error' });
+    onError: (error) => {
+      pushToast({ title: 'Could not update user', description: error.message, tone: 'error' });
     },
   });
 
-  const grantMut = useMutation({
-    mutationFn: ({ userId, role }) => ownerApi.grantAuthUserRole(userId, role),
-    onSuccess: (updated, vars) => {
-      pushToast({
-        title: `Assigned ${vars.role}`,
-        description: `${updated.email} now has roles: ${updated.roles.join(', ')}`,
-        tone: 'success',
+  function confirmAccountChange(user, action) {
+    if (action === 'delete') {
+      setConfirmation({
+        user,
+        label: 'Remove user',
+        consequences: 'This permanently deletes the login and its roles. To block sign-in temporarily, deactivate the user instead.',
+        run: () => ownerApi.deleteAuthUser(user.id),
+        success: 'User removed',
       });
-      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
-    },
-    onError: (err, vars) => {
-      const msg = err instanceof AppError ? err.message : `Failed to assign ${vars.role}.`;
-      pushToast({ title: 'Could not assign role', description: msg, tone: 'error' });
-    },
-  });
-
-  const revokeMut = useMutation({
-    mutationFn: ({ userId, role }) => ownerApi.revokeAuthUserRole(userId, role),
-    onSuccess: (updated, vars) => {
-      pushToast({
-        title: `Removed ${vars.role}`,
-        description: `${updated.email} now has roles: ${updated.roles.join(', ') || 'none'}`,
-        tone: 'success',
+    } else {
+      setConfirmation({
+        user,
+        label: user.enabled ? 'Deactivate user' : 'Activate user',
+        consequences: user.enabled
+          ? 'This blocks new sign-ins and session renewals. You can reactivate the account later.'
+          : 'This restores login access with the existing roles. Email verification still applies.',
+        tone: user.enabled ? 'warning' : 'primary',
+        run: () => ownerApi.setAuthUserEnabled(user.id, !user.enabled),
+        success: user.enabled ? 'User deactivated' : 'User activated',
       });
-      void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
-    },
-    onError: (err, vars) => {
-      const msg = err instanceof AppError ? err.message : `Failed to remove ${vars.role}.`;
-      pushToast({ title: 'Could not remove role', description: msg, tone: 'error' });
-    },
-  });
+    }
+  }
 
-  const isAuthAdminDenied =
-    usersQuery.isError &&
-    usersQuery.error instanceof AppError &&
-    (usersQuery.error.status === 401 || usersQuery.error.status === 403);
-
-  const columns = [
-    {
-      key: 'user',
-      header: 'User',
-      render: (u) => (
-        <div className="min-w-0">
-          <p className="truncate font-semibold text-black">{u.fullName || 'Unnamed user'}</p>
-          <p className="truncate text-xs text-slate-600">{u.email}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (u) => {
-        const hasSchoolRole = (u.roles ?? []).some((role) => SCHOOL_ROLES.includes(role));
-        return (
-          <div className="flex flex-wrap items-center gap-1">
-            {u.enabled ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Disabled</Badge>}
-            {!hasSchoolRole && <Badge tone="warning">Needs role</Badge>}
-            {!u.emailVerified && (
-              <>
-                <Badge tone="warning">Unverified</Badge>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="h-6 px-2 text-[11px]"
-                  disabled={verifyMut.isPending}
-                  onClick={() => verifyMut.mutate(u.id)}
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  Verify email
-                </Button>
-              </>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'roles',
-      header: 'Assigned Roles',
-      render: (u) => (
-        <div className="flex flex-wrap gap-1">
-          {(u.roles ?? []).length === 0 ? (
-            <span className="text-xs text-slate-500">None</span>
-          ) : (
-            u.roles.map((role) => (
-              <span key={role} className="inline-flex items-center gap-1">
-                <Badge tone={roleBadgeTone(role)}>{role}</Badge>
-                <button
-                  type="button"
-                  aria-label={`Remove ${role} from ${u.email}`}
-                  disabled={revokeMut.isPending}
-                  onClick={() => revokeMut.mutate({ userId: u.id, role })}
-                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200 hover:text-black disabled:opacity-50"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))
-          )}
-        </div>
-      ),
-    },
-    {
-      key: 'assign',
-      header: 'Assign Role',
-      render: (u) => {
-        const chosen = selectedRoles[u.id] ?? 'STAFF';
-        const alreadyHas = (u.roles ?? []).includes(chosen);
-        return (
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label={`Role to assign for ${u.email}`}
-              value={chosen}
-              onChange={(e) => setSelectedRoles((prev) => ({ ...prev, [u.id]: e.target.value }))}
-              className="h-8 w-36 text-xs"
-            >
-              {ASSIGNABLE_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </Select>
-            <Button
+  const busy = update.isPending || usersQuery.isPlaceholderData;
+  const isSelf = (user) => user.id === signedIn.authUserId;
+  const identity = (user) => <UserIdentity user={user} self={isSelf(user)} />;
+  const accountStatus = (user) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge tone={user.enabled ? 'success' : 'neutral'} className="border-transparent">
+        <span className="size-1.5 rounded-full bg-current" />
+        {user.enabled ? 'Active' : 'Inactive'}
+      </Badge>
+      {!user.emailVerified && (
+        <Button
+          size="sm"
+          variant="link"
+          className="text-amber-800 underline sm:min-h-6"
+          disabled={busy}
+          title="Email unverified"
+          onClick={() => update.mutate({
+            user, run: () => ownerApi.verifyAuthUserEmail(user.id), success: 'Email verified',
+          })}
+        >
+          Verify email
+        </Button>
+      )}
+    </div>
+  );
+  const roles = (user) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!user.roles.some((role) => SCHOOL_ROLES.includes(role)) && <Badge tone="warning">Needs role</Badge>}
+      {user.roles.map((role) => (
+        <Badge key={role} tone={roleBadgeTone(role)} className="gap-0 border-transparent py-0 pr-1">
+          {role}
+          {isSelf(user) && role === 'ADMIN' ? <span className="w-1" /> : (
+            <button
               type="button"
-              size="sm"
-              variant="primary"
-              disabled={grantMut.isPending || alreadyHas}
-              onClick={() => grantMut.mutate({ userId: u.id, role: chosen })}
+              aria-label={`Remove ${role} from ${user.email}`}
+              className="ml-0.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-black/10 focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50 sm:size-6"
+              disabled={busy}
+              onClick={() => setConfirmation({
+                user, label: `Remove ${role}`,
+                consequences: 'The user will lose the access granted by this role.',
+                run: () => ownerApi.revokeAuthUserRole(user.id, role),
+                success: `Removed ${role}`,
+              })}
             >
-              <UserPlus className="h-3.5 w-3.5" />
-              Assign Role
-            </Button>
-          </div>
-        );
-      },
-    },
+              <X className="size-3.5" />
+            </button>
+          )}
+        </Badge>
+      ))}
+    </div>
+  );
+  const actions = (user) => (
+    <div className="flex items-center gap-1">
+      <AssignRole
+        user={user}
+        disabled={busy}
+        onAssign={(role) => update.mutate({
+          user, run: () => ownerApi.grantAuthUserRole(user.id, role), success: `Assigned ${role}`,
+        })}
+      />
+      <AccountMenu user={user} disabled={busy || isSelf(user)} onAction={(action) => confirmAccountChange(user, action)} />
+    </div>
+  );
+  const columns = [
+    { key: 'user', header: 'User', className: 'w-[28%]', render: identity },
+    { key: 'status', header: 'Status', className: 'w-[16%] @max-[58rem]/list:w-24', render: accountStatus },
+    { key: 'roles', header: 'Assigned roles', render: roles },
+    { key: 'actions', header: 'Actions', className: 'w-72 @max-[58rem]/list:w-60', render: actions },
   ];
 
-  const pageInfo = usersQuery.data
-    ? {
-        items: usersQuery.data.items ?? [],
-        page: usersQuery.data.page ?? 0,
-        size: usersQuery.data.size ?? size,
-        totalItems: usersQuery.data.totalElements ?? usersQuery.data.totalItems ?? 0,
-        totalPages: usersQuery.data.totalPages ?? 0,
-      }
-    : undefined;
+  function resetFilters() {
+    setPendingOnly(false);
+    setStatus('');
+    setSearch('');
+    setPage(0);
+  }
 
+  const denied = usersQuery.isError && [401, 403].includes(usersQuery.error.status);
+  const filtered = Boolean(params.q || pendingOnly || status);
   return (
-    <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-bold text-black">Users and roles</h2>
-          <p className="text-xs text-slate-600">
-            Grant or revoke school roles (<code>OWNER</code>, <code>STAFF</code>, <code>INSTRUCTOR</code>,{' '}
-            <code>LEARNER</code>, <code>PARENT</code>) and auth roles (<code>USER</code>, <code>ADMIN</code>).
-            Users waiting on a role can click <strong>Recheck access</strong> right after assignment.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+    <section aria-label="User accounts">
+      <div className="flex flex-wrap items-center gap-2 p-3 max-sm:gap-1.5 max-sm:p-2">
+        {!denied && (
+          <>
+            <SearchBar
+              value={search}
+              onChange={(q) => { setSearch(q); setPage(0); }}
+              aria-label="Search users by name or email"
+              placeholder="Search by name or email"
+              className="basis-[calc(100%-3.5rem)] sm:basis-44 sm:max-w-sm"
+            />
+            <Select
+              value={status}
+              aria-label="Account status"
+              onChange={(event) => { setStatus(event.target.value); setPage(0); }}
+              className="w-auto px-2 sm:text-xs max-sm:order-2 max-sm:flex-1 max-sm:px-1"
+            >
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </Select>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Pending school role"
+              aria-pressed={pendingOnly}
+              className="max-sm:order-3 max-sm:flex-1 max-sm:px-2 max-[360px]:[&_svg]:hidden sm:min-h-9 aria-pressed:border-amber-300 aria-pressed:bg-amber-50 aria-pressed:text-amber-950"
+              onClick={() => { setPendingOnly(!pendingOnly); setPage(0); }}
+            >
+              {pendingOnly ? <Check /> : <Clock3 />} <span>Pending<span className="max-sm:sr-only"> school role</span></span>
+            </Button>
+          </>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ml-auto text-muted-foreground max-sm:order-1"
+          aria-label="Refresh"
+          title="Refresh"
+          disabled={usersQuery.isFetching}
+          onClick={() => void usersQuery.refetch()}
+        >
+          <RefreshCw className={usersQuery.isFetching ? 'animate-spin' : ''} />
+        </Button>
         {usersQuery.isSuccess && (
           <AddUser onCreated={(user) => {
             pushToast({ title: 'User created', description: user.email, tone: 'success' });
-            setPendingOnly(false);
-            setSearch('');
-            setPage(Math.floor(pageInfo.totalItems / size));
-            void qc.invalidateQueries({ queryKey: ['owner', 'auth-users'] });
+            resetFilters();
+            // Filtered counts cannot predict the new user's position in the full list.
+            if (filtered) setSearch(user.email);
+            else setPage(Math.floor(totalItems / size));
+            void qc.invalidateQueries({ queryKey: userListKey });
           }} />
         )}
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={() => void usersQuery.refetch()}
-          disabled={usersQuery.isFetching}
-        >
-          <RefreshCw className={usersQuery.isFetching ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-          Refresh
-        </Button>
-        </div>
       </div>
-
-      {!isAuthAdminDenied && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setPendingOnly(false);
-                setPage(0);
-              }}
-              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                !pendingOnly ? 'bg-white text-black shadow-xs' : 'text-slate-600 hover:text-black'
-              }`}
-            >
-              All users
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPendingOnly(true);
-                setPage(0);
-              }}
-              className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                pendingOnly ? 'bg-amber-100 text-amber-950 shadow-xs' : 'text-slate-600 hover:text-black'
-              }`}
-            >
-              Pending school role
-            </button>
-          </div>
-          <Input
-            aria-label="Search users by name or email"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(0);
-            }}
-            placeholder="Search by name or email…"
-            className="h-8 max-w-xs text-xs"
-          />
-        </div>
-      )}
-
-      {isAuthAdminDenied ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
-        >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-          <div>
-            <p className="font-semibold">auth-service ADMIN role required</p>
-            <p className="mt-0.5">
-              Your current login does not hold an <code>ADMIN</code>, <code>OWNER</code>, or <code>STAFF</code>{' '}
-              role in <code>auth-service</code>, so user role assignment cannot be loaded. Sign in with an
-              authorized account or assign roles via <code>POST /admin/users/{'{id}'}/roles</code>.
-            </p>
-          </div>
-        </div>
+      {denied ? (
+        <p role="alert" className="mx-3 mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-950">
+          Your account does not have permission to manage users.
+        </p>
       ) : usersQuery.isError ? (
         <ErrorState error={usersQuery.error} onRetry={() => void usersQuery.refetch()} />
       ) : (
         <DataTable
+          compact
+          className="[&_td]:py-2"
           columns={columns}
-          data={pageInfo?.items ?? []}
-          rowKey={(u) => u.id}
+          data={result?.items ?? []}
+          rowKey={(user) => user.id}
           loading={usersQuery.isLoading}
-          pageInfo={pageInfo}
+          emptyTitle="No users yet"
+          emptyDescription="Add a user to create the first login."
+          hasFilters={filtered}
+          onClearFilters={resetFilters}
+          mobileCardRender={(user) => (
+            <div className="space-y-2 py-1">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                {identity(user)}
+                {accountStatus(user)}
+              </div>
+              {roles(user)}
+              {actions(user)}
+            </div>
+          )}
+          pageInfo={{ page: result?.page ?? page, size, totalItems, totalPages }}
+          pageSizeControl={
+            <label className="flex items-center gap-2 whitespace-nowrap">
+              Rows per page
+              <Select
+                value={size}
+                onChange={(event) => { setSize(Number(event.target.value)); setPage(0); }}
+                className="w-auto px-2 sm:min-h-8 sm:text-xs"
+              >
+                {[10, 20, 50, 100].map((n) => <option key={n}>{n}</option>)}
+              </Select>
+            </label>
+          }
           onPageChange={setPage}
+        />
+      )}
+      {confirmation && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => { if (!open && !update.isPending) setConfirmation(null); }}
+          title={`${confirmation.label}?`}
+          description={<span className="[overflow-wrap:anywhere]">{confirmation.user.email}</span>}
+          consequences={confirmation.consequences}
+          confirmLabel={confirmation.label}
+          dismissLabel="Cancel"
+          tone={confirmation.tone ?? 'danger'}
+          loading={update.isPending}
+          onConfirm={() => update.mutate(confirmation)}
         />
       )}
     </section>

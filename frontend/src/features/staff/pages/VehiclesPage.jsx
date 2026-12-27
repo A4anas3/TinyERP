@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Car, Plus, RefreshCw, ShieldAlert, Wrench } from 'lucide-react';
+import { AlertTriangle, Plus, RefreshCw } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { todayIst } from '@/lib/datetime';
 import { useAuth } from '@/context/AuthContext';
@@ -13,7 +13,6 @@ import {
   EmptyState,
   ErrorState,
   FilterBar,
-  KpiCard,
   LoadingSkeleton,
   ModuleHeader,
   Money,
@@ -24,7 +23,7 @@ import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/f
 import { Tabs } from '@/components/ui/tabs';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
-import { PageSizeSelector, StatusBadge } from '../components/StaffShared';
+import { DetailToggle, ListSummary, PageSizeSelector, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription } from '../utils';
 
 const BREAKDOWN_STATUSES = ['REPORTED', 'ACKNOWLEDGED', 'IN_REPAIR', 'RESOLVED'];
@@ -47,7 +46,9 @@ export function VehiclesPage() {
   const { pushToast } = useToast();
   const canViewCosts = canPerformAction(user, 'viewVehicleCosts');
 
-  const list = useListParams('vehicles', { size: 20, sortField: 'code', sortDir: 'asc' });
+  const list = useListParams('vehicles', { size: 10, sortField: 'code', sortDir: 'asc' });
+  const detailed = list.getParam('details') === 'all';
+  const detailToggle = <DetailToggle expanded={detailed} onChange={show => list.updateParams({ details: show ? 'all' : null })} />;
   const activeTab = list.getParam('tab') || 'vehicles';
   const debouncedSearch = useDebounce(list.q, 300);
 
@@ -392,14 +393,13 @@ export function VehiclesPage() {
 
   return (
     <div className="space-y-4">
-      <ModuleHeader
+      <ModuleHeader compact
         title="Vehicles & Fleet"
-        subtitle="Papers, services, fuel logs, breakdown reassignment, and traffic fine tracing"
         actions={
           <div className="flex flex-wrap gap-2">
             {canViewCosts && (
               <Button asChild variant="secondary" size="sm">
-                <Link to="/owner/reports?type=VEHICLE_COST">Vehicle Costs</Link>
+                <Link to="/owner/fleet" state={{ returnSearch: list.searchParams.toString() }}>Fleet Costs</Link>
               </Button>
             )}
             <Button variant="danger" size="sm" onClick={() => setBdOpen(true)}>
@@ -412,17 +412,13 @@ export function VehiclesPage() {
         }
       />
 
-      {dash && activeTab === 'breakdowns' ? (
-        <p className="text-sm text-muted-foreground">
-          <strong className="text-foreground">{dash.openBreakdowns}</strong> open breakdowns · {dash.availableCount} of {dash.totalVehicles} vehicles available
-        </p>
-      ) : dash && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <KpiCard label="Total Fleet" value={`${dash.totalVehicles}`} icon={<Car className="h-4 w-4" />} sublabel={`${dash.totalCars} cars · ${dash.totalScooters} scooters`} />
-          <KpiCard label="Available" value={dash.availableCount} tone="success" />
-          <KpiCard label="Open Breakdowns" value={dash.openBreakdowns} icon={<AlertTriangle className="h-4 w-4" />} tone={dash.openBreakdowns > 0 ? 'danger' : 'success'} />
-          <KpiCard label="Expired / 30d Papers" value={`${dash.expiredPapersCount} / ${dash.papersExpiringIn30DaysCount}`} icon={<ShieldAlert className="h-4 w-4" />} tone={dash.expiredPapersCount > 0 ? 'danger' : 'warning'} />
-          <KpiCard label="Unpaid Fines" value={dash.unpaidFinesCount} icon={<Wrench className="h-4 w-4" />} tone={dash.unpaidFinesCount > 0 ? 'warning' : 'success'} />
+      {dash && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span><strong className="text-foreground">{dash.availableCount} of {dash.totalVehicles}</strong> available</span>
+          {dash.openBreakdowns > 0 && <span className="font-medium text-rose-700">{dash.openBreakdowns} open breakdowns</span>}
+          {dash.expiredPapersCount > 0 && <span className="font-medium text-rose-700">Expired papers ({dash.expiredPapersCount})</span>}
+          {dash.papersExpiringIn30DaysCount > 0 && <span className="text-amber-800">Expiring within 30 days ({dash.papersExpiringIn30DaysCount})</span>}
+          {detailed && activeTab === 'vehicles' && <span>{dash.totalCars} cars &middot; {dash.totalScooters} scooters &middot; {dash.unpaidFinesCount} unpaid fines</span>}
         </div>
       )}
 
@@ -441,7 +437,7 @@ export function VehiclesPage() {
         <div className={activeTab === 'breakdowns' ? undefined : 'p-3'}>
           {activeTab === 'vehicles' && (
             <>
-              <FilterBar search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search code, registration, make">
+              <FilterBar compact search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search code, registration, make">
                 <Select aria-label="Vehicle type" value={list.getParam('vehicleType')} onChange={(e) => list.updateParams({ vehicleType: e.target.value || null }, true)} className="w-auto min-w-32">
                   <option value="">All types</option>
                   <option value="CAR">Cars</option>
@@ -453,13 +449,21 @@ export function VehiclesPage() {
                     <option key={s} value={s}>{enumLabel(s)}</option>
                   ))}
                 </Select>
+                {detailToggle}
                 <PageSizeSelector size={list.size} onChange={list.setSize} />
               </FilterBar>
               {vehiclesQuery.isError && !vehiclesQuery.data ? (
                 <ErrorState error={vehiclesQuery.error} onRetry={() => void vehiclesQuery.refetch()} />
               ) : (
                 <DataTable
-                  columns={vehicleColumns}
+                  compact
+                  columns={detailed ? vehicleColumns : vehicleColumns.filter(col => ['code', 'registrationNo', 'nextPaperExpiryOn', 'nextServiceOn', 'status'].includes(col.key))}
+                  mobileCardRender={detailed ? undefined : r => (
+                    <ListSummary title={r.code} subtitle={r.registrationNo} status={r.status}>
+                      <span>Paper expiry <DateTime value={r.nextPaperExpiryOn} mode="dateOnly" /></span>
+                      <span>Service <DateTime value={r.nextServiceOn} mode="dateOnly" /></span>
+                    </ListSummary>
+                  )}
                   data={vehiclesQuery.data?.items ?? []}
                   rowKey={(r) => r.id}
                   loading={vehiclesQuery.isLoading || vehiclesQuery.isFetching}

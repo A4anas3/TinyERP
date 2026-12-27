@@ -21,6 +21,7 @@ import {
   Receipt,
   Search,
   Settings,
+  ShieldCheck,
   UserCheck,
   Users,
   Wallet,
@@ -82,6 +83,8 @@ function NavIcon({ name, className }) {
       return <BarChart3 {...props} />;
     case 'settings':
       return <Settings {...props} />;
+    case 'shield-check':
+      return <ShieldCheck {...props} />;
     case 'baby':
       return <Baby {...props} />;
     case 'clock':
@@ -320,13 +323,14 @@ export function AppShell() {
   const showSchoolSearch = canPerformAction(user, 'schoolWideSearch');
   const breadcrumbs = useMemo(() => buildBreadcrumbs(location.pathname), [location.pathname]);
 
+  const userManagement = menuItems.find((item) => item.menuKey === 'users');
   const groupedMenu = useMemo(() => {
     return GROUP_ORDER.map((group) => ({
       group,
       label: NAV_GROUP_LABELS[group],
-      items: menuItems.filter((item) => item.group === group),
+      items: menuItems.filter((item) => item.group === group && item !== userManagement),
     })).filter((section) => section.items.length > 0);
-  }, [menuItems]);
+  }, [menuItems, userManagement]);
 
   const handleLogout = async () => {
     await logout();
@@ -336,6 +340,32 @@ export function AppShell() {
   const displayName = authProfile?.fullName || user?.email || 'Account';
   const roleLabel = user ? getRoleLabel(user.role) : '';
   const homePath = user ? getRoleHomePath(user.role) : '/';
+
+  const renderMenuLink = (item) => (
+    <NavLink
+      to={item.path}
+      end={item.path === homePath}
+      onClick={() => setMobileOpen(false)}
+      title={collapsed ? item.label : undefined}
+      className={({ isActive }) =>
+        cn(
+          'flex min-h-11 lg:min-h-9 items-center gap-2.5 rounded-md px-2.5 text-xs sm:text-sm font-medium transition-colors',
+          isActive
+            ? 'bg-brand-100 text-brand-800 border border-brand-200 shadow-[inset_3px_0_0_#714b67]'
+            : 'text-zinc-900 border border-transparent hover:bg-brand-50 [&_svg]:text-[#007f79]',
+          collapsed && 'lg:justify-center lg:px-0',
+        )
+      }
+    >
+      <NavIcon name={item.icon} />
+      {!collapsed && <span className="truncate flex-1">{item.label}</span>}
+      {!collapsed && item.badgeKey === 'notifications' && unreadCount > 0 && (
+        <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+          {unreadCount > 99 ? '99+' : unreadCount}
+        </span>
+      )}
+    </NavLink>
+  );
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-zinc-950">
@@ -394,29 +424,7 @@ export function AppShell() {
                 <ul className="space-y-0.5">
                   {section.items.map((item) => (
                     <li key={item.id}>
-                      <NavLink
-                        to={item.path}
-                        end={item.path === homePath}
-                        onClick={() => setMobileOpen(false)}
-                        title={collapsed ? item.label : undefined}
-                        className={({ isActive }) =>
-                          cn(
-                            'flex min-h-11 lg:min-h-9 items-center gap-2.5 rounded-md px-2.5 text-xs sm:text-sm font-medium transition-colors',
-                            isActive
-                              ? 'bg-brand-100 text-brand-800 border border-brand-200 shadow-[inset_3px_0_0_#714b67]'
-                              : 'text-zinc-900 border border-transparent hover:bg-brand-50 [&_svg]:text-[#007f79]',
-                            collapsed && 'lg:justify-center lg:px-0',
-                          )
-                        }
-                      >
-                        <NavIcon name={item.icon} />
-                        {!collapsed && <span className="truncate flex-1">{item.label}</span>}
-                        {!collapsed && item.badgeKey === 'notifications' && unreadCount > 0 && (
-                          <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                            {unreadCount > 99 ? '99+' : unreadCount}
-                          </span>
-                        )}
-                      </NavLink>
+                      {renderMenuLink(item)}
                     </li>
                   ))}
                 </ul>
@@ -425,6 +433,11 @@ export function AppShell() {
           </div>
         </nav>
 
+        {userManagement && (
+          <div className="shrink-0 border-t border-slate-200 p-2">
+            {renderMenuLink(userManagement)}
+          </div>
+        )}
         <div className="hidden border-t border-slate-200 p-2 lg:block">
           <button
             type="button"
@@ -550,7 +563,7 @@ export function AppShell() {
         </header>
 
         {/* Main route content */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 py-3 pb-24 sm:px-5 sm:py-4 lg:pb-6">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 py-3 pb-24 sm:px-5 sm:pt-4 lg:pb-6">
           <Outlet />
         </main>
 
@@ -567,13 +580,13 @@ export function AppShell() {
                 end={item.path === homePath}
                 className={({ isActive }) =>
                   cn(
-                    'flex min-h-11 min-w-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-[10px] font-medium transition-colors',
+                    'flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium transition-colors',
                     isActive ? 'text-indigo-700 bg-indigo-50/70' : 'text-slate-700 hover:bg-slate-100',
                   )
                 }
               >
                 <NavIcon name={item.icon} className="h-4 w-4" />
-                <span className="truncate max-w-16">{item.label.split(' ')[0]}</span>
+                <span className="max-w-full truncate">{item.mobileLabel ?? item.label.split(' ')[0]}</span>
               </NavLink>
             ))}
           </nav>

@@ -5,6 +5,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.util.Set;
+import java.util.UUID;
 
 public record ConvertEnquiryRequest(
         LocalDate dateOfBirth,
@@ -14,8 +16,17 @@ public record ConvertEnquiryRequest(
         @Size(max = 120) String parentName,
         @Pattern(regexp = "^$|^[0-9+\\-() ]{7,20}$", message = "Invalid parent phone number") String parentPhone,
         @Email @Size(max = 150) String parentEmail,
-        Boolean parentCanView
+        Boolean parentCanView,
+        UUID existingLearnerId,
+        Set<UUID> reviewedLearnerIds,
+        Long enquiryVersion
 ) {
+    public ConvertEnquiryRequest(LocalDate dateOfBirth, String email, String gender, String address,
+                                 String parentName, String parentPhone, String parentEmail, Boolean parentCanView) {
+        this(dateOfBirth, email, gender, address, parentName, parentPhone, parentEmail, parentCanView,
+                null, null, null);
+    }
+
     public ConvertEnquiryRequest(LocalDate dateOfBirth,
                                  String gender,
                                  String address,

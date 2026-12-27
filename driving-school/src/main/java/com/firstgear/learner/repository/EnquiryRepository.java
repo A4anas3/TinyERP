@@ -1,11 +1,14 @@
 package com.firstgear.learner.repository;
 
+import com.firstgear.learner.dto.response.ConvertedEnquiryResponse;
 import com.firstgear.learner.dto.response.EnquirySummaryResponse;
 import com.firstgear.learner.entity.Enquiry;
 import com.firstgear.learner.entity.EnquiryStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,6 +18,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface EnquiryRepository extends JpaRepository<Enquiry, UUID> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from Enquiry e where e.id = :id")
+    Optional<Enquiry> findForConversion(@Param("id") UUID id);
+
+    List<ConvertedEnquiryResponse> findByLearnerIdAndStatusOrderByConvertedAtDesc(UUID learnerId, EnquiryStatus status);
 
     Optional<Enquiry> findByTrialLessonId(UUID trialLessonId);
 

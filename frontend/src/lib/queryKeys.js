@@ -22,6 +22,7 @@ export const queryKeys = {
     all: () => ['enquiries'],
     list: (params) => ['enquiries', 'list', params],
     detail: (id) => ['enquiries', 'detail', id],
+    learnerMatches: (id, version, email) => ['enquiries', 'learner-matches', id, version, email],
   },
   learners: {
     all: () => ['learners'],

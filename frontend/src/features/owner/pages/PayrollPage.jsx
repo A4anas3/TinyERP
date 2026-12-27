@@ -18,7 +18,6 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
 import { PayrollStatusBadge } from '../components/StatusBadges';
 import { getMonthValue } from '../config/reportsConfig';
 
@@ -283,7 +282,6 @@ function PayrollContent() {
 
   return (
     <div>
-      <OwnerSubNav />
       <ModuleHeader
         compact
         title="Instructor Payroll"

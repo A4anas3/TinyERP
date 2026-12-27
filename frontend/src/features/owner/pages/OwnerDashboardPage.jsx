@@ -34,7 +34,6 @@ import { formatInr, toDecimal } from '@/lib/money';
 import { queryKeys } from '@/lib/queryKeys';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
 import { getMonthStart } from '../config/reportsConfig';
 import { useDebounce } from '../hooks/useDebounce';
 
@@ -153,8 +152,6 @@ function DashboardContent() {
 
   return (
     <div className="space-y-4">
-      <OwnerSubNav />
-
       <ModuleHeader
         title="Owner Dashboard"
         subtitle={

@@ -227,7 +227,7 @@ export function TrainingPage() {
           <div className="flex flex-wrap gap-2">
             {activeTab === 'skills' && canManageSkills && (
               <Button asChild variant="secondary" size="sm">
-                <Link to="/owner/skills">
+                <Link to="/owner/skills" state={{ returnSearch: list.searchParams.toString() }}>
                   <Settings2 className="h-3.5 w-3.5" /> Manage Skills
                 </Link>
               </Button>

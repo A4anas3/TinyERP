@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canPerformAction,
   getMenuForRole,
+  getMobileNavForRole,
   getLoginDestination,
   getRoleHomePath,
   resolvePrimaryRole,
@@ -66,6 +67,12 @@ describe('permissions & role matrix', () => {
     expect(parentMenus).not.toContain('vehicles');
     expect(parentMenus).not.toContain('instructors');
     expect(parentMenus).not.toContain('users');
+  });
+
+  it.each(['OWNER', 'STAFF'])('puts user management last for %s on desktop and mobile', (role) => {
+    const path = '/' + role.toLowerCase() + '/users';
+    expect(getMenuForRole(role).at(-1)).toMatchObject({ label: 'User Management', path });
+    expect(getMobileNavForRole(role).at(-1)).toMatchObject({ mobileLabel: 'Users', path });
   });
 
   it('enforces sensitive action guards', () => {

@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/field';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
-import { PageSizeSelector, StatusBadge } from '../components/StaffShared';
+import { DetailToggle, ListSummary, PageSizeSelector, StatusBadge } from '../components/StaffShared';
 import { enumLabel } from '../utils';
 
 const LICENCE_STAGES = [
@@ -36,7 +36,9 @@ const LICENCE_STAGES = [
 
 export function LearnersPage() {
   const navigate = useNavigate();
-  const list = useListParams('learners', { size: 20, sortField: 'createdAt', sortDir: 'desc' });
+  const list = useListParams('learners', { size: 10, sortField: 'createdAt', sortDir: 'desc' });
+  const detailed = list.getParam('details') === 'all';
+  const detailToggle = <DetailToggle expanded={detailed} onChange={show => list.updateParams({ details: show ? 'all' : null })} />;
   const statusFilter = list.getParam('status');
   const licenceStageFilter = list.getParam('licenceStage');
   const [groupBy, setGroupBy] = useState('');
@@ -94,7 +96,7 @@ export function LearnersPage() {
         <div>
           <p className="font-semibold text-black">{r.fullName}</p>
           <p className="text-xs text-slate-600">{r.phone}</p>
-          {!r.canLogin && (
+          {detailed && !r.canLogin && (
             <Badge tone="warning" icon={<AlertCircle className="h-3 w-3" />} className="mt-0.5">
               No login email
             </Badge>
@@ -105,6 +107,7 @@ export function LearnersPage() {
     {
       key: 'course',
       header: 'Course',
+      className: 'max-w-52 whitespace-normal',
       render: (r) => r.currentCourseName || 'Not enrolled',
     },
     {
@@ -112,9 +115,9 @@ export function LearnersPage() {
       header: 'Lessons',
       align: 'center',
       render: (r) =>
-        r.lessonsTotal !== null ? (
+        r.lessonsTotal != null ? (
           <span className="tabular-nums text-xs font-medium">
-            {r.lessonsUsed ?? 0}/{r.lessonsTotal} ({r.lessonsRemaining ?? 0} left)
+            {detailed ? <>{r.lessonsUsed ?? 0}/{r.lessonsTotal} ({r.lessonsRemaining ?? 0} left)</> : <>{r.lessonsRemaining ?? 0} left</>}
           </span>
         ) : (
           '—'
@@ -123,7 +126,6 @@ export function LearnersPage() {
     {
       key: 'documentsComplete',
       header: 'Docs',
-      hideOnCard: true,
       render: (r) =>
         r.documentsComplete ? (
           <Badge tone="success" icon={<CheckCircle2 className="h-3 w-3" />}>
@@ -143,7 +145,6 @@ export function LearnersPage() {
       key: 'llExpiresOn',
       header: 'LL Expiry',
       sortField: 'llExpiresOn',
-      hideOnCard: true,
       render: (r) => <DateTime value={r.llExpiresOn} mode="dateOnly" />,
     },
     {
@@ -168,9 +169,8 @@ export function LearnersPage() {
 
   return (
     <div>
-      <ModuleHeader
+      <ModuleHeader compact
         title="Learners"
-        subtitle="Manage enrolled learners, documents, licences, progress, and accounts"
         count={learnersQuery.data?.totalItems}
         actions={
           <Button asChild variant="secondary" size="sm">
@@ -185,7 +185,7 @@ export function LearnersPage() {
         </div>
       )}
 
-      <FilterBar
+      <FilterBar compact
         search={list.q}
         onSearchChange={list.setQuery}
         searchPlaceholder="Search learner name, phone, email, #"
@@ -223,6 +223,7 @@ export function LearnersPage() {
             </option>
           ))}
         </Select>
+        {detailToggle}
         <PageSizeSelector size={list.size} onChange={list.setSize} />
       </FilterBar>
 
@@ -230,7 +231,15 @@ export function LearnersPage() {
         <ErrorState error={learnersQuery.error} onRetry={() => void learnersQuery.refetch()} />
       ) : (
         <DataTable
-          columns={columns}
+          compact
+          columns={detailed ? columns : columns.filter(col => ['fullName', 'course', 'lessons', 'feeDue', 'status'].includes(col.key))}
+          mobileCardRender={detailed ? undefined : r => (
+            <ListSummary title={r.fullName} subtitle={r.phone} status={r.status}>
+              <span className="w-full">{r.currentCourseName || 'Not enrolled'}</span>
+              {r.lessonsTotal != null && <span>{r.lessonsRemaining ?? 0} lessons left</span>}
+              <span>Due <Money value={r.feeDue ?? 0} className={Number(r.feeDue) > 0 ? 'font-semibold text-rose-700' : ''} /></span>
+            </ListSummary>
+          )}
           data={learnersQuery.data?.items ?? []}
           rowKey={(r) => r.id}
           loading={learnersQuery.isLoading || learnersQuery.isFetching}

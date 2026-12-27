@@ -202,7 +202,7 @@ export function VehicleDetailPage() {
         headerActions={
           canRetire ? (
             <Button asChild size="sm" variant="secondary">
-              <Link to={`/owner/vehicles/${v.id}`}>Owner Actions (Odometer / Retire)</Link>
+              <Link to={`/owner/vehicles/${v.id}`} state={{ returnSearch: searchParams.toString() }}>Owner Actions (Odometer / Retire)</Link>
             </Button>
           ) : undefined
         }

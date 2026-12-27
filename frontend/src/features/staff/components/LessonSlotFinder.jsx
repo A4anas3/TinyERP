@@ -174,8 +174,9 @@ function LessonPlan({ params, dates, onChoose, busy }) {
   );
 }
 
-export function LessonSlotFinder({ packageId, onPackageChange, singleRange, setSingleRange, instructors, onReview, onBooked }) {
+export function LessonSlotFinder({ packageId, onPackageChange, singleRange, setSingleRange, instructors, onReview, onBooked, onViewDate }) {
   const { pushToast } = useToast();
+  const [receipt, setReceipt] = useState(null);
   const [planRange, setPlanRange] = useState(null);
   const multiple = Boolean(planRange);
   const range = planRange ?? singleRange;
@@ -209,7 +210,11 @@ export function LessonSlotFinder({ packageId, onPackageChange, singleRange, setS
         ? staffApi.bookLesson({ ...common, ...choices[0] })
         : staffApi.bookLessonPlan({ ...common, slots: choices });
     },
-    onSuccess: result => {
+    onMutate: () => setReceipt(null),
+    onSuccess: (result, { choices }) => {
+      const saved = result.days?.filter(day => day.bookedLessonId);
+      const date = saved ? saved[0]?.date : isoToIstDatetimeLocal(choices[0].fromAt).split('T')[0];
+      if (date) setReceipt({ date, count: saved?.length ?? 1 });
       if (result.days) {
         const booked = result.days.filter(d => d.bookedLessonId).length;
         const failed = result.days.filter(d => !d.bookedLessonId);
@@ -263,6 +268,12 @@ export function LessonSlotFinder({ packageId, onPackageChange, singleRange, setS
           <LessonDateRange range={range} onChange={multiple ? setPlanRange : setSingleRange} maxDays={multiple ? 30 : 7} />
         </div>
       </div>
+      {receipt && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <span><strong>{receipt.count === 1 ? 'Lesson booked' : receipt.count + ' lessons booked'}</strong> for {pkg?.learnerName} &middot; {receipt.count > 1 && 'First lesson '}{format(parseISO(receipt.date), 'EEE, d MMM yyyy')}</span>
+          <Button size="sm" variant="secondary" onClick={() => onViewDate(receipt.date)}>View in calendar</Button>
+        </div>
+      )}
       {instructors.isError && <p role="alert" className="text-xs text-rose-700">Could not load instructors. <button className="underline" onClick={() => instructors.refetch()}>Retry</button></p>}
       {packageQuery.isLoading ? <LoadingSkeleton rows={3} /> : packageQuery.isError ? (
         <ErrorState error={packageQuery.error} onRetry={() => packageQuery.refetch()} />

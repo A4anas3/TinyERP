@@ -9,11 +9,14 @@ import { useDebounce } from './hooks/useDebounce';
 import { NON_SALARY_EXPENSE_CATEGORIES } from './types';
 import { staffApi } from './api';
 import { InstructorsPage } from './pages/InstructorsPage';
+import { EnquiryDetailPage } from './pages/EnquiryDetailPage';
 import { EnquiriesPage } from './pages/EnquiriesPage';
 import { LicencePage } from './pages/LicencePage';
 import { TrainingPage } from './pages/TrainingPage';
+import { BookingInfo } from './components/BookingInfo';
 import { SchedulingPage } from './pages/SchedulingPage';
 import { LicenceCaseDetailPage } from './pages/LicenceCaseDetailPage';
+import { LearnersPage } from './pages/LearnersPage';
 import { LearnerDetailPage } from './pages/LearnerDetailPage';
 import { VehiclesPage } from './pages/VehiclesPage';
 import { CallsPage } from './pages/CallsPage';
@@ -46,6 +49,169 @@ describe('WP8 staff hooks & safety guards', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([
+    [LearnersPage, '/staff/learners?status=ACTIVE', 'listLearners',
+      { fullName: 'Rita', status: 'ACTIVE', lessonsTotal: 20, lessonsRemaining: 7, feeDue: 200 }, 'Rita', 'LL Expiry', 9],
+    [VehiclesPage, '/staff/vehicles', 'listVehicles',
+      { code: 'CAR-07', registrationNo: 'TEST123', vehicleType: 'CAR', status: 'AVAILABLE', odometerKm: 4521 }, 'CAR-07', 'Odometer', 8],
+    [BillingPage, '/staff/billing', 'listInvoices',
+      { learnerName: 'Rita', invoiceNo: 'INV-44', grandTotal: 250, dueAmount: 200, status: 'PART_PAID' }, 'INV-44', 'Course', 7],
+    [BillingPage, '/staff/billing?tab=payments', 'listPayments',
+      { learnerName: 'Rita', receiptNo: 'REC-44', entryType: 'REFUND', mode: 'CASH', amount: 50 }, 'REC-44', 'Mode', 7],
+  ])('keeps records and switches detail columns locally on %s %s', async (Page, path, method, row, identifier, extra, count) => {
+    vi.spyOn(staffApi, 'getFleetDashboard').mockResolvedValue({ totalVehicles: 1, availableCount: 1 });
+    const load = vi.spyOn(staffApi, method).mockResolvedValue({
+      items: [{ id: 'a', ...row }], size: 10, page: 0, totalPages: 1, totalItems: 1,
+    });
+    renderWithProviders(<Page />, path);
+    const table = within(await screen.findByRole('table'));
+    expect(table.getAllByRole('columnheader')).toHaveLength(5);
+    expect(table.getByText(identifier)).toBeInTheDocument();
+    expect(table.queryByText(extra)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    expect(table.getAllByRole('columnheader')).toHaveLength(count);
+    expect(table.getByText(extra)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(table.getByText(identifier)).toBeInTheDocument();
+    if (method === 'listLearners') expect(screen.getByLabelText('Filter by status')).toHaveValue('ACTIVE');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('guides a new enquirer, checks duplicates and keeps caller and pickup details', async () => {
+    vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+    vi.spyOn(staffApi, 'listEnquiries').mockResolvedValue({ items: [] });
+    vi.spyOn(staffApi, 'quickSearch').mockResolvedValue([{ type: 'ENQUIRY', id: 'old', name: 'Previous enquiry' }]);
+    const create = vi.spyOn(staffApi, 'createEnquiry').mockResolvedValue({ id: 'e2', enquiryNo: 'EN-2' });
+    renderWithProviders(<EnquiriesPage />, '/staff/enquiries');
+    await userEvent.click(screen.getByRole('button', { name: 'How it works' }));
+    expect(screen.getByText('Search first')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'New Enquiry' }));
+    const form = within(await screen.findByRole('dialog'));
+    await userEvent.click(form.getByRole('button', { name: 'Create Enquiry' }));
+    expect(form.getByRole('textbox', { name: 'Learner Full Name' })).toHaveFocus();
+    await userEvent.type(form.getByRole('textbox', { name: 'Learner Full Name' }), 'Priya');
+    await userEvent.type(form.getByRole('textbox', { name: 'Learner Phone' }), '9999900001');
+    expect(await form.findByText('Previous enquiry')).toBeInTheDocument();
+    await userEvent.click(form.getByText(/Someone else/));
+    await userEvent.type(form.getByLabelText('Caller Name'), 'Sam');
+    await userEvent.click(form.getByLabelText('Trial lesson requested'));
+    expect(form.getByText(/This records the request/)).toBeInTheDocument();
+    await userEvent.click(form.getByLabelText('Home pickup required'));
+    await userEvent.type(form.getByLabelText('Pickup Area'), 'Camp');
+    const vehicle = form.getByRole('combobox', { name: 'Vehicle Type' });
+    await userEvent.selectOptions(vehicle, 'ANY');
+    await userEvent.click(form.getByRole('button', { name: 'Create Enquiry' }));
+    expect(create).not.toHaveBeenCalled();
+    expect(vehicle).toHaveFocus();
+    await userEvent.selectOptions(vehicle, 'SCOOTER');
+    await userEvent.click(form.getByRole('button', { name: 'Create Enquiry' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      fullName: 'Priya', phone: '9999900001', enquirerName: 'Sam', vehicleType: 'SCOOTER',
+      nextFollowUpAt: null, trialRequested: true, pickupRequired: true, pickupArea: 'Camp',
+    })));
+  });
+
+  it('keeps list filters when returning and requires a time before logging an open follow-up', async () => {
+    const enquiry = { id: 'e1', enquiryNo: 'EN-1', fullName: 'Kiran', phone: '9999900001',
+      status: 'NEW', vehicleType: 'CAR', source: 'CALL', followUps: [] };
+    vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+    vi.spyOn(staffApi, 'listEnquiries').mockResolvedValue({ page: 0, size: 20, totalPages: 1, totalItems: 1, items: [enquiry] });
+    vi.spyOn(staffApi, 'getEnquiry').mockResolvedValue(enquiry);
+    const save = vi.spyOn(staffApi, 'addFollowUp').mockResolvedValue({});
+    renderWithProviders(
+      <Routes>
+        <Route path="/staff/enquiries" element={<EnquiriesPage />} />
+        <Route path="/staff/enquiries/:id" element={<EnquiryDetailPage />} />
+      </Routes>, '/staff/enquiries?status=NEW&followUpDue=true');
+    await userEvent.click(within(await screen.findByRole('table')).getByText('Kiran'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Log follow-up' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Note' }), 'Call tomorrow');
+    const submit = dialog.getByRole('button', { name: 'Save Follow-up' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText(/Next Follow-up/), { target: { value: '2027-01-05T11:00' } });
+    await userEvent.click(submit);
+    await waitFor(() => expect(save).toHaveBeenCalledWith('e1', { channel: 'CALL', note: 'Call tomorrow', nextFollowUpAt: '2027-01-05T11:00:00+05:30' }));
+    await userEvent.click(screen.getByRole('link', { name: 'Back to enquiries' }));
+    expect(screen.getByLabelText('Filter by status')).toHaveValue('NEW');
+    expect(screen.getByLabelText('Due today or overdue')).toBeChecked();
+  });
+
+  describe('enquiry conversion', () => {
+    const original = {
+      id: 'l1', learnerNo: 'LRN-1', fullName: 'Asha', phone: '+91 99999 00001',
+      dateOfBirth: '2001-01-01', email: 'asha@example.test', emailMatch: false,
+    };
+
+    async function openConversion(matches, fields = {}) {
+      vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+      vi.spyOn(staffApi, 'getEnquiry').mockResolvedValue({
+        id: 'e1', enquiryNo: 'ENQ-1', fullName: 'Asha', phone: '09999900001', status: 'NEW',
+        vehicleType: 'CAR', source: 'CALL', followUps: [], version: 3, ...fields,
+      });
+      const lookup = vi.spyOn(staffApi, 'learnerMatches').mockImplementation(matches);
+      const save = vi.spyOn(staffApi, 'convertEnquiry').mockResolvedValue(original);
+      renderWithProviders(
+        <Routes>
+          <Route path="/staff/enquiries/:id" element={<EnquiryDetailPage />} />
+          <Route path="/staff/learners/l1" element={<div>Original profile</div>} />
+        </Routes>, '/staff/enquiries/e1');
+      await userEvent.click(await screen.findByRole('button', { name: 'Convert to learner' }));
+      return { lookup, save, dialog: within(await screen.findByRole('dialog')) };
+    }
+
+    it('links only the chosen profile and opens it without requiring a second birth date', async () => {
+      const { dialog, save } = await openConversion(async () => [original]);
+      const match = await dialog.findByRole('radio', { name: /Asha/ });
+      const use = dialog.getByRole('button', { name: 'Use Existing Learner' });
+      expect(match).not.toBeChecked();
+      expect(use).toBeDisabled();
+      await userEvent.click(match);
+      await userEvent.click(use);
+      expect(await screen.findByText('Original profile')).toBeInTheDocument();
+      expect(save).toHaveBeenCalledWith('e1', { existingLearnerId: 'l1', email: null, enquiryVersion: 3 });
+    });
+
+    it('flags different birth dates and sends the reviewed matches when creating a family member', async () => {
+      const { dialog, save } = await openConversion(async () => [original], { dateOfBirth: '2002-01-01' });
+      await userEvent.click(await dialog.findByRole('radio', { name: /Asha/ }));
+      expect(dialog.getByRole('button', { name: 'Use Existing Learner' })).toBeDisabled();
+      expect(dialog.getByRole('checkbox', { name: /birth dates differ/ })).toBeInTheDocument();
+      await userEvent.click(dialog.getByRole('radio', { name: /Different person/ }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Create New Learner' }));
+      await waitFor(() => expect(save).toHaveBeenCalledWith('e1', expect.objectContaining({
+        dateOfBirth: '2002-01-01', reviewedLearnerIds: ['l1'], enquiryVersion: 3,
+      })));
+    });
+
+    it('rechecks an edited email and prevents using old results or duplicating a login', async () => {
+      const { dialog, save, lookup } = await openConversion(async (_, { email }) =>
+        email ? [{ ...original, emailMatch: true }] : [], { dateOfBirth: '2001-01-01' });
+      expect(await dialog.findByRole('button', { name: 'Create New Learner' })).toBeEnabled();
+      fireEvent.change(dialog.getByLabelText(/Learner email/), { target: { value: 'Asha@example.test' } });
+      expect(dialog.queryByRole('button', { name: 'Create New Learner' })).toBeNull();
+      expect(await dialog.findByText('Same email')).toBeInTheDocument();
+      expect(dialog.queryByRole('radio', { name: /Different person/ })).toBeNull();
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('prevents creation on lookup failure and refreshes results if another staff member converts first', async () => {
+      const { dialog, save, lookup } = await openConversion(async () => { throw new Error('Offline'); },
+        { dateOfBirth: '2001-01-01' });
+      const retry = await dialog.findByRole('button', { name: 'Retry' });
+      expect(dialog.queryByRole('button', { name: 'Create New Learner' })).toBeNull();
+      lookup.mockResolvedValueOnce([]).mockResolvedValue([original]);
+      save.mockRejectedValueOnce(Object.assign(new Error('Review again'), { status: 409 }));
+      await userEvent.click(retry);
+      await userEvent.click(await dialog.findByRole('button', { name: 'Create New Learner' }));
+      expect(await dialog.findByRole('radio', { name: /Asha/ })).not.toBeChecked();
+      expect(dialog.getByRole('button', { name: 'Use Existing Learner' })).toBeDisabled();
+      expect(save).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows filtered enquiries in the list and refreshes the status when cleared', async () => {
@@ -243,6 +409,25 @@ describe('WP8 staff hooks & safety guards', () => {
       expect(load.mock.lastCall[0]).toBe('2026-12-29');
     });
 
+    it('shows the selected day between the arrows and switches weeks across New Year', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-30T03:00:00Z'));
+      const load = showDay();
+      await screen.findByText('Tejas');
+      const week = within(screen.getByRole('group', { name: 'Schedule week' }));
+      expect(week.getByRole('button', { pressed: true })).toHaveAttribute('aria-current', 'date');
+      await userEvent.click(week.getByRole('button', { name: 'Sunday 3 January 2027' }));
+      expect(screen.getByRole('button', { name: /Pick date/ })).toHaveTextContent('Sun, 3 Jan 2027');
+      await userEvent.click(screen.getByRole('button', { name: 'Next day' }));
+      expect(week.getByRole('button', { pressed: true })).toHaveAccessibleName('Monday 4 January 2027');
+      expect(load.mock.lastCall[0]).toBe('2027-01-04');
+      await userEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+      expect(week.getByRole('button', { pressed: true })).toHaveAccessibleName('Sunday 3 January 2027');
+      await userEvent.click(screen.getByRole('button', { name: 'Go to today' }));
+      expect(screen.getByRole('button', { name: /Pick date/ })).toHaveTextContent('Wed, 30 Dec 2026');
+      expect(screen.getByRole('button', { name: 'Go to today' })).toBeDisabled();
+    });
+
     it('keeps date navigation available while a day fails and retries the chosen date', async () => {
       const load = showDay();
       await screen.findByText('Tejas');
@@ -256,6 +441,56 @@ describe('WP8 staff hooks & safety guards', () => {
       expect(await screen.findByText('Nothing scheduled for this day')).toBeInTheDocument();
       expect(load.mock.calls.map(([date]) => date)).toEqual(['2026-12-30', '2026-12-31', '2026-12-31']);
     });
+  });
+
+  it('does not credit the confirming account when the original booking record is missing', () => {
+    render(<BookingInfo lesson={{ bookedVia: 'APP', confirmationStatus: 'CONFIRMED',
+      confirmedByEmail: 'staff@example.com', changeLogs: [] }} />);
+    expect(screen.getByText('Booked by').parentElement).toHaveTextContent('Account not recorded');
+    expect(screen.getByText('Booked by').parentElement).toHaveTextContent('Learner app');
+    expect(screen.getByText('Booked by').parentElement).not.toHaveTextContent('staff@example.com');
+  });
+
+  it('changes the unconfirmed date independently of the reassignment queue', async () => {
+    vi.spyOn(staffApi, 'getNeedsAttentionLessons').mockResolvedValue([]);
+    const unconfirmed = vi.spyOn(staffApi, 'getUnconfirmedLessons').mockResolvedValue([]);
+    renderWithProviders(<SchedulingPage />, '/staff/scheduling?tab=attention&date=2026-12-28');
+    fireEvent.change(screen.getByLabelText('Unconfirmed lesson date'), { target: { value: '2026-12-29' } });
+    await waitFor(() => expect(unconfirmed.mock.lastCall[0]).toBe('2026-12-29'));
+    expect(await screen.findByText('None needing reassignment')).toBeInTheDocument();
+  });
+
+  it('distinguishes the original booking account from the confirming account', async () => {
+    const lesson = { id: 'a', lessonNo: 'LSN-45', learnerName: 'Neel', kind: 'PACKAGE', bookedVia: 'STAFF',
+      fromAt: '2026-12-28T01:30:00Z', status: 'BOOKED', confirmationStatus: 'CONFIRMED' };
+    vi.spyOn(staffApi, 'listLessons').mockResolvedValue({ page: 0, size: 20, totalPages: 1, totalItems: 1, items: [lesson] });
+    vi.spyOn(staffApi, 'getLesson').mockResolvedValue({ ...lesson, confirmedByEmail: 'second@example.com', changeLogs: [
+      { id: 'c', action: 'CONFIRMED', doneAt: '2026-12-25T01:30:00Z', doneByEmail: 'second@example.com' },
+      { id: 'b', action: 'BOOKED', doneAt: '2026-12-24T01:30:00Z', doneByEmail: 'first@example.com' },
+    ] });
+    vi.spyOn(staffApi, 'schedulingRequests').mockResolvedValue([]);
+    renderWithProviders(<SchedulingPage />, '/staff/scheduling?tab=lessons');
+    const table = within(await screen.findByRole('table'));
+    await userEvent.click(table.getByText('Staff portal'));
+    const details = within(await screen.findByRole('region', { name: 'Booking details' }));
+    expect(details.getByText('Booked by').parentElement).toHaveTextContent('first@example.com');
+    expect(details.getByText('Confirmed by').parentElement).toHaveTextContent('second@example.com');
+    expect(details.getByText(/Booking history/)).toBeInTheDocument();
+  });
+
+  it('searches learners by name before reserving a class seat', async () => {
+    vi.spyOn(staffApi, 'listClasses').mockResolvedValue({ items: [{ id: 'c1', title: 'Signs', sessionType: 'THEORY',
+      status: 'SCHEDULED', startsAt: '2026-12-28T01:30:00Z', bookedCount: 1, capacity: 10, placesLeft: 9 }] });
+    vi.spyOn(staffApi, 'listClassBookings').mockResolvedValue({ items: [] });
+    vi.spyOn(staffApi, 'listLearners').mockResolvedValue({ items: [{ id: 'l7', fullName: 'Neel Patil', phone: '9100000000' }] });
+    const reserve = vi.spyOn(staffApi, 'bookClassPlace').mockResolvedValue({});
+    renderWithProviders(<SchedulingPage />, '/staff/scheduling?tab=classes');
+    await userEvent.click(await screen.findByRole('button', { name: /Roster/ }));
+    await userEvent.type(screen.getByLabelText('Reserve a seat'), 'Neel');
+    await userEvent.click(await screen.findByRole('button', { name: /Neel Patil/ }));
+    expect(reserve).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Book Seat' }));
+    await waitFor(() => expect(reserve).toHaveBeenCalledWith('c1', expect.objectContaining({ learnerId: 'l7' })));
   });
 
   describe('lesson slot finder', () => {
@@ -298,6 +533,9 @@ describe('WP8 staff hooks & safety guards', () => {
       await waitFor(() => expect(book.mock.lastCall[0]).toMatchObject({
         packageId: 'p1', instructorId: 'i2', vehicleId: 'v2', fromAt: slots[45].fromAt, acceptExtraCharge: false,
       }));
+      const timetable = vi.spyOn(staffApi, 'getTimetable').mockResolvedValue({ lessons: [], leaves: [], vehicleBlocks: [], holds: [] });
+      await userEvent.click(await screen.findByRole('button', { name: 'View in calendar' }));
+      await waitFor(() => expect(timetable.mock.lastCall[0]).toBe('2026-12-28'));
     });
 
     it('keeps the learner preference and requests explicit consent for extra lessons', async () => {
@@ -713,5 +951,95 @@ describe('WP8 staff hooks & safety guards', () => {
     await waitFor(() => {
       expect(screen.getByText('No calls waiting')).toBeInTheDocument();
     });
+  });
+
+  it('shows up to 4 recommended trial slots with clickable instructors in Book Trial', async () => {
+    const user = userEvent.setup();
+    const enquiry = {
+      id: 'e-trial-1',
+      enquiryNo: 'ENQ-2026-0099',
+      fullName: 'Asha',
+      phone: '9876543210',
+      status: 'CONTACTED',
+      vehicleType: 'CAR',
+      source: 'CALL',
+      wantsWomanInstructor: true,
+      pickupRequired: true,
+      followUps: [],
+      version: 1,
+    };
+    const baseMs = Date.now() + 86_400_000;
+    const slots = Array.from({ length: 8 }, (_, idx) => {
+      const fromAt = new Date(baseMs + idx * 3_600_000).toISOString();
+      const toAt = new Date(baseMs + idx * 3_600_000 + 2_700_000).toISOString();
+      return {
+        fromAt,
+        toAt,
+        recommended: idx % 2 === 0,
+        matchesPreference: true,
+        options: [
+          {
+            instructorId: `ins-a-${idx}`,
+            instructorCode: `INSA${idx}`,
+            instructorName: `Meera ${idx}`,
+            woman: true,
+            vehicleId: `veh-a-${idx}`,
+            vehicleCode: `CAR-0${idx + 1}`,
+            registrationNo: `MH12AA000${idx + 1}`,
+            score: 90,
+          },
+          {
+            instructorId: `ins-b-${idx}`,
+            instructorCode: `INSB${idx}`,
+            instructorName: `Priya ${idx}`,
+            woman: true,
+            vehicleId: `veh-b-${idx}`,
+            vehicleCode: `CAR-1${idx + 1}`,
+            registrationNo: `MH12BB000${idx + 1}`,
+            score: 80,
+          },
+        ],
+      };
+    });
+
+    vi.spyOn(staffApi, 'listCourses').mockResolvedValue([]);
+    vi.spyOn(staffApi, 'getEnquiry').mockResolvedValue(enquiry);
+    const findSlots = vi.spyOn(staffApi, 'findSlots').mockResolvedValue(slots);
+    const bookTrial = vi.spyOn(staffApi, 'bookTrial').mockResolvedValue({
+      ...enquiry,
+      status: 'TRIAL_BOOKED',
+      trialAt: slots[6].fromAt,
+      trialInstructorName: 'Priya 6',
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/staff/enquiries/:id" element={<EnquiryDetailPage />} />
+      </Routes>,
+      '/staff/enquiries/e-trial-1',
+    );
+
+    await user.click(await screen.findByRole('button', { name: /Book Trial/i }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const list = await dialog.findByRole('list', { name: 'Recommended trial slots' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+    expect(findSlots).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vehicleType: 'CAR',
+        womanOnly: true,
+        pickup: true,
+      }),
+      expect.anything(),
+    );
+
+    const submit = dialog.getByRole('button', { name: 'Book Trial' });
+    expect(submit).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: /Priya 6/i }));
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    await waitFor(() =>
+      expect(bookTrial).toHaveBeenCalledWith('e-trial-1', slots[6].fromAt, 'ins-b-6', 'veh-b-6'),
+    );
   });
 });

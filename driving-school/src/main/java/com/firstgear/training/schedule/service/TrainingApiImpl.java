@@ -93,6 +93,9 @@ public class TrainingApiImpl implements TrainingApi {
 
         Instructor chosenInstr = null;
         for (Instructor i : lockedInstructors) {
+            if (cmd.instructorId() != null && !cmd.instructorId().equals(i.getId())) {
+                continue;
+            }
             if (cmd.wantsWomanInstructor() && i.getGender() != InstructorGender.FEMALE) {
                 continue;
             }
@@ -116,16 +119,31 @@ public class TrainingApiImpl implements TrainingApi {
             break;
         }
         BookableVehicle chosenVeh = null;
-        for (BookableVehicle v : lockedVehicles) {
-            if (!blockRepository.existsActiveOverlap(v.getVehicleId(), busyFromAt, busyToAt)
-                    && !lessonRepository.existsVehicleClash(v.getVehicleId(), busyFromAt, busyToAt, null)) {
-                chosenVeh = v;
-                break;
+        if (cmd.vehicleId() != null) {
+            for (BookableVehicle v : lockedVehicles) {
+                if (cmd.vehicleId().equals(v.getVehicleId())
+                        && !blockRepository.existsActiveOverlap(v.getVehicleId(), busyFromAt, busyToAt)
+                        && !lessonRepository.existsVehicleClash(v.getVehicleId(), busyFromAt, busyToAt, null)) {
+                    chosenVeh = v;
+                    break;
+                }
+            }
+        }
+        if (chosenVeh == null) {
+            for (BookableVehicle v : lockedVehicles) {
+                if (!blockRepository.existsActiveOverlap(v.getVehicleId(), busyFromAt, busyToAt)
+                        && !lessonRepository.existsVehicleClash(v.getVehicleId(), busyFromAt, busyToAt, null)) {
+                    chosenVeh = v;
+                    break;
+                }
             }
         }
         if (chosenInstr == null || chosenVeh == null) {
             List<String> alts = slotFinder.findAlternativeStartTimes(null, type, fromAt, 5);
-            throw new ConflictException("SLOT_TAKEN", "No instructor or vehicle is free for that trial slot.", alts);
+            String msg = (chosenInstr == null && cmd.instructorId() != null)
+                    ? "Selected instructor is not available for that trial slot."
+                    : "No instructor or vehicle is free for that trial slot.";
+            throw new ConflictException("SLOT_TAKEN", msg, alts);
         }
 
         Instant now = Instant.now();

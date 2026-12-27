@@ -218,6 +218,7 @@ export const MENU_ITEMS = [
     id: 'scheduling',
     menuKey: 'scheduling',
     label: 'Scheduling',
+    mobileLabel: 'Schedule',
     path: '/staff/scheduling',
     group: 'training',
     order: 60,
@@ -313,14 +314,28 @@ export const MENU_ITEMS = [
   },
 
   {
+    id: 'owner-users',
+    menuKey: 'users',
+    label: 'User Management',
+    path: '/owner/users',
+    group: 'system',
+    order: 135,
+    icon: 'shield-check',
+    allowedRoles: ['OWNER'],
+    mobilePrimary: true,
+    mobileLabel: 'Users',
+  },
+  {
     id: 'staff-users',
     menuKey: 'users',
-    label: 'Roles & Access',
+    label: 'User Management',
     path: '/staff/users',
     group: 'system',
     order: 135,
-    icon: 'user-check',
+    icon: 'shield-check',
     allowedRoles: ['STAFF'],
+    mobilePrimary: true,
+    mobileLabel: 'Users',
   },
 
   // INSTRUCTOR workspace
@@ -522,7 +537,5 @@ export function getMenuForRole(role) {
 }
 
 export function getMobileNavForRole(role) {
-  return getMenuForRole(role)
-    .filter((item) => item.mobilePrimary)
-    .slice(0, 5);
+  return getMenuForRole(role).filter((item) => item.mobilePrimary);
 }

@@ -3,12 +3,11 @@ import { UserRoleManager } from '@/features/owner/components/UserRoleManager';
 
 export function UsersRolesPage() {
   return (
-    <div className="space-y-4">
-      <ModuleHeader
-        title="Roles & Access"
-        subtitle="Verify new logins, filter pending signups, and assign school roles."
-      />
-      <UserRoleManager />
-    </div>
+    <>
+      <ModuleHeader title="User Management" compact />
+      <div className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+        <UserRoleManager />
+      </div>
+    </>
   );
 }

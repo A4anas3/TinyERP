@@ -1,3 +1,4 @@
+import { Navigate } from 'react-router-dom';
 import { CoursesPage } from './pages/CoursesPage';
 import { InstructorRatesPage } from './pages/InstructorRatesPage';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
@@ -24,7 +25,10 @@ export const ownerRoutes = [
   { path: 'skills', element: <SkillsPage /> },
   { path: 'rates', element: <InstructorRatesPage /> },
   { path: 'fleet', element: <OwnerFleetActionsPage /> },
+  { path: 'vehicles', element: <Navigate to="/staff/vehicles" replace /> },
+  { path: 'vehicles/:vehicleId', element: <OwnerFleetActionsPage /> },
   { path: 'packages', element: <PackageBackfillPage /> },
+  { path: 'packages/backfill', element: <Navigate to="/owner/packages" replace /> },
   { path: 'settings', element: <SettingsPage /> },
   { path: 'users', element: <UsersRolesPage /> },
 ];

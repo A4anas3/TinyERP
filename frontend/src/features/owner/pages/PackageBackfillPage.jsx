@@ -13,7 +13,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
+import { OwnerBackLink } from '../components/OwnerBackLink';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { useDebounce } from '../hooks/useDebounce';
 
@@ -156,7 +156,7 @@ function PackageBackfillContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
+      <OwnerBackLink to="/staff/scheduling">Back to Scheduling</OwnerBackLink>
 
       <ModuleHeader
         title="Training Package Backfill (OWNER Only)"

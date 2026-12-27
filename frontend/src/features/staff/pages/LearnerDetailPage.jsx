@@ -206,6 +206,19 @@ export function LearnerDetailPage() {
   const history = historyQuery.data;
   const activityItems = [];
   if (history) {
+    for (const enquiry of history.enquiries ?? []) {
+      activityItems.push({
+        id: `enquiry-${enquiry.id}`,
+        type: 'history',
+        title: (
+          <Link className="text-primary underline underline-offset-2" to={`/staff/enquiries/${enquiry.id}`}>
+            Enquiry {enquiry.enquiryNo}
+          </Link>
+        ),
+        body: enquiry.courseName || 'Converted to learner',
+        occurredAt: enquiry.convertedAt,
+      });
+    }
     for (const log of history.stageLogs) {
       activityItems.push({
         id: `log-${log.id}`,

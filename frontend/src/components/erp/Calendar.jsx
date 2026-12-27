@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { format, parseISO } from 'date-fns';
+import { addDays, format, parseISO, startOfWeek } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { addDaysDateOnly, formatIstDate, formatIstTime, todayIst } from '@/lib/datetime';
 import { Button } from '@/components/ui/button';
@@ -28,46 +28,74 @@ function CalendarDate({ date, onDateChange }) {
   const today = todayIst();
 
   return (
-    <div className="flex w-full items-center justify-between gap-1 @3xl:w-auto @3xl:gap-4">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" className="min-w-0 shrink gap-1 px-0.5 @md:gap-2"
-            aria-label={`Pick date, ${selected ? format(selected, 'EEEE d MMMM yyyy') : date}, IST`}>
-            <CalendarDays className="hidden size-5 text-primary @md:inline" aria-hidden="true" />
-            <span aria-live="polite" className="font-semibold tracking-tight @md:text-base">
-              {selected ? format(selected, 'EEE, d MMM yyyy') : 'Pick date'}
-            </span>
-            <span className="text-[11px] font-medium text-muted-foreground">IST</span>
-            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" aria-label="Select schedule date"
-          className="max-h-[var(--radix-popover-content-available-height)] w-auto overflow-y-auto p-0">
-          <DatePickerCalendar
-            mode="single"
-            today={parseISO(today)}
-            selected={selected}
-            defaultMonth={selected}
-            onSelect={next => {
-              if (next) onDateChange(format(next, 'yyyy-MM-dd'));
-              setOpen(false);
-            }}
-          />
-        </PopoverContent>
-      </Popover>
-      <div className="flex items-center divide-x rounded-md border bg-card shadow-xs">
-        <Button type="button" variant="ghost" size="icon" className="rounded-r-none sm:min-h-8 sm:min-w-8"
+    <div className="flex w-full items-center gap-2 @3xl:w-auto">
+      <div className="flex min-w-0 flex-1 items-center divide-x rounded-lg border bg-card shadow-xs">
+        <Button type="button" variant="ghost" size="icon" className="min-w-9 rounded-r-none"
           aria-label="Previous day" onClick={() => onDateChange(addDaysDateOnly(date, -1))}>
           <ChevronLeft aria-hidden="true" />
         </Button>
-        <Button type="button" variant="ghost" size="sm" className="rounded-none px-2" onClick={() => onDateChange(today)}>
-          Today
-        </Button>
-        <Button type="button" variant="ghost" size="icon" className="rounded-l-none sm:min-h-8 sm:min-w-8"
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" className="min-w-0 flex-1 gap-1 rounded-none px-1 @md:gap-2 @md:px-3"
+              aria-label={`Pick date, ${selected ? format(selected, 'EEEE d MMMM yyyy') : date}, IST`}>
+              <CalendarDays className="hidden size-5 text-primary @md:inline" aria-hidden="true" />
+              <span aria-live="polite" className="text-sm font-semibold tracking-tight @md:text-base">
+                {selected ? format(selected, 'EEE, d MMM yyyy') : 'Pick date'}
+              </span>
+              <span className="hidden text-[11px] font-medium text-muted-foreground @sm:inline">IST</span>
+              <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="Select schedule date"
+            className="max-h-[var(--radix-popover-content-available-height)] w-auto overflow-y-auto p-0">
+            <DatePickerCalendar
+              mode="single"
+              today={parseISO(today)}
+              selected={selected}
+              defaultMonth={selected}
+              onSelect={next => {
+                if (next) onDateChange(format(next, 'yyyy-MM-dd'));
+                setOpen(false);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+        <Button type="button" variant="ghost" size="icon" className="min-w-9 rounded-l-none"
           aria-label="Next day" onClick={() => onDateChange(addDaysDateOnly(date, 1))}>
           <ChevronRight aria-hidden="true" />
         </Button>
       </div>
+      <Button type="button" variant="ghost" size="sm" disabled={date === today}
+        className="px-1 text-primary @sm:px-2" onClick={() => onDateChange(today)}>
+        Go to today
+      </Button>
+    </div>
+  );
+}
+
+function ScheduleWeek({ date, onDateChange }) {
+  const monday = startOfWeek(parseISO(date), { weekStartsOn: 1 });
+  if (Number.isNaN(monday.getTime())) return null;
+  const today = todayIst();
+  return (
+    <div role="group" aria-label="Schedule week" className="grid grid-cols-7 gap-1 border-b px-2 pb-2 @md:gap-2 @md:px-4 @md:pb-3">
+      {Array.from({ length: 7 }, (_, index) => {
+        const day = addDays(monday, index);
+        const value = format(day, 'yyyy-MM-dd');
+        return (
+          <button key={value} type="button" aria-label={format(day, 'EEEE d MMMM yyyy')}
+            aria-pressed={value === date} aria-current={value === today ? 'date' : undefined}
+            className={cn(
+              'flex min-h-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border text-xs focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring @lg:flex-row @lg:gap-2',
+              value === date ? 'border-primary bg-primary text-primary-foreground shadow-xs' :
+                value === today ? 'border-primary bg-accent text-primary' : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-accent hover:text-primary',
+            )}
+            onClick={() => onDateChange(value)}>
+            <span className="text-[11px] font-medium @lg:text-xs">{format(day, 'EEE')}</span>
+            <span className="text-sm font-semibold tabular-nums">{format(day, 'd')}<span className="hidden @md:inline"> {format(day, 'MMM')}</span></span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -313,10 +341,11 @@ export function Calendar({
 }) {
   return (
     <div className={cn('@container bg-card', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-2 py-2 @xs:px-3 @md:px-4 @md:py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 @xs:px-3 @md:px-4 @md:py-3">
         <CalendarDate date={date} onDateChange={onDateChange} />
         {controls && <div className="flex w-full justify-between gap-2 @3xl:w-auto @3xl:gap-4">{controls}</div>}
       </div>
+      <ScheduleWeek date={date} onDateChange={onDateChange} />
       {loading ? (
         <div className="p-3"><LoadingSkeleton rows={5} /></div>
       ) : error && (!events.length || error.status === 401 || error.status === 403) ? (
