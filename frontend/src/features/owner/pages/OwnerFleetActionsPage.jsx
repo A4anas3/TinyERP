@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Gauge, RefreshCw } from 'lucide-react';
 import { Chart } from '@/components/erp/Chart';
@@ -7,7 +8,7 @@ import { FilterBar } from '@/components/erp/FilterBar';
 import { KpiCard } from '@/components/erp/KpiCard';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { Money } from '@/components/erp/Money';
-import { ErrorState } from '@/components/erp/States';
+import { ErrorState, LoadingSkeleton } from '@/components/erp/States';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
@@ -20,15 +21,15 @@ import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { ConfirmReasonDialog } from '../components/ConfirmReasonDialog';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
+import { OwnerBackLink } from '../components/OwnerBackLink';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { getMonthValue } from '../config/reportsConfig';
 import { useDebounce } from '../hooks/useDebounce';
 
-function FleetActionsContent() {
+function FleetActionsContent({ vehicleId }) {
   const qc = useQueryClient();
   const { pushToast } = useToast();
-  const [activeTab, setActiveTab] = useState('costs');
+  const [activeTab, setActiveTab] = useState(vehicleId ? 'actions' : 'costs');
   const [month, setMonth] = useState(getMonthValue(todayIst()));
   const debMonth = useDebounce(month, 300);
 
@@ -54,6 +55,12 @@ function FleetActionsContent() {
     placeholderData: (prev) => prev,
   });
 
+  const vehicleQuery = useQuery({
+    queryKey: queryKeys.fleet.vehicleDetail(vehicleId),
+    queryFn: ({ signal }) => ownerApi.getVehicleDetail(vehicleId, signal),
+    enabled: Boolean(vehicleId) && activeTab === 'actions',
+  });
+
   const vehiclesQuery = useQuery({
     queryKey: queryKeys.fleet.vehicles({
       search: debSearch,
@@ -77,9 +84,17 @@ function FleetActionsContent() {
         },
         signal,
       ),
-    enabled: activeTab === 'actions',
+    enabled: !vehicleId && activeTab === 'actions',
     placeholderData: (prev) => prev,
   });
+
+  function refreshVehicle(updated) {
+    qc.setQueryData(queryKeys.fleet.vehicleDetail(updated.id), updated);
+    void qc.invalidateQueries({ queryKey: ['fleet', 'vehicles'] });
+    void qc.invalidateQueries({ queryKey: ['fleet', 'costs'] });
+    void qc.invalidateQueries({ queryKey: queryKeys.fleet.dashboard() });
+    void qc.invalidateQueries({ queryKey: queryKeys.fleet.options() });
+  }
 
   const odoMut = useMutation({
     mutationFn: ({ id, reason, version }) =>
@@ -94,7 +109,7 @@ function FleetActionsContent() {
         tone: 'success',
       });
       setOdoTarget(null);
-      void qc.invalidateQueries({ queryKey: ['fleet', 'vehicles'] });
+      refreshVehicle(updated);
     },
     onError: (err) => {
       pushToast({
@@ -111,7 +126,7 @@ function FleetActionsContent() {
     onSuccess: (updated) => {
       pushToast({ title: `Vehicle ${updated.code} retired`, tone: 'success' });
       setRetireTarget(null);
-      void qc.invalidateQueries({ queryKey: ['fleet', 'vehicles'] });
+      refreshVehicle(updated);
     },
     onError: (err) => {
       pushToast({
@@ -162,6 +177,29 @@ function FleetActionsContent() {
     },
   ];
 
+  const renderVehicleActions = (v) =>
+    v.status === 'RETIRED' ? (
+      <span className="text-xs text-slate-500">Retired</span>
+    ) : (
+      <div className="flex flex-wrap gap-1">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setOdoTarget(v);
+            setNewOdo(String(v.odometerKm));
+          }}
+        >
+          <Gauge className="h-3.5 w-3.5" />
+          Correct Km
+        </Button>
+        <Button size="sm" variant="danger" onClick={() => setRetireTarget(v)}>
+          <Ban className="h-3.5 w-3.5" />
+          Retire
+        </Button>
+      </div>
+    );
+
   const vehicleColumns = [
     { key: 'code', header: 'Code', sortField: 'code', render: (v) => <span className="font-mono text-xs font-semibold">{v.code}</span> },
     { key: 'reg', header: 'Registration', sortField: 'registrationNo', render: (v) => v.registrationNo },
@@ -181,38 +219,21 @@ function FleetActionsContent() {
     {
       key: 'actions',
       header: 'OWNER Actions',
-      render: (v) =>
-        v.status === 'RETIRED' ? (
-          <span className="text-xs text-slate-500">Retired</span>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setOdoTarget(v);
-                setNewOdo(String(v.odometerKm));
-              }}
-            >
-              <Gauge className="h-3.5 w-3.5" />
-              Correct Km
-            </Button>
-            <Button size="sm" variant="danger" onClick={() => setRetireTarget(v)}>
-              <Ban className="h-3.5 w-3.5" />
-              Retire
-            </Button>
-          </div>
-        ),
+      render: renderVehicleActions,
     },
   ];
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
+      {vehicleId ? (
+        <OwnerBackLink to={`/staff/vehicles/${vehicleId}`}>Back to vehicle</OwnerBackLink>
+      ) : (
+        <OwnerBackLink to="/staff/vehicles">Back to Vehicles</OwnerBackLink>
+      )}
 
       <ModuleHeader
-        title="Fleet Costs & Owner Actions"
-        subtitle="Monthly per-vehicle running costs (OWNER only) plus odometer corrections and vehicle retirement."
+        title={vehicleId ? 'Owner Actions' : 'Fleet Costs & Owner Actions'}
+        subtitle={vehicleId ? undefined : 'Monthly per-vehicle running costs (OWNER only) plus odometer corrections and vehicle retirement.'}
       />
 
       <div className="rounded-lg border border-slate-200 bg-white shadow-xs">
@@ -220,7 +241,7 @@ function FleetActionsContent() {
           activeId={activeTab}
           onChange={(id) => setActiveTab(id === 'actions' ? 'actions' : 'costs')}
           items={[
-            { id: 'costs', label: 'Monthly Running Costs' },
+            { id: 'costs', label: vehicleId ? 'Fleet costs' : 'Monthly Running Costs' },
             { id: 'actions', label: 'Odometer & Retire' },
           ]}
         />
@@ -300,6 +321,22 @@ function FleetActionsContent() {
                 />
               )}
             </div>
+          ) : vehicleId ? (
+            vehicleQuery.isError ? (
+              <ErrorState error={vehicleQuery.error} onRetry={() => void vehicleQuery.refetch()} />
+            ) : !vehicleQuery.data ? (
+              <LoadingSkeleton rows={2} />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="font-semibold">{vehicleQuery.data.code} · {vehicleQuery.data.registrationNo}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Odometer · {vehicleQuery.data.odometerKm.toLocaleString('en-IN')} km
+                  </p>
+                </div>
+                {renderVehicleActions(vehicleQuery.data)}
+              </div>
+            )
           ) : (
             <div className="space-y-3">
               <FilterBar
@@ -392,12 +429,14 @@ function FleetActionsContent() {
         reasonRequired
         reasonPlaceholder="e.g. Typo entered during fuel entry"
         confirmLabel="Save Correction"
+        confirmDisabled={!newOdo || !Number.isInteger(Number(newOdo)) || Number(newOdo) < 0}
         dismissLabel="Cancel"
         tone="warning"
         loading={odoMut.isPending}
         extraFields={
-          <Field label="Corrected Odometer (km)" required>
+          <Field label="Corrected Odometer (km)" htmlFor="corrected-odometer" required>
             <Input
+              id="corrected-odometer"
               type="number"
               min="0"
               value={newOdo}
@@ -434,9 +473,10 @@ function FleetActionsContent() {
 }
 
 export function OwnerFleetActionsPage() {
+  const { vehicleId } = useParams();
   return (
     <OwnerGuard>
-      <FleetActionsContent />
+      <FleetActionsContent key={vehicleId} vehicleId={vehicleId} />
     </OwnerGuard>
   );
 }

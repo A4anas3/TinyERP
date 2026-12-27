@@ -244,6 +244,14 @@ class ProgressAndNotesTest extends ProgressIntegrationTestBase {
                 .andExpect(status().isConflict());
 
         // Staff lists and handles feedback
+        mockMvc.perform(get("/api/v1/lesson-feedback").param("q", "WAS LATE").param("maxRating", "2")
+                        .header("Authorization", TestTokens.bearer("STAFF", "staff@school.test")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1));
+        mockMvc.perform(get("/api/v1/lesson-feedback").param("q", "unrelated")
+                        .header("Authorization", TestTokens.bearer("STAFF", "staff@school.test")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(0));
         mockMvc.perform(get("/api/v1/lesson-feedback")
                         .header("Authorization", TestTokens.bearer("STAFF", "staff@school.test")))
                 .andExpect(status().isOk())

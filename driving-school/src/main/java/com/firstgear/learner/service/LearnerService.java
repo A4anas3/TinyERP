@@ -13,6 +13,7 @@ import com.firstgear.learner.dto.response.MyRtoTestResponse;
 import com.firstgear.learner.dto.response.ReviewResponse;
 import com.firstgear.learner.dto.response.RtoTestResponse;
 import com.firstgear.learner.entity.Course;
+import com.firstgear.learner.entity.EnquiryStatus;
 import com.firstgear.learner.entity.Learner;
 import com.firstgear.learner.entity.LearnerStatus;
 import com.firstgear.learner.entity.LicenceCase;
@@ -24,6 +25,7 @@ import com.firstgear.learner.mapper.LicenceCaseMapper;
 import com.firstgear.learner.mapper.ReviewMapper;
 import com.firstgear.learner.mapper.RtoTestMapper;
 import com.firstgear.learner.repository.CourseRepository;
+import com.firstgear.learner.repository.EnquiryRepository;
 import com.firstgear.learner.repository.EnrolmentRepository;
 import com.firstgear.learner.repository.LearnerRepository;
 import com.firstgear.learner.repository.LicenceCaseRepository;
@@ -66,6 +68,7 @@ public class LearnerService {
     );
 
     private final LearnerRepository learnerRepository;
+    private final EnquiryRepository enquiryRepository;
     private final CourseRepository courseRepository;
     private final EnrolmentRepository enrolmentRepository;
     private final LicenceCaseRepository licenceCaseRepository;
@@ -82,6 +85,7 @@ public class LearnerService {
     private final ApplicationEventPublisher eventPublisher;
 
     public LearnerService(LearnerRepository learnerRepository,
+                          EnquiryRepository enquiryRepository,
                           CourseRepository courseRepository,
                           EnrolmentRepository enrolmentRepository,
                           LicenceCaseRepository licenceCaseRepository,
@@ -97,6 +101,7 @@ public class LearnerService {
                           CurrentUserProvider currentUserProvider,
                           ApplicationEventPublisher eventPublisher) {
         this.learnerRepository = learnerRepository;
+        this.enquiryRepository = enquiryRepository;
         this.courseRepository = courseRepository;
         this.enrolmentRepository = enrolmentRepository;
         this.licenceCaseRepository = licenceCaseRepository;
@@ -280,7 +285,8 @@ public class LearnerService {
         List<ReviewResponse> reviews = reviewRepository.findByLearnerIdOrderByRequestedAtDesc(id).stream()
                 .map(reviewMapper::toResponse)
                 .toList();
-        return new LearnerHistoryResponse(detail, enrolments, licenceCases, stageLogs, rtoTests, reviews);
+        return new LearnerHistoryResponse(detail, enrolments, licenceCases, stageLogs, rtoTests, reviews,
+                enquiryRepository.findByLearnerIdAndStatusOrderByConvertedAtDesc(id, EnquiryStatus.CONVERTED));
     }
 
     @Transactional

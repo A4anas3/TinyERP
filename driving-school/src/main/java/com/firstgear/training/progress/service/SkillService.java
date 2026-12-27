@@ -36,7 +36,7 @@ public class SkillService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<SkillResponse> list(ProgressVehicleType vehicleType, Boolean active, Pageable pageable) {
+    public PageResponse<SkillResponse> list(ProgressVehicleType vehicleType, Boolean active, String q, Pageable pageable) {
         Pageable safe = ProgressSupport.sanitizePageable(pageable, ALLOWED_SORTS, DEFAULT_SORT);
         Specification<Skill> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -48,6 +48,7 @@ public class SkillService {
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+        spec = spec.and(ProgressSupport.textSearch(q, "name", "code"));
         Page<SkillResponse> page = skillRepository.findAll(spec, safe).map(SkillService::toResponse);
         return PageResponse.from(page);
     }

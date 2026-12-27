@@ -1,9 +1,8 @@
-import { CalendarDays, Kanban as KanbanIcon, List, Rows3 } from 'lucide-react';
+import { CalendarDays, List, Rows3 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 const VIEW_META = {
   list: { label: 'List', icon: List },
-  kanban: { label: 'Kanban', icon: KanbanIcon },
   calendar: { label: 'Calendar', icon: CalendarDays },
   agenda: { label: 'Agenda', icon: Rows3 },
 };

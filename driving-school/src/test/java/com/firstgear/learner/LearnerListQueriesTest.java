@@ -278,6 +278,32 @@ class LearnerListQueriesTest extends IntegrationTestBase {
     }
 
     @Test
+    void bookedTestsComeBeforeEarlierResultsAcrossPages() throws Exception {
+        seedSampleData();
+        RtoTest booked = rtoTestRepository.findAll().getFirst();
+        rtoTestRepository.save(RtoTest.builder()
+                .licenceCaseId(booked.getLicenceCaseId())
+                .learnerId(booked.getLearnerId())
+                .learnerName(booked.getLearnerName())
+                .learnerPhone(booked.getLearnerPhone())
+                .testType(RtoTestType.LEARNER_LICENCE)
+                .attemptNo(1)
+                .slotAt(booked.getSlotAt().minus(45, ChronoUnit.DAYS))
+                .status(RtoTestStatus.PASSED)
+                .build());
+
+        mockMvc.perform(get("/api/v1/rto-tests").param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, staffBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[0].status").value("BOOKED"));
+        mockMvc.perform(get("/api/v1/rto-tests").param("size", "1").param("page", "1")
+                        .header(HttpHeaders.AUTHORIZATION, staffBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("PASSED"));
+    }
+
+    @Test
     void l38_likeWildcardsAreEscapedInSearchAndLists() throws Exception {
         seedSampleData();
 

@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { ViewSwitcher } from './ViewSwitcher';
 
 export function ModuleHeader({
@@ -13,9 +14,15 @@ export function ModuleHeader({
   activeView,
   onViewChange,
   actions,
+  compact = false,
 }) {
   return (
-    <div className="mb-3 flex flex-col gap-2.5 border-b border-slate-200 pb-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className={cn(
+      'flex gap-2.5',
+      compact
+        ? 'mb-2 flex-wrap items-center justify-between'
+        : 'mb-3 flex-col border-b border-slate-200 pb-3 sm:mb-4 sm:flex-row sm:items-center sm:justify-between',
+    )}>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-lg font-bold tracking-tight text-black sm:text-xl">{title}</h1>

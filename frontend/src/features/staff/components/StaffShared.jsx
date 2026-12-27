@@ -1,12 +1,59 @@
+import { Columns3 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { Field, Select, Textarea } from '@/components/ui/field';
 import { enumLabel, statusTone } from '../utils';
 
+export function DetailToggle({ expanded, onChange }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" className="text-primary" onClick={() => onChange(!expanded)}>
+      <Columns3 aria-hidden="true" />{expanded ? 'Show less' : 'Show details'}
+    </Button>
+  );
+}
+
+export function ListSummary({ title, subtitle, status, children }) {
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="wrap-anywhere text-sm font-semibold">{title}</p>
+          <p className="wrap-anywhere text-muted-foreground">{subtitle}</p>
+        </div>
+        <StatusBadge status={status} />
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-muted-foreground">{children}</div>
+    </div>
+  );
+}
+
 export function StatusBadge({ status, label }) {
   if (!status) return <span className="text-slate-500">—</span>;
   return <Badge tone={statusTone(status)}>{label ?? enumLabel(status)}</Badge>;
+}
+
+export function LearnerCell({ name, phone }) {
+  return (
+    <div className="min-w-0 @min-[44rem]/list:max-w-[17cqw]">
+      <p className="truncate text-[13px] font-semibold" title={name}>{name}</p>
+      <p className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{phone}</p>
+    </div>
+  );
+}
+
+export function CourseCell({ course, vehicleType, inline = false }) {
+  const type = enumLabel(vehicleType);
+  if (!course) return type;
+  const includeType = vehicleType && !course.toLowerCase().split(/\W+/).includes(type.toLowerCase());
+  if (inline) return includeType ? [course, type].join(' · ') : course;
+  return (
+    <div className="max-w-[16cqw]">
+      <p className="truncate" title={course}>{course}</p>
+      {includeType && <p className="text-xs text-muted-foreground">{type}</p>}
+    </div>
+  );
 }
 
 export function PageSizeSelector({

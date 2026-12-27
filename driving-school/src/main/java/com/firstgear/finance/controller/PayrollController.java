@@ -5,10 +5,13 @@ import com.firstgear.finance.dto.request.GeneratePayrollRequest;
 import com.firstgear.finance.dto.request.PayPayrollRequest;
 import com.firstgear.finance.dto.response.MyEarningsResponse;
 import com.firstgear.finance.dto.response.PayrollResponse;
+import com.firstgear.finance.entity.PayrollStatus;
 import com.firstgear.finance.exception.FinanceBadRequestException;
 import com.firstgear.finance.service.PayrollService;
+import com.firstgear.shared.dto.response.PageResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,6 +40,16 @@ public class PayrollController {
         return payrollService.listPayroll(parseMonth(month));
     }
 
+    @GetMapping("/payroll/history")
+    public PageResponse<PayrollResponse> history(
+            @RequestParam(required = false) UUID instructorId,
+            @RequestParam(required = false) PayrollStatus status,
+            @RequestParam(required = false) String q,
+            Pageable pageable
+    ) {
+        return payrollService.history(instructorId, status, q, pageable);
+    }
+
     @PostMapping("/payroll/generate")
     public List<PayrollResponse> generatePayroll(@Valid @RequestBody GeneratePayrollRequest request) {
         return payrollService.generatePayroll(request);
@@ -53,6 +66,11 @@ public class PayrollController {
     @PostMapping("/payroll/{id}/approve")
     public PayrollResponse approvePayroll(@PathVariable UUID id) {
         return payrollService.approvePayroll(id);
+    }
+
+    @PostMapping("/payroll/{id}/approve-and-pay")
+    public PayrollResponse approveAndPay(@PathVariable UUID id, @Valid @RequestBody PayPayrollRequest request) {
+        return payrollService.approveAndPay(id, request);
     }
 
     @PostMapping("/payroll/{id}/pay")

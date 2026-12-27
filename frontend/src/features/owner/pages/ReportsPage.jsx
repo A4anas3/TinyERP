@@ -33,7 +33,6 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { ShareStatusBadge } from '../components/StatusBadges';
 import { getMonthStart, getReportLabel, REPORT_CONFIGS } from '../config/reportsConfig';
@@ -220,8 +219,6 @@ function ReportsContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
-
       <ModuleHeader
         title="Reports & Shared Snapshots"
         subtitle="Preview 8 owner reports, export PDF / Excel / CSV, reconcile daily money totals, and manage public share links."

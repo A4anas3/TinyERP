@@ -89,7 +89,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -253,6 +257,99 @@ class LearnerFlowsAndFixesTest extends IntegrationTestBase {
         assertThat(child.parentName()).isEqualTo("Suresh Joshi");
         assertThat(child.parentPhone()).isEqualTo("9876504444");
         assertThat(child.canLogin()).isFalse();
+    }
+
+    private EnquiryDetailResponse enquiry(String name, String phone, String email, LocalDate dob) {
+        return enquiryService.create(new CreateEnquiryRequest(
+                name, phone, email, dob, null, null, null, EnquirySource.CALL, VehicleType.CAR, "CAR_LEARNER",
+                false, null, null, null, false, null, null, null, null, false, false, null, null));
+    }
+
+    private ConvertEnquiryRequest choice(EnquiryDetailResponse enquiry, UUID existing, Set<UUID> reviewed) {
+        return new ConvertEnquiryRequest(null, null, null, null, null, null, null, false,
+                existing, reviewed, enquiry.version());
+    }
+
+    @Test
+    void returningLearnerKeepsOriginalProfileAndBothEnquiries() {
+        auth("STAFF", "staff@example.test");
+        var first = enquiry("Asha", "09876543210", "asha@example.test", LocalDate.of(1999, 2, 1));
+        var original = enquiryService.convert(first.id(), null);
+        var repeat = enquiry("Asha Patil", "+91 98765-43210", "new@example.test", null);
+        assertThat(enquiryService.learnerMatches(repeat.id(), null)).singleElement().satisfies(match -> {
+            assertThat(match.id()).isEqualTo(original.id());
+            assertThat(match.emailMatch()).isFalse();
+        });
+        assertThatThrownBy(() -> enquiryService.convert(repeat.id(), null))
+                .isInstanceOf(ConflictException.class).hasFieldOrPropertyWithValue("code", "LEARNER_REVIEW_REQUIRED");
+        assertThatThrownBy(() -> enquiryService.convert(repeat.id(), choice(repeat, UUID.randomUUID(), null)))
+                .isInstanceOf(ConflictException.class).hasFieldOrPropertyWithValue("code", "LEARNER_MATCH_CHANGED");
+        assertThat(enquiryService.getDetail(repeat.id()).status()).isEqualTo(EnquiryStatus.NEW);
+
+        var link = choice(repeat, original.id(), null);
+        var beforeLink = learnerService.getDetail(original.id());
+        assertThat(enquiryService.convert(repeat.id(), link)).isEqualTo(beforeLink);
+        assertThat(enquiryService.convert(repeat.id(), link).id()).isEqualTo(original.id());
+        assertThat(learnerRepository.count()).isOne();
+        assertThat(enquiryService.getDetail(repeat.id()).nextFollowUpAt()).isNull();
+        assertThat(enquiryService.getDetail(repeat.id()).learnerId()).isEqualTo(original.id());
+        assertThat(learnerService.getHistory(original.id()).enquiries()).extracting("id")
+                .containsExactlyInAnyOrder(first.id(), repeat.id());
+        assertThat(jdbcTemplate.queryForObject("SELECT sum(enquiries_converted) FROM finance.daily_summary", Long.class))
+                .isEqualTo(2L);
+    }
+
+    @Test
+    void sharedPhoneRequiresReviewAndAUniqueEmail() {
+        auth("STAFF", "staff@example.test");
+        var dob = LocalDate.of(2001, 4, 15);
+        var first = enquiry("Asha", "9876543210", "asha@example.test", dob);
+        var original = enquiryService.convert(first.id(), null);
+        var sibling = enquiry("Vinay", "0091 9876543210", null, dob);
+        var reviewed = Set.of(original.id());
+        var second = enquiryService.convert(sibling.id(), choice(sibling, null, reviewed));
+        assertThat(second.id()).isNotEqualTo(original.id());
+        var third = enquiry("Anita", "9876543210", null, dob);
+        assertThatThrownBy(() -> enquiryService.convert(third.id(), choice(third, null, reviewed)))
+                .isInstanceOf(ConflictException.class).hasFieldOrPropertyWithValue("code", "LEARNER_REVIEW_REQUIRED");
+        var sameEmail = enquiry("Asha", "9876543210", "ASHA@example.test", dob);
+        assertThatThrownBy(() -> enquiryService.convert(sameEmail.id(), choice(sameEmail, second.id(), null)))
+                .isInstanceOf(ConflictException.class).hasFieldOrPropertyWithValue("code", "EMAIL_IN_USE");
+        assertThatThrownBy(() -> enquiryService.convert(sameEmail.id(), choice(sameEmail, null, Set.of(original.id(), second.id()))))
+                .isInstanceOf(ConflictException.class).hasFieldOrPropertyWithValue("code", "EMAIL_IN_USE");
+
+        var differentPhone = enquiry("Asha", "9333333333", null, null);
+        var typedEmail = new ConvertEnquiryRequest(null, "ASHA@example.test", null, null, null, null, null, false,
+                original.id(), null, differentPhone.version());
+        assertThat(enquiryService.learnerMatches(differentPhone.id(), typedEmail)).singleElement()
+                .satisfies(match -> assertThat(match.emailMatch()).isTrue());
+        assertThat(enquiryService.convert(differentPhone.id(), typedEmail).id()).isEqualTo(original.id());
+        assertThat(learnerRepository.count()).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentConversionsCannotSilentlyDuplicateAProfile() throws Exception {
+        auth("STAFF", "staff@example.test");
+        var first = enquiry("Asha", "9876543210", null, LocalDate.of(2001, 4, 15));
+        var repeat = enquiry("Asha", "09876543210", null, LocalDate.of(2001, 4, 15));
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var results = List.of(first, repeat).stream().map(enq -> pool.submit(() -> {
+                auth("STAFF", "staff@example.test");
+                try {
+                    start.await(10, TimeUnit.SECONDS);
+                    enquiryService.convert(enq.id(), null);
+                    return "CONVERTED";
+                } catch (ConflictException conflict) {
+                    return conflict.getCode();
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            })).toList();
+            assertThat(List.of(results.get(0).get(15, TimeUnit.SECONDS), results.get(1).get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("CONVERTED", "LEARNER_REVIEW_REQUIRED");
+        }
+        assertThat(learnerRepository.count()).isOne();
     }
 
     // ------------------------------------------------------------------

@@ -13,7 +13,7 @@ Build real flows. Use fixtures only in tests. Never invent an endpoint, simulate
 - Aim for the information density and familiar controls of Odoo. Use a collapsible left sidebar with grouped modules, active item and labels. The top bar has a drawer toggle, breadcrumbs, permitted search, notification count, account menu and logout. Only staff and owner have school-wide search. Show personal navigation on phones and keep public pages outside the shell.
 - Use a white background, dark text, muted dividers, one strong primary colour, consistent spacing and clear focus rings. Use text and icons with status colours. Make targets at least 44 px on phones. At 360 px use stacked fields, list cards, an agenda and sticky main actions. Keep wide tables or timelines inside their own scroll areas. Support keyboard use, labelled fields, dialog focus return, screen readers and reduced motion.
 - Give each module a title, record count where available, New when supported and a view switcher. Lists have debounced search, filter chips, saved non-sensitive view preferences, Group By, sortable headers and paging. Keep safe filters in the URL and restore them on Back. Cancel stale requests. Use only listed query parameters. Where grouping or search is local, label it “This page” and never present page counts as totals. Do not fetch every page to fake grouping.
-- Use kanban for enquiries, licence cases and breakdowns. Show stage, key dates, responsible person when available and next action. Provide an accessible list alternative. Open a record on click. Allow a stage move only through a valid action, including required input and confirmation. Keep the old stage on failure.
+- Use compact, accessible lists for enquiries, licence cases and breakdowns. Show stage, key dates, responsible person when available and next action. Open a record on click. Allow a stage move only through a valid action, including required input and confirmation. Keep the old stage on failure.
 - Forms start in read mode with a status pipeline, summary, tabs, related record counts and an activity panel. Edit opens a draft. Save validates and submits once. Discard restores the last server values. Warn on navigation with unsaved changes. Show Delete only for a matching DELETE operation. Confirm and Cancel follow the record's real state rules. Distinguish cancelling a record from dismissing a dialog. Ask for reasons and show financial or schedule consequences before destructive actions. Print opens the authorised PDF or a clean print layout without navigation or private notes.
 - Build chatter from actual follow-ups, learner history, call logs, lesson notes and returned events. Show date, author when supplied, next activity and overdue flags. Offer only supported actions such as Add follow-up. There is no general comment or task API.
 - Every view needs loading, empty, filtered-empty, success, permission and recoverable failure states. Show skeletons on first load, retain data during safe refreshes and show when it is stale. Refresh affected details, lists, related counts and dashboards after saves. Keep drafts on validation failure.
@@ -73,7 +73,7 @@ Use the screen names in the API reference below to find every action. Share comp
 ### Today, enquiry and enrolment
 
 - Today shows follow-ups due, tests within seven days, tests without cars, licences expiring in 30 days and documents awaiting verification. Add call counts, unconfirmed lessons, reassignment work and fleet reminders from their own endpoints. Link cards to filtered queues.
-- Use quick search before creating a duplicate. The enquiry form captures learner and caller separately, contact details, source, course, preferences, pickup, licence, trial and next follow-up. The board shows NEW, CONTACTED, TRIAL_BOOKED, TRIAL_DONE, CONVERTED and LOST. Provide follow-up, book/cancel trial, lose with reason, reopen and convert. Preserve existing values and collect only missing learner and parent information. Keep parent consent explicit.
+- Use quick search before creating a duplicate. The enquiry form captures learner and caller separately, contact details, source, course, preferences, pickup, licence, trial and next follow-up. The enquiry list shows NEW, CONTACTED, TRIAL_BOOKED, TRIAL_DONE, CONVERTED and LOST. Provide follow-up, book/cancel trial, lose with reason, reopen and convert. Preserve existing values and collect only missing learner and parent information. Keep parent consent explicit.
 - Open the converted learner directly. Use tabs for contact and pickup, history, documents, enrolments, licence, packages, lessons, progress and billing. Use the returned learner ID throughout. For documents show type, masked ID, verification state, preview, verify or reject with reason. Allow replacement by a new upload where accepted.
 - Select an active course, vehicle type, lesson count and discount. Show course inclusions, minimum age, pricing model and licence help. Owners can maintain courses and deactivate them. Preserve historic prices. Track DRAFT, AWAITING_SIGNATURE, ACTIVE, COMPLETED and CANCELLED. Send the form and display its formPath and expiry. Refresh after signing before offering activation. Show cancellation impact. Check the resulting invoice and training package before offering any recovery action.
 - Public browser route `/enrolment-forms/:token` shows the returned terms, signer name, acceptance checkbox and finger or mouse signature pad with Clear. Submit a PNG or JPEG base64 signature within 700000 characters. Prevent blank signatures and double submission. Show completion, invalid, already used and expired states without loading protected data.
@@ -101,7 +101,7 @@ Use the screen names in the API reference below to find every action. Share comp
 - Fines show challan, vehicle, offence time, amount, due date, trace and payment status. Offer retrace, inspect possible drivers, confirm manually and record payment. Never silently choose between matches.
 - Training Progress shows skills by vehicle type, practice history, overall rating, next focus and mock readiness. Use the instructor's notes-to-write queue. Notes require practice, overall rating 1–4, skillCode/rating pairs and version. Keep staffNote internal. Allow staff to handle feedback and maintain questions. Owners maintain skills.
 - Learners can start, resume by ID and submit mock tests with questionNo and chosenOption. Show results, explanations and readiness only as returned. Use the learner's lesson feedback endpoint separately from the course review. Parents see permitted read-only progress.
-- Licence board stages are DOCS_PENDING, DOCS_COLLECTED, LL_APPLIED, LL_TEST_BOOKED, LL_ISSUED, DL_TEST_BOOKED, PASSED, DL_ISSUED, RETEST_NEEDED, LL_EXPIRED and CLOSED. Show dates, expiry warnings, application details, test office, slot, booking reference and car availability. Respect server waiting periods and retest rules. Record results once. Log government fees separately and refresh billing. Learner licence data comes from My learner and parent licence data from My children.
+- Licence case stages are DOCS_PENDING, DOCS_COLLECTED, LL_APPLIED, LL_TEST_BOOKED, LL_ISSUED, DL_TEST_BOOKED, PASSED, DL_ISSUED, RETEST_NEEDED, LL_EXPIRED and CLOSED. Show dates, expiry warnings, application details, test office, slot, booking reference and car availability. Respect server waiting periods and retest rules. List booked RTO tests first in slot order, before pagination. Record results once. Log government fees separately and refresh billing. Learner licence data comes from My learner and parent licence data from My children.
 
 ### Billing, dashboard, reports and settings
 
@@ -129,7 +129,7 @@ WP7 merges first. WP8, WP9 and WP10 then work in parallel in separate branches. 
 | WP9 owner | frontend/src/features/owner/** | Dashboard, reports, shares, settings, payroll, owner finance actions, course and skill administration, rates, package backfill and owner fleet actions |
 | WP10 personal and public | frontend/src/features/learner/**, frontend/src/features/parent/**, frontend/src/features/instructor/**, frontend/src/features/public/** | All personal workflows and both public token pages |
 
-- WP7 sets up src/main.tsx, router.tsx, services/api.ts, services/auth.ts, permissions, shared DTO types, query keys, components/ui, components/erp, layouts and features/auth. Provide Button, Field, Dialog, DataTable, SearchBar, FilterBar, Kanban, RecordForm, StatusPipeline, ActivityPanel, Calendar, Money, DateTime, FileField, KpiCard, Chart and state components.
+- WP7 sets up src/main.tsx, router.tsx, services/api.ts, services/auth.ts, permissions, shared DTO types, query keys, components/ui, components/erp, layouts and features/auth. Provide Button, Field, Dialog, DataTable, SearchBar, FilterBar, RecordForm, StatusPipeline, ActivityPanel, Calendar, Money, DateTime, FileField, KpiCard, Chart and state components.
 - WP7 creates initial routes.tsx exports in each folder before handoff. Freeze a typed route and menu contract with role, path, label, order, icon and lazy page. Provide owner action slots or links from staff records using IDs. Put shared invoice, receipt, timetable and progress presentation in the base. Avoid imports between sibling features. Centralise dependencies and global styles in WP7.
 - Feature teams replace their own stubs. Use pages, components, api.ts, types.ts and colocated tests. WP8 checks learner, fleet, training and finance integration. WP9 checks finance, shared and training. WP10 checks personal and public contracts across modules. Report gaps to the relevant backend package. Never patch another team's files.
 
@@ -207,7 +207,7 @@ Replace path variables with encoded IDs or tokens. The query column lists accept
 | `POST /api/v1/payroll/{id}/pay` | O | — | `PayPayrollRequest` · version, paidOn, paymentMode, paymentRef | `PayrollResponse` |
 | `GET /api/v1/me/earnings` | I | month | — | `MyEarningsResponse` |
 
-### Vehicles · breakdown board and instructor report
+### Vehicles · breakdown list and instructor report
 
 | Method and path | Roles | Query | Body | Response |
 |---|---|---|---|---|
@@ -346,7 +346,7 @@ Replace path variables with encoded IDs or tokens. The query column lists accept
 | `POST /api/v1/documents/{id}/verify` | OS | — | — | `DocumentResponse` |
 | `POST /api/v1/documents/{id}/reject` | OS | — | `RejectDocumentRequest` · rejectReason | `DocumentResponse` |
 
-### Licence board, case, test booking and fees
+### Licence list, case, test booking and fees
 
 | Method and path | Roles | Query | Body | Response |
 |---|---|---|---|---|
@@ -367,7 +367,7 @@ Replace path variables with encoded IDs or tokens. The query column lists accept
 
 | Method and path | Roles | Query | Body | Response |
 |---|---|---|---|---|
-| `GET /api/v1/rto-tests` | OS | status, testType, licenceCaseId, fromDate, toDate, page, size, sort | — | `PageResponse<RtoTestResponse>` |
+| `GET /api/v1/rto-tests` | OS | q, status, testType, licenceCaseId, fromDate, toDate, page, size, sort | — | `PageResponse<RtoTestResponse>` |
 | `POST /api/v1/rto-tests/{id}/result` | OS | — | `RecordTestResultRequest` · status, resultNote, llNumber, llIssuedOn | `RtoTestResponse` |
 
 ### Top bar · quick search

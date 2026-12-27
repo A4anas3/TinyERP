@@ -8,6 +8,7 @@ public record LearnerHistoryResponse(
         List<LicenceCaseResponse> licenceCases,
         List<LicenceStageLogResponse> stageLogs,
         List<RtoTestResponse> rtoTests,
-        List<ReviewResponse> reviews
+        List<ReviewResponse> reviews,
+        List<ConvertedEnquiryResponse> enquiries
 ) {
 }

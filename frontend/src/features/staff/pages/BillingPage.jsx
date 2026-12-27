@@ -25,7 +25,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { Tabs } from '@/components/ui/tabs';
 import { staffApi } from '../api';
 import { useDebounce, useListParams } from '../hooks/useDebounce';
-import { PageSizeSelector, StatusBadge } from '../components/StaffShared';
+import { DetailToggle, ListSummary, PageSizeSelector, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription } from '../utils';
 import {
   NON_SALARY_EXPENSE_CATEGORIES,
@@ -37,7 +37,9 @@ export function BillingPage() {
   const { pushToast } = useToast();
   const canOwnerFinance = canPerformAction(user, 'cancelOrReissueInvoice');
 
-  const list = useListParams('billing', { size: 20 });
+  const list = useListParams('billing', { size: 10 });
+  const detailed = list.getParam('details') === 'all';
+  const detailToggle = <DetailToggle expanded={detailed} onChange={show => list.updateParams({ details: show ? 'all' : null })} />;
   const activeTab = list.getParam('tab') || 'invoices';
   const debouncedQ = useDebounce(list.q, 300);
 
@@ -235,15 +237,19 @@ export function BillingPage() {
 
   return (
     <div className="space-y-4">
-      <ModuleHeader
+      <ModuleHeader compact
         title="Billing & Collections"
-        subtitle="GST invoices, payment collection, receipts, overdue dues, and non-salary expenses"
         actions={
           <div className="flex flex-wrap gap-2">
             {canOwnerFinance && (
-              <Button asChild variant="secondary" size="sm">
-                <Link to="/owner/payroll">Payroll</Link>
-              </Button>
+              <>
+                <Button asChild variant="secondary" size="sm">
+                  <Link to="/owner/finance" state={{ returnSearch: list.searchParams.toString() }}>Owner Finance</Link>
+                </Button>
+                <Button asChild variant="secondary" size="sm">
+                  <Link to="/owner/payroll">Payroll</Link>
+                </Button>
+              </>
             )}
             {activeTab === 'expenses' && (
               <Button
@@ -280,32 +286,50 @@ export function BillingPage() {
         <div className="p-3">
           {activeTab === 'invoices' && (
             <>
-              <FilterBar search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search invoice # or learner">
+              <FilterBar compact search={list.q} onSearchChange={list.setQuery} searchPlaceholder="Search invoice # or learner">
                 <Select value={list.getParam('status')} onChange={(e) => list.updateParams({ status: e.target.value || null }, true)} className="w-auto min-w-36">
                   <option value="">All statuses</option>
                   {(['ISSUED', 'PART_PAID', 'PAID', 'CANCELLED']).map((s) => <option key={s} value={s}>{enumLabel(s)}</option>)}
                 </Select>
+                {detailToggle}
                 <PageSizeSelector size={list.size} onChange={list.setSize} />
               </FilterBar>
               {invoicesQuery.isError && !invoicesQuery.data ? <ErrorState error={invoicesQuery.error} onRetry={() => void invoicesQuery.refetch()} /> : (
-                <DataTable columns={invoiceCols} data={invoicesQuery.data?.items ?? []} rowKey={(r) => r.id} loading={invoicesQuery.isLoading || invoicesQuery.isFetching} onRowClick={(r) => setSelectedInvoiceId(r.id)} pageInfo={invoicesQuery.data} onPageChange={list.setPage} />
+                <DataTable compact
+                  columns={detailed ? invoiceCols : invoiceCols.filter(col => !['courseName', 'issuedOn'].includes(col.key))}
+                  mobileCardRender={detailed ? undefined : r => (
+                    <ListSummary title={r.learnerName} subtitle={r.invoiceNo} status={r.status}>
+                      <span>Total <Money value={r.grandTotal} /></span>
+                      <span>Due <Money value={r.dueAmount} className={Number(r.dueAmount) > 0 ? 'font-semibold text-rose-700' : ''} /></span>
+                    </ListSummary>
+                  )}
+                  data={invoicesQuery.data?.items ?? []} rowKey={(r) => r.id} loading={invoicesQuery.isLoading || invoicesQuery.isFetching} onRowClick={(r) => setSelectedInvoiceId(r.id)} pageInfo={invoicesQuery.data} onPageChange={list.setPage} />
               )}
             </>
           )}
 
           {activeTab === 'payments' && (
             <>
-              <FilterBar>
+              <FilterBar compact>
                 <Select value={list.getParam('mode')} onChange={(e) => list.updateParams({ mode: e.target.value || null }, true)} className="w-auto min-w-32">
                   <option value="">All modes</option>
                   <option value="CASH">Cash</option>
                   <option value="UPI">UPI</option>
                   <option value="CARD">Card</option>
                 </Select>
+                {detailToggle}
                 <PageSizeSelector size={list.size} onChange={list.setSize} />
               </FilterBar>
               {paymentsQuery.isError && !paymentsQuery.data ? <ErrorState error={paymentsQuery.error} onRetry={() => void paymentsQuery.refetch()} /> : (
-                <DataTable columns={paymentCols} data={paymentsQuery.data?.items ?? []} rowKey={(r) => r.id} loading={paymentsQuery.isLoading || paymentsQuery.isFetching} onRowClick={(r) => setSelectedReceiptId(r.id)} pageInfo={paymentsQuery.data} onPageChange={list.setPage} />
+                <DataTable compact
+                  columns={detailed ? paymentCols : paymentCols.filter(col => !['invoiceNo', 'mode'].includes(col.key))}
+                  mobileCardRender={detailed ? undefined : r => (
+                    <ListSummary title={r.learnerName} subtitle={r.receiptNo} status={r.entryType}>
+                      <DateTime value={r.paidAt} mode="datetime" />
+                      <Money value={r.amount} className={r.entryType === 'REFUND' ? 'font-semibold text-rose-700' : 'font-semibold text-emerald-700'} />
+                    </ListSummary>
+                  )}
+                  data={paymentsQuery.data?.items ?? []} rowKey={(r) => r.id} loading={paymentsQuery.isLoading || paymentsQuery.isFetching} onRowClick={(r) => setSelectedReceiptId(r.id)} pageInfo={paymentsQuery.data} onPageChange={list.setPage} />
               )}
             </>
           )}
@@ -383,7 +407,7 @@ export function BillingPage() {
                   )}
                   {canOwnerFinance && (
                     <Button asChild size="sm" variant="secondary">
-                      <Link to={`/owner/finance?invoiceId=${invDetail.id}`}>Owner Actions</Link>
+                      <Link to={`/owner/finance?invoiceId=${invDetail.id}`} state={{ returnSearch: list.searchParams.toString() }}>Owner Actions</Link>
                     </Button>
                   )}
                 </>

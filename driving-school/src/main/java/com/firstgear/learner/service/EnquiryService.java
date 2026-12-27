@@ -12,6 +12,7 @@ import com.firstgear.learner.dto.response.EnquiryDetailResponse;
 import com.firstgear.learner.dto.response.EnquirySummaryResponse;
 import com.firstgear.learner.dto.response.FollowUpResponse;
 import com.firstgear.learner.dto.response.LearnerDetailResponse;
+import com.firstgear.learner.dto.response.LearnerMatchResponse;
 import com.firstgear.learner.entity.Course;
 import com.firstgear.learner.entity.Enquiry;
 import com.firstgear.learner.entity.EnquiryFollowUp;
@@ -51,6 +52,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class EnquiryService {
@@ -313,7 +315,9 @@ public class EnquiryService {
                 req.startsAt(),
                 Boolean.TRUE.equals(enquiry.getWantsWomanInstructor()),
                 Boolean.TRUE.equals(enquiry.getPickupRequired()),
-                enquiry.getPickupAddress()
+                enquiry.getPickupAddress(),
+                req.instructorId(),
+                req.vehicleId()
         ));
         enquiry.setTrialRequested(true);
         enquiry.setTrialLessonId(booked.trialLessonId());
@@ -386,13 +390,28 @@ public class EnquiryService {
         return enquiryMapper.toDetailResponse(saved, followUpRepository.findByEnquiryIdOrderByDoneAtDesc(id));
     }
 
-    /**
-     * Idempotent conversion: converting the same enquiry twice returns the existing learner
-     * without creating a duplicate or re-publishing EnquiryConverted.
-     */
+    @Transactional(readOnly = true)
+    public List<LearnerMatchResponse> learnerMatches(UUID id, ConvertEnquiryRequest req) {
+        Enquiry enquiry = findById(id);
+        String email = conversionEmail(enquiry, req);
+        return learnerRepository.findConversionMatches(enquiry.getPhone(), email).stream()
+                .map(l -> new LearnerMatchResponse(l.getId(), l.getLearnerNo(), l.getFullName(),
+                        l.getPhone(), l.getEmail(), l.getDateOfBirth(), email != null && email.equalsIgnoreCase(l.getEmail())))
+                .toList();
+    }
+
+    private String conversionEmail(Enquiry enquiry, ConvertEnquiryRequest req) {
+        if (req != null && req.enquiryVersion() != null && !req.enquiryVersion().equals(enquiry.getVersion())) {
+            throw new ConflictException("ENQUIRY_CHANGED", "This enquiry changed. Reopen it and check the details.");
+        }
+        return normalizeEmail(firstNonBlank(req != null ? req.email() : null, enquiry.getEmail()));
+    }
+
+    /** A retry of the same enquiry returns its learner without publishing another conversion. */
     @Transactional
     public LearnerDetailResponse convert(UUID id, ConvertEnquiryRequest req) {
-        Enquiry enquiry = findById(id);
+        Enquiry enquiry = enquiryRepository.findForConversion(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ENQUIRY_NOT_FOUND", "Enquiry not found."));
         if (enquiry.getStatus() == EnquiryStatus.CONVERTED && enquiry.getLearnerId() != null) {
             Learner existing = learnerRepository.findById(enquiry.getLearnerId())
                     .orElseThrow(() -> new ResourceNotFoundException("LEARNER_NOT_FOUND", "Converted learner not found."));
@@ -406,18 +425,46 @@ public class EnquiryService {
             throw new BadRequestException("ENQUIRY_LOST", "Lost enquiry cannot be converted.");
         }
 
+        String email = conversionEmail(enquiry, req);
+        learnerRepository.lockConversionPhone(enquiry.getPhone());
+        if (email != null) {
+            learnerRepository.lockConversionEmail(email);
+        }
+        List<Learner> matches = learnerRepository.findConversionMatches(enquiry.getPhone(), email);
+        UUID selectedId = req != null ? req.existingLearnerId() : null;
+        Set<UUID> reviewed = req != null && req.reviewedLearnerIds() != null ? req.reviewedLearnerIds() : Set.of();
+        if (selectedId != null && !reviewed.isEmpty()) {
+            throw new BadRequestException("INVALID_LEARNER_CHOICE", "Choose one learner or create a separate profile.");
+        }
+        for (Learner match : matches) {
+            if (email != null && email.equalsIgnoreCase(match.getEmail()) && !match.getId().equals(selectedId)) {
+                throw new ConflictException("EMAIL_IN_USE", "Learner " + match.getLearnerNo()
+                        + " already uses this email. Use that learner or correct the email.");
+            }
+        }
+        if (selectedId != null) {
+            Learner existing = matches.stream().filter(l -> l.getId().equals(selectedId)).findFirst()
+                    .orElseThrow(() -> new ConflictException("LEARNER_MATCH_CHANGED",
+                            "This profile no longer matches the phone or email. Check the matches again."));
+            // Only the enquiry points to the returning learner. Keep their original source and profile intact.
+            return completeConversion(enquiry, existing);
+        }
+
+        // A shared phone requires reviewing the current set of people, including concurrent conversions.
+        if (!reviewed.equals(matches.stream().map(Learner::getId).collect(Collectors.toSet()))) {
+            throw new ConflictException("LEARNER_REVIEW_REQUIRED",
+                    "Matching learners changed. Check the matches before creating a separate profile.");
+        }
+        return completeConversion(enquiry, createLearner(enquiry, req, email));
+    }
+
+    private Learner createLearner(Enquiry enquiry, ConvertEnquiryRequest req, String email) {
         LocalDate dob = req != null && req.dateOfBirth() != null ? req.dateOfBirth() : enquiry.getDateOfBirth();
         if (dob == null) {
             throw new BadRequestException("DOB_REQUIRED", "dateOfBirth is required to convert an enquiry to a learner.");
         }
 
-        // L41: accept email during convert if provided, otherwise fall back to enquiry email.
-        String email = firstNonBlank(req != null ? normalizeEmail(req.email()) : null, enquiry.getEmail());
         if (email != null) {
-            learnerRepository.findByEmailIgnoreCase(email).ifPresent(other -> {
-                throw new ConflictException("EMAIL_IN_USE", "Learner " + other.getLearnerNo()
-                        + " already uses this email. Enrol that learner in the new course, or correct the enquiry's email.");
-            });
             enquiry.setEmail(email);
         }
 
@@ -465,8 +512,10 @@ public class EnquiryService {
                 .documentsComplete(false)
                 .build();
 
-        Learner savedLearner = learnerRepository.save(learner);
+        return learnerRepository.save(learner);
+    }
 
+    private LearnerDetailResponse completeConversion(Enquiry enquiry, Learner savedLearner) {
         Instant now = Instant.now();
         enquiry.setStatus(EnquiryStatus.CONVERTED);
         enquiry.setLearnerId(savedLearner.getId());

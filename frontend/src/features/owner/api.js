@@ -136,6 +136,9 @@ export const ownerApi = {
   listPayroll: (month, signal) =>
     schoolApi.get('/api/v1/payroll', month ? { month } : undefined, signal),
 
+  payrollHistory: (params, signal) =>
+    schoolApi.get('/api/v1/payroll/history', params, signal),
+
   generatePayroll: (month) =>
     schoolApi.post('/api/v1/payroll/generate', { month }),
 
@@ -144,6 +147,9 @@ export const ownerApi = {
 
   approvePayroll: (id) =>
     schoolApi.post(`/api/v1/payroll/${enc(id)}/approve`),
+
+  approveAndPayPayroll: (id, body) =>
+    schoolApi.post(`/api/v1/payroll/${enc(id)}/approve-and-pay`, body),
 
   payPayroll: (id, body) =>
     schoolApi.post(`/api/v1/payroll/${enc(id)}/pay`, body),
@@ -230,12 +236,22 @@ export const ownerApi = {
   updateSetting: (key, body) =>
     schoolApi.patch(`/api/v1/settings/${enc(key)}`, body),
 
-  /* Auth-service Admin Role Assignment (requires auth-service ADMIN role) */
+  /* Auth-service user management */
   createAuthUser: (body) =>
     request('/admin/users', { method: 'POST', mode: 'auth', body }),
 
   listAuthUsers: (params, signal) =>
     request('/admin/users', { method: 'GET', mode: 'auth', params, signal }),
+
+  setAuthUserEnabled: (userId, enabled) =>
+    request(`/admin/users/${enc(userId)}/status`, {
+      method: 'PATCH',
+      mode: 'auth',
+      body: { enabled },
+    }),
+
+  deleteAuthUser: (userId) =>
+    request(`/admin/users/${enc(userId)}`, { method: 'DELETE', mode: 'auth' }),
 
   grantAuthUserRole: (userId, role) =>
     request(`/admin/users/${enc(userId)}/roles`, {

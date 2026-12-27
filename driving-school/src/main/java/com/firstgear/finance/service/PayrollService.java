@@ -17,8 +17,11 @@ import com.firstgear.finance.mapper.PayrollMapper;
 import com.firstgear.finance.mapper.TeachingEntryMapper;
 import com.firstgear.finance.repository.PayrollRepository;
 import com.firstgear.finance.repository.TeachingEntryRepository;
+import com.firstgear.shared.dto.response.PageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -80,6 +83,14 @@ public class PayrollService {
                 .build();
         entry.setCreatedByEmail("system");
         teachingEntryRepository.saveAndFlush(entry);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<PayrollResponse> history(UUID instructorId, PayrollStatus status, String q, Pageable pageable) {
+        accessService.requireOwner();
+        PageRequest page = PageRequest.of(pageable.getPageNumber(), Math.min(100, pageable.getPageSize()));
+        return PageResponse.from(payrollRepository.history(instructorId, status, q == null ? "" : q.strip(), page)
+                .map(payrollMapper::toResponse));
     }
 
     @Transactional(readOnly = true)
@@ -186,7 +197,10 @@ public class PayrollService {
         accessService.requireOwner();
         Payroll payroll = payrollRepository.findById(id)
                 .orElseThrow(() -> new FinanceNotFoundException("Payroll not found: " + id));
+        return payrollMapper.toResponse(approveDraft(payroll));
+    }
 
+    private Payroll approveDraft(Payroll payroll) {
         if (payroll.getStatus() != PayrollStatus.DRAFT) {
             throw new FinanceConflictException("INVALID_STATUS", "Only DRAFT payroll can be approved.");
         }
@@ -197,18 +211,32 @@ public class PayrollService {
         // M7: lock unpaid entries up to end of this payroll month to this payroll on approval
         LocalDate monthEnd = payroll.getMonth().plusMonths(1).minusDays(1);
         teachingEntryRepository.assignPayrollIdUpTo(payroll.getInstructorId(), monthEnd, payroll.getId());
-        return payrollMapper.toResponse(payroll);
+        return payroll;
+    }
+
+    @Transactional
+    public PayrollResponse approveAndPay(UUID id, PayPayrollRequest request) {
+        Payroll draft = loadForPayment(id, request.version());
+        return recordPayment(approveDraft(draft), request);
     }
 
     @Transactional
     public PayrollResponse payPayroll(UUID id, PayPayrollRequest request) {
+        return recordPayment(loadForPayment(id, request.version()), request);
+    }
+
+    private Payroll loadForPayment(UUID id, Long version) {
         accessService.requireOwner();
         Payroll payroll = payrollRepository.findById(id)
                 .orElseThrow(() -> new FinanceNotFoundException("Payroll not found: " + id));
 
-        if (!Objects.equals(payroll.getVersion(), request.version())) {
+        if (!Objects.equals(payroll.getVersion(), version)) {
             throw new FinanceConflictException("OPTIMISTIC_LOCK", "Payroll was modified by another user. Please refresh.");
         }
+        return payroll;
+    }
+
+    private PayrollResponse recordPayment(Payroll payroll, PayPayrollRequest request) {
         if (payroll.getStatus() != PayrollStatus.APPROVED) {
             throw new FinanceConflictException("NOT_APPROVED", "Payroll must be APPROVED before it can be paid.");
         }

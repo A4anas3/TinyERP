@@ -27,8 +27,22 @@ public interface TrainingApi {
             Instant startsAt,
             boolean wantsWomanInstructor,
             boolean pickupRequired,
-            String pickupAddress
+            String pickupAddress,
+            UUID instructorId,
+            UUID vehicleId
     ) {
+        public BookTrialCommand(
+                UUID enquiryId,
+                String learnerName,
+                String learnerPhone,
+                String vehicleType,
+                Instant startsAt,
+                boolean wantsWomanInstructor,
+                boolean pickupRequired,
+                String pickupAddress
+        ) {
+            this(enquiryId, learnerName, learnerPhone, vehicleType, startsAt, wantsWomanInstructor, pickupRequired, pickupAddress, null, null);
+        }
     }
 
     record BookedTrialResult(

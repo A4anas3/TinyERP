@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, RefreshCw, RotateCcw, Save, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, RefreshCw, RotateCcw, Save } from 'lucide-react';
 import { FilterBar } from '@/components/erp/FilterBar';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/erp/States';
@@ -13,7 +12,6 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
 import {
   getSettingMeta,
   SETTING_GROUPS,
@@ -146,8 +144,6 @@ function SettingsContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
-
       <ModuleHeader
         title="School Settings"
         subtitle="Changes are validated by key and saved with optimistic locking (version). Deployment secrets are never exposed here."
@@ -199,16 +195,6 @@ function SettingsContent() {
           </Button>
         </div>
       )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
-        <div className="flex items-center gap-2 text-slate-700">
-          <ShieldCheck className="h-4 w-4 text-indigo-600" />
-          <span>Assign school and auth roles to user accounts (requires <code>ADMIN</code> role in auth-service).</span>
-        </div>
-        <Button asChild size="sm" variant="secondary">
-          <Link to="/owner/users">Manage User Roles</Link>
-        </Button>
-      </div>
 
       <FilterBar
         search={search}

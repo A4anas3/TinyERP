@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Download, Edit3, Eye, Plus, RotateCcw, Scale } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { DataTable } from '@/components/erp/DataTable';
 import { FilterBar } from '@/components/erp/FilterBar';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
@@ -30,7 +30,7 @@ import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { ConfirmReasonDialog } from '../components/ConfirmReasonDialog';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
+import { OwnerBackLink } from '../components/OwnerBackLink';
 import { PageSizeBar } from '../components/PageSizeBar';
 import {
   ExpenseCategoryBadge,
@@ -63,6 +63,7 @@ function FinanceContent() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { state } = useLocation();
 
   const initialTab = searchParams.get('tab') ?? 'invoices';
   const [activeTab, setActiveTab] = useState(
@@ -73,7 +74,7 @@ function FinanceContent() {
     setActiveTab(tab);
     const next = new URLSearchParams(searchParams);
     next.set('tab', tab);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, state });
   };
 
   /* -------------------- INVOICES STATE -------------------- */
@@ -87,7 +88,13 @@ function FinanceContent() {
     field: 'issuedOn',
     dir: 'desc',
   });
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
+  const selectedInvoiceId = searchParams.get('invoiceId');
+  function setSelectedInvoiceId(id) {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set('invoiceId', id);
+    else next.delete('invoiceId');
+    setSearchParams(next, { replace: true, state });
+  }
   const [cancelTarget, setCancelTarget] = useState(null);
 
   const debInvQ = useDebounce(invQ, 300);
@@ -632,7 +639,7 @@ function FinanceContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
+      <OwnerBackLink to="/staff/billing">Back to Billing</OwnerBackLink>
 
       <ModuleHeader
         title="Owner Finance Control"

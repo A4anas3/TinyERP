@@ -112,7 +112,7 @@ public class FeedbackService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<FeedbackResponse> list(Integer maxRating, LocalDate from, LocalDate to, Pageable pageable) {
+    public PageResponse<FeedbackResponse> list(Integer maxRating, LocalDate from, LocalDate to, String q, Pageable pageable) {
         Pageable safe = ProgressSupport.sanitizePageable(pageable, ALLOWED_SORTS, DEFAULT_SORT);
         Specification<LessonFeedback> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -127,6 +127,7 @@ public class FeedbackService {
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+        spec = spec.and(ProgressSupport.textSearch(q, "learnerName", "instructorName", "comment"));
         Page<FeedbackResponse> page = feedbackRepository.findAll(spec, safe).map(FeedbackService::toResponse);
         return PageResponse.from(page);
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, RotateCcw, UserPlus, XCircle } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, MessageSquarePlus, Phone, RotateCcw, UserPlus, XCircle } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { useToast } from '@/context/ToastContext';
 import {
@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CheckboxField, Field, Input, Select, Textarea } from '@/components/ui/field';
 import { staffApi } from '../api';
+import { BookTrialDialog } from '../components/BookTrialDialog';
+import { ConvertEnquiryDialog } from '../components/ConvertEnquiryDialog';
 import { InfoItem, ReasonConfirmDialog, StatusBadge } from '../components/StaffShared';
 import { datetimeLocalToIstIso, enumLabel, errorDescription, isoToIstDatetimeLocal } from '../utils';
 
@@ -30,6 +32,8 @@ const PIPELINE_STAGES = [
 export function EnquiryDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const backToList = { pathname: '/staff/enquiries', search: state?.enquirySearch || '' };
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
 
@@ -40,13 +44,11 @@ export function EnquiryDetailPage() {
   const [followUpNote, setFollowUpNote] = useState('');
   const [followUpNext, setFollowUpNext] = useState('');
   const [trialOpen, setTrialOpen] = useState(false);
-  const [trialAt, setTrialAt] = useState('');
   const [cancelTrialOpen, setCancelTrialOpen] = useState(false);
   const [loseOpen, setLoseOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenNext, setReopenNext] = useState('');
-  const [convertOpen, setConvertOpen] = useState(false);
-  const [convertForm, setConvertForm] = useState({});
+  const [conversion, setConversion] = useState(null);
 
   const enquiryQuery = useQuery({
     queryKey: queryKeys.enquiries.detail(id),
@@ -118,17 +120,6 @@ export function EnquiryDetailPage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Could not log follow-up', description: errorDescription(err) }),
   });
 
-  const trialMutation = useMutation({
-    mutationFn: () => staffApi.bookTrial(id, datetimeLocalToIstIso(trialAt)),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Trial lesson booked' });
-      setTrialOpen(false);
-      setTrialAt('');
-      invalidate();
-    },
-    onError: (err) => pushToast({ tone: 'error', title: 'Could not book trial', description: errorDescription(err) }),
-  });
-
   const cancelTrialMutation = useMutation({
     mutationFn: (reason) => staffApi.cancelTrial(id, reason),
     onSuccess: () => {
@@ -160,22 +151,19 @@ export function EnquiryDetailPage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Reopen failed', description: errorDescription(err) }),
   });
 
-  const convertMutation = useMutation({
-    mutationFn: () => staffApi.convertEnquiry(id, convertForm),
-    onSuccess: (learner) => {
-      pushToast({ tone: 'success', title: 'Converted to learner', description: `${learner.learnerNo} ready for enrolment.` });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.learners.all() });
-      invalidate();
-      navigate(`/staff/learners/${learner.id}`);
-    },
-    onError: (err) => pushToast({ tone: 'error', title: 'Conversion failed', description: errorDescription(err) }),
-  });
+  const onConverted = (learner) => {
+    setConversion(null);
+    pushToast({ tone: 'success', title: 'Enquiry linked', description: `${learner.learnerNo} · ${learner.fullName}` });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.learners.all() });
+    invalidate();
+    navigate(`/staff/learners/${learner.id}`);
+  };
 
   if (enquiryQuery.isLoading) return <LoadingSkeleton rows={6} />;
   if (enquiryQuery.isError || !enq) {
     return (
       <div className="space-y-3">
-        <Link to="/staff/enquiries" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
+        <Link to={backToList} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to enquiries
         </Link>
         <ErrorState error={enquiryQuery.error} onRetry={() => void enquiryQuery.refetch()} />
@@ -184,6 +172,14 @@ export function EnquiryDetailPage() {
   }
 
   const isClosed = enq.status === 'CONVERTED' || enq.status === 'LOST';
+  const guidance = {
+    NEW: enq.trialRequested ? 'A trial was requested. Choose Book Trial to schedule it.' : 'Contact the learner, then record the conversation and set the next follow-up.',
+    CONTACTED: enq.trialRequested ? 'A trial was requested. Choose Book Trial to schedule it.' : 'Follow up on the course or offer a trial. Convert when the learner is ready to join.',
+    TRIAL_BOOKED: 'Confirm the trial time with the learner. Use Cancel Trial if their plans change.',
+    TRIAL_DONE: 'Discuss the trial feedback and convert the enquiry if the learner wants to join.',
+    CONVERTED: 'This enquiry is now a learner record. Open the learner to continue.',
+    LOST: 'This enquiry is closed. Reopen it if the learner gets back in touch.',
+  };
   const activityItems = enq.followUps.map((fu) => ({
     id: fu.id,
     type: 'follow_up',
@@ -194,30 +190,21 @@ export function EnquiryDetailPage() {
     nextActivityAt: fu.nextFollowUpAt,
   }));
 
-  const openConvert = () => {
-    setConvertForm({
-      dateOfBirth: enq.dateOfBirth ?? '',
-      email: enq.email ?? '',
-      gender: '',
-      address: enq.pickupAddress ?? '',
-      parentName: '',
-      parentPhone: '',
-      parentEmail: '',
-      parentCanView: false,
-    });
-    setConvertOpen(true);
-  };
-
   return (
     <div className="space-y-3">
-      <Link to="/staff/enquiries" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
+      <Link to={backToList} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
         <ArrowLeft className="h-3.5 w-3.5" /> Back to enquiries
       </Link>
 
       <RecordForm
         title={enq.fullName}
         subtitle={`${enq.enquiryNo} · ${enumLabel(enq.source)}`}
-        stages={PIPELINE_STAGES}
+        stages={PIPELINE_STAGES.map(stage => ({
+          ...stage,
+          completed: stage.key === 'NEW' || (stage.key === 'CONTACTED' && enq.followUps.length > 0) ||
+            (stage.key === 'TRIAL_BOOKED' && Boolean(enq.trialAt)) ||
+            (stage.key === 'TRIAL_DONE' && Boolean(enq.trialFeedback)),
+        }))}
         currentStage={enq.status}
         canEdit={!isClosed}
         isEditing={isEditing}
@@ -229,6 +216,10 @@ export function EnquiryDetailPage() {
         saving={updateMutation.isPending}
         onSave={() => {
           if (!draft) return;
+          if (draft.vehicleType === 'ANY') {
+            document.getElementById('enquiry-vehicle-type')?.focus();
+            return;
+          }
           updateMutation.mutate({
             ...draft,
             email: draft.email || null,
@@ -261,8 +252,8 @@ export function EnquiryDetailPage() {
               </Button>
             )}
             {!isClosed && (
-              <Button type="button" variant="success" size="sm" onClick={openConvert}>
-                <UserPlus className="h-3.5 w-3.5" /> Convert
+              <Button type="button" variant="success" size="sm" onClick={() => setConversion(enq)}>
+                <UserPlus className="h-3.5 w-3.5" /> Convert to learner
               </Button>
             )}
             {!isClosed && (
@@ -285,6 +276,25 @@ export function EnquiryDetailPage() {
             )}
           </>
         }
+        summary={!isEditing && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-60">
+              <h2 className="text-sm font-semibold">{isClosed ? 'Outcome' : 'Next step'}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{guidance[enq.status]}</p>
+              {!isClosed && enq.nextFollowUpAt && (
+                <p className="mt-1 text-xs">Follow up by <DateTime value={enq.nextFollowUpAt} highlightOverdue showTz /></p>
+              )}
+            </div>
+            {!isClosed && <div className="flex flex-wrap gap-2">
+              {enq.phone && <Button asChild variant="secondary" size="sm">
+                <a href={`tel:${enq.phone}`}><Phone aria-hidden="true" />Call {enq.phone}</a>
+              </Button>}
+              <Button size="sm" onClick={() => setFollowUpOpen(true)}>
+                <MessageSquarePlus aria-hidden="true" />Log follow-up
+              </Button>
+            </div>}
+          </div>
+        )}
         chatter={
           <ActivityPanel
             title="Follow-ups"
@@ -296,42 +306,42 @@ export function EnquiryDetailPage() {
       >
         {isEditing && draft ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Full Name" required>
-              <Input value={draft.fullName ?? ''} onChange={(e) => setDraft({ ...draft, fullName: e.target.value })} />
+            <Field label="Full Name" htmlFor="enquiry-full-name" required>
+              <Input id="enquiry-full-name" value={draft.fullName ?? ''} onChange={(e) => setDraft({ ...draft, fullName: e.target.value })} />
             </Field>
-            <Field label="Phone" required>
-              <Input value={draft.phone ?? ''} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+            <Field label="Phone" htmlFor="enquiry-phone" required>
+              <Input id="enquiry-phone" value={draft.phone ?? ''} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
             </Field>
-            <Field label="Email">
-              <Input type="email" value={draft.email ?? ''} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+            <Field label="Email" htmlFor="enquiry-email">
+              <Input id="enquiry-email" type="email" value={draft.email ?? ''} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
             </Field>
-            <Field label="Date of Birth">
-              <Input type="date" value={draft.dateOfBirth ?? ''} onChange={(e) => setDraft({ ...draft, dateOfBirth: e.target.value })} />
+            <Field label="Date of Birth" htmlFor="enquiry-date-of-birth">
+              <Input id="enquiry-date-of-birth" type="date" value={draft.dateOfBirth ?? ''} onChange={(e) => setDraft({ ...draft, dateOfBirth: e.target.value })} />
             </Field>
-            <Field label="Source">
-              <Select value={draft.source ?? 'CALL'} onChange={(e) => setDraft({ ...draft, source: e.target.value })}>
+            <Field label="Source" htmlFor="enquiry-source">
+              <Select id="enquiry-source" value={draft.source ?? 'CALL'} onChange={(e) => setDraft({ ...draft, source: e.target.value })}>
                 {(['CALL', 'WALK_IN', 'WHATSAPP', 'WEBSITE', 'REFERRAL']).map((s) => (
                   <option key={s} value={s}>{enumLabel(s)}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Vehicle Type">
-              <Select value={draft.vehicleType ?? 'CAR'} onChange={(e) => setDraft({ ...draft, vehicleType: e.target.value })}>
+            <Field label="Vehicle Type" htmlFor="enquiry-vehicle-type" error={draft.vehicleType === 'ANY' ? 'Choose Car or Scooter to save this enquiry.' : undefined}>
+              <Select id="enquiry-vehicle-type" value={draft.vehicleType ?? 'CAR'} onChange={(e) => setDraft({ ...draft, vehicleType: e.target.value })}>
                 <option value="CAR">Car</option>
                 <option value="SCOOTER">Scooter</option>
                 <option value="ANY">Any</option>
               </Select>
             </Field>
-            <Field label="Course">
-              <Select value={draft.courseCode ?? ''} onChange={(e) => setDraft({ ...draft, courseCode: e.target.value })}>
+            <Field label="Course" htmlFor="enquiry-course">
+              <Select id="enquiry-course" value={draft.courseCode ?? ''} onChange={(e) => setDraft({ ...draft, courseCode: e.target.value })}>
                 <option value="">Select course…</option>
                 {(coursesQuery.data ?? []).map((c) => (
                   <option key={c.id} value={c.code}>{c.name}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Assigned To (Email)">
-              <Input value={draft.assignedToEmail ?? ''} onChange={(e) => setDraft({ ...draft, assignedToEmail: e.target.value })} />
+            <Field label="Assigned To (Email)" htmlFor="enquiry-assigned-to-email">
+              <Input id="enquiry-assigned-to-email" value={draft.assignedToEmail ?? ''} onChange={(e) => setDraft({ ...draft, assignedToEmail: e.target.value })} />
             </Field>
             <CheckboxField
               label="Has Learner's Licence"
@@ -348,60 +358,76 @@ export function EnquiryDetailPage() {
               checked={Boolean(draft.pickupRequired)}
               onChange={(e) => setDraft({ ...draft, pickupRequired: e.target.checked })}
             />
-            <Field label="Pickup Address">
-              <Input value={draft.pickupAddress ?? ''} onChange={(e) => setDraft({ ...draft, pickupAddress: e.target.value })} />
+            <Field label="Pickup Address" htmlFor="enquiry-pickup-address">
+              <Input id="enquiry-pickup-address" value={draft.pickupAddress ?? ''} onChange={(e) => setDraft({ ...draft, pickupAddress: e.target.value })} />
             </Field>
-            <Field label="Pickup Area">
-              <Input value={draft.pickupArea ?? ''} onChange={(e) => setDraft({ ...draft, pickupArea: e.target.value })} />
+            <Field label="Pickup Area" htmlFor="enquiry-pickup-area">
+              <Input id="enquiry-pickup-area" value={draft.pickupArea ?? ''} onChange={(e) => setDraft({ ...draft, pickupArea: e.target.value })} />
             </Field>
           </div>
         ) : (
-          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <InfoItem label="Learner Phone">{enq.phone}</InfoItem>
-            <InfoItem label="Email">{enq.email || '—'}</InfoItem>
-            <InfoItem label="Date of Birth"><DateTime value={enq.dateOfBirth} mode="dateOnly" /></InfoItem>
-            <InfoItem label="Course">{enq.courseName || 'Not selected'}</InfoItem>
-            <InfoItem label="Vehicle Type"><StatusBadge status={enq.vehicleType} /></InfoItem>
-            <InfoItem label="Has Learner Licence">{enq.hasLearnerLicence ? 'Yes' : 'No'}</InfoItem>
-            <InfoItem label="Woman Instructor">{enq.wantsWomanInstructor ? 'Requested' : 'No preference'}</InfoItem>
-            <InfoItem label="Home Pickup">
-              {enq.pickupRequired ? `${enq.pickupAddress || 'Yes'} (${enq.pickupArea || '—'})` : 'No'}
-            </InfoItem>
-            <InfoItem label="Next Follow-up">
-              <DateTime value={enq.nextFollowUpAt} mode="datetime" highlightOverdue />
-            </InfoItem>
-            <InfoItem label="Caller">{enq.enquirerName ? `${enq.enquirerName} (${enq.enquirerRelation || 'Caller'})` : 'Self'}</InfoItem>
-            <InfoItem label="Caller Phone">{enq.enquirerPhone || '—'}</InfoItem>
-            <InfoItem label="Trial">{enq.trialAt ? <><DateTime value={enq.trialAt} mode="datetime" /> · {enq.trialInstructorName || ''}</> : 'Not booked'}</InfoItem>
-            {enq.trialFeedback && <InfoItem label="Trial Feedback">{enq.trialFeedback}</InfoItem>}
-            {enq.lostReason && <InfoItem label="Lost Reason"><span className="text-rose-700">{enq.lostReason}</span></InfoItem>}
-          </dl>
+          <div className="space-y-5">
+            <section>
+              <h2 className="mb-3 text-sm font-semibold text-primary">Contact details</h2>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 [&_dd]:wrap-anywhere">
+                <InfoItem label="Learner Phone">{enq.phone}</InfoItem>
+                <InfoItem label="Email">{enq.email || '—'}</InfoItem>
+                <InfoItem label="Date of Birth"><DateTime value={enq.dateOfBirth} mode="dateOnly" /></InfoItem>
+                <InfoItem label="Caller">{enq.enquirerName ? `${enq.enquirerName} (${enq.enquirerRelation || 'Caller'})` : 'Self'}</InfoItem>
+                <InfoItem label="Caller Phone">{enq.enquirerPhone || '—'}</InfoItem>
+                <InfoItem label="Assigned to">{enq.assignedToEmail || 'Unassigned'}</InfoItem>
+              </dl>
+            </section>
+            <section className="border-t pt-4">
+              <h2 className="mb-3 text-sm font-semibold text-primary">Course and preferences</h2>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <InfoItem label="Course">{enq.courseName || 'Not selected'}</InfoItem>
+                <InfoItem label="Vehicle Type"><StatusBadge status={enq.vehicleType} /></InfoItem>
+                <InfoItem label="Has Learner Licence">{enq.hasLearnerLicence ? 'Yes' : 'No'}</InfoItem>
+                <InfoItem label="Woman Instructor">{enq.wantsWomanInstructor ? 'Requested' : 'No preference'}</InfoItem>
+                <InfoItem label="Home Pickup">
+                  {enq.pickupRequired ? `${enq.pickupAddress || 'Yes'} (${enq.pickupArea || '—'})` : 'No'}
+                </InfoItem>
+              </dl>
+            </section>
+            <section className="border-t pt-4">
+              <h2 className="mb-3 text-sm font-semibold text-primary">Follow-up and trial</h2>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <InfoItem label="Next Follow-up">
+                  <DateTime value={enq.nextFollowUpAt} mode="datetime" highlightOverdue={!isClosed} />
+                </InfoItem>
+                <InfoItem label="Trial">{enq.trialAt ? <><DateTime value={enq.trialAt} mode="datetime" /> · {enq.trialInstructorName || ''}</> : 'Not booked'}</InfoItem>
+                {enq.trialFeedback && <InfoItem label="Trial Feedback">{enq.trialFeedback}</InfoItem>}
+                {enq.lostReason && <InfoItem label="Lost Reason"><span className="text-rose-700">{enq.lostReason}</span></InfoItem>}
+              </dl>
+            </section>
+          </div>
         )}
       </RecordForm>
 
       {/* Add Follow-up */}
       <Dialog open={followUpOpen} onOpenChange={setFollowUpOpen}>
-        <DialogContent title="Add Follow-up" size="sm">
+        <DialogContent title="Add Follow-up" description={`Record your conversation with ${enq.fullName} and plan the next contact.`} size="sm">
           <div className="space-y-3">
-            <Field label="Channel" required>
-              <Select value={followUpChannel} onChange={(e) => setFollowUpChannel(e.target.value)}>
+            <Field label="Channel" htmlFor="enquiry-channel" required>
+              <Select id="enquiry-channel" value={followUpChannel} onChange={(e) => setFollowUpChannel(e.target.value)}>
                 {(['CALL', 'WHATSAPP', 'WALK_IN', 'EMAIL']).map((ch) => (
                   <option key={ch} value={ch}>{enumLabel(ch)}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Note" required>
-              <Textarea value={followUpNote} onChange={(e) => setFollowUpNote(e.target.value)} placeholder="Summary of conversation…" />
+            <Field label="Note" htmlFor="enquiry-note" required>
+              <Textarea id="enquiry-note" value={followUpNote} onChange={(e) => setFollowUpNote(e.target.value)} placeholder="Asked about weekend lessons. Call back after 5 pm." />
             </Field>
-            <Field label="Next Follow-up (IST)" required={!isClosed}>
-              <Input type="datetime-local" value={followUpNext} onChange={(e) => setFollowUpNext(e.target.value)} />
+            <Field label="Next Follow-up (IST)" htmlFor="enquiry-next-follow-up-ist" required={!isClosed}>
+              <Input id="enquiry-next-follow-up-ist" type="datetime-local" value={followUpNext} onChange={(e) => setFollowUpNext(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setFollowUpOpen(false)}>Cancel</Button>
               <Button
                 variant="primary"
                 loading={followUpMutation.isPending}
-                disabled={!followUpNote.trim()}
+                disabled={!followUpNote.trim() || (!isClosed && !followUpNext)}
                 onClick={() => followUpMutation.mutate()}
               >
                 Save Follow-up
@@ -412,21 +438,21 @@ export function EnquiryDetailPage() {
       </Dialog>
 
       {/* Book Trial */}
-      <Dialog open={trialOpen} onOpenChange={setTrialOpen}>
-        <DialogContent title="Book Trial Lesson" size="sm">
-          <div className="space-y-3">
-            <Field label="Trial Date & Time (IST)" required>
-              <Input type="datetime-local" value={trialAt} onChange={(e) => setTrialAt(e.target.value)} />
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setTrialOpen(false)}>Cancel</Button>
-              <Button variant="primary" loading={trialMutation.isPending} disabled={!trialAt} onClick={() => trialMutation.mutate()}>
-                Book Trial
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {trialOpen && (
+        <BookTrialDialog
+          enquiry={enq}
+          onClose={() => setTrialOpen(false)}
+          onBooked={(updated) => {
+            pushToast({
+              tone: 'success',
+              title: 'Trial lesson booked',
+              description: updated?.trialInstructorName ? `Instructor: ${updated.trialInstructorName}` : undefined,
+            });
+            setTrialOpen(false);
+            invalidate();
+          }}
+        />
+      )}
 
       {/* Cancel Trial */}
       <ReasonConfirmDialog
@@ -459,8 +485,8 @@ export function EnquiryDetailPage() {
       <Dialog open={reopenOpen} onOpenChange={setReopenOpen}>
         <DialogContent title="Reopen Enquiry" size="sm">
           <div className="space-y-3">
-            <Field label="Next Follow-up (IST)" required>
-              <Input
+            <Field label="Next Follow-up (IST)" htmlFor="enquiry-reopen-time" required>
+              <Input id="enquiry-reopen-time"
                 type="datetime-local"
                 value={reopenNext}
                 onChange={(e) => setReopenNext(e.target.value)}
@@ -481,86 +507,13 @@ export function EnquiryDetailPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Convert to Learner */}
-      <Dialog open={convertOpen} onOpenChange={setConvertOpen}>
-        <DialogContent
-          title="Convert Enquiry to Learner"
-          description="Existing contact and preference values are preserved. Fill in only missing details."
-          size="md"
-        >
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Date of Birth">
-                <Input
-                  type="date"
-                  value={convertForm.dateOfBirth ?? ''}
-                  onChange={(e) => setConvertForm((f) => ({ ...f, dateOfBirth: e.target.value }))}
-                />
-              </Field>
-              <Field label="Email (for learner login)" hint="Learners without email cannot sign in.">
-                <Input
-                  type="email"
-                  value={convertForm.email ?? ''}
-                  onChange={(e) => setConvertForm((f) => ({ ...f, email: e.target.value }))}
-                />
-              </Field>
-              <Field label="Gender">
-                <Select
-                  value={convertForm.gender ?? ''}
-                  onChange={(e) => setConvertForm((f) => ({ ...f, gender: e.target.value }))}
-                >
-                  <option value="">Select…</option>
-                  <option value="FEMALE">Female</option>
-                  <option value="MALE">Male</option>
-                  <option value="OTHER">Other</option>
-                </Select>
-              </Field>
-              <Field label="Address">
-                <Input
-                  value={convertForm.address ?? ''}
-                  onChange={(e) => setConvertForm((f) => ({ ...f, address: e.target.value }))}
-                />
-              </Field>
-            </div>
-            <div className="border-t border-slate-200 pt-3">
-              <p className="mb-2 text-xs font-semibold uppercase text-slate-600">Parent / Guardian (optional)</p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Parent Name">
-                  <Input
-                    value={convertForm.parentName ?? ''}
-                    onChange={(e) => setConvertForm((f) => ({ ...f, parentName: e.target.value }))}
-                  />
-                </Field>
-                <Field label="Parent Phone">
-                  <Input
-                    value={convertForm.parentPhone ?? ''}
-                    onChange={(e) => setConvertForm((f) => ({ ...f, parentPhone: e.target.value }))}
-                  />
-                </Field>
-                <Field label="Parent Email" className="sm:col-span-2">
-                  <Input
-                    type="email"
-                    value={convertForm.parentEmail ?? ''}
-                    onChange={(e) => setConvertForm((f) => ({ ...f, parentEmail: e.target.value }))}
-                  />
-                </Field>
-              </div>
-              <CheckboxField
-                className="mt-2"
-                label="Parent has consent to view progress, licence & billing"
-                checked={Boolean(convertForm.parentCanView)}
-                onChange={(e) => setConvertForm((f) => ({ ...f, parentCanView: e.target.checked }))}
-              />
-            </div>
-            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-              <Button variant="secondary" onClick={() => setConvertOpen(false)}>Cancel</Button>
-              <Button variant="success" loading={convertMutation.isPending} onClick={() => convertMutation.mutate()}>
-                Convert to Learner
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {conversion && (
+        <ConvertEnquiryDialog
+          enquiry={conversion}
+          onClose={() => setConversion(null)}
+          onConverted={onConverted}
+        />
+      )}
     </div>
   );
 }

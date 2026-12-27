@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Info, Minus, ShieldCheck } from 'lucide-react';
+import { Check, Minus, ShieldCheck } from 'lucide-react';
 import { DataTable } from '@/components/erp/DataTable';
 import { FilterBar } from '@/components/erp/FilterBar';
 import { ModuleHeader } from '@/components/erp/ModuleHeader';
@@ -17,10 +17,9 @@ import {
 import { queryKeys } from '@/lib/queryKeys';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { UserRoleManager } from '../components/UserRoleManager';
-import { useDebounce } from '../hooks/useDebounce';
 
 const ROLE_MATRIX = [
   { area: 'Business Dashboard & KPIs', OWNER: true, STAFF: false, INSTRUCTOR: false, LEARNER: false, PARENT: false },
@@ -49,15 +48,14 @@ function CellMark({ allowed }) {
   );
 }
 
-function UsersRolesContent() {
+function InstructorDirectory() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(20);
-  const debSearch = useDebounce(search, 300);
 
   const instructorsQuery = useQuery({
-    queryKey: queryKeys.instructors.list({ q: debSearch, page, size, scope: 'roles-view' }),
-    queryFn: ({ signal }) => ownerApi.listInstructors({ q: debSearch || undefined, page, size }, signal),
+    queryKey: queryKeys.instructors.list({ q: search, page, size, scope: 'roles-view' }),
+    queryFn: ({ signal }) => ownerApi.listInstructors({ q: search || undefined, page, size }, signal),
     placeholderData: (prev) => prev,
   });
 
@@ -75,102 +73,93 @@ function UsersRolesContent() {
   ];
 
   return (
-    <div className="space-y-4">
-      <OwnerSubNav />
-
-      <ModuleHeader
-        title="Roles & Access Overview"
-        subtitle="Driving school role matrix across OWNER, STAFF, INSTRUCTOR, LEARNER, and PARENT."
+    <section className="space-y-2">
+      <h2 className="text-sm font-bold text-black">School Instructor Accounts</h2>
+      <FilterBar
+        search={search}
+        onSearchChange={(q) => {
+          setSearch(q);
+          setPage(0);
+        }}
+        searchPlaceholder="Search instructor name, code, or email…"
       />
-
-      <div className="flex items-start gap-2.5 rounded-lg border border-sky-300 bg-sky-50 p-3 text-xs text-sky-950">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
-        <div>
-          <p className="font-semibold">Manage school logins</p>
-          <p className="mt-0.5">
-            To create users or change roles here, sign in with both OWNER and ADMIN access.
-            Learner and instructor records are managed separately.
-          </p>
-        </div>
-      </div>
-
-      {/* Auth-service User Role Assignment */}
-      <UserRoleManager />
-
-      {/* Role Matrix */}
-      <section className="rounded-lg border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
-          <ShieldCheck className="h-4 w-4 text-indigo-600" />
-          <h2 className="text-sm font-bold text-black">FirstGear Permission Matrix</h2>
-        </div>
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Module / Capability</TableHead>
-              <TableHead className="text-center text-primary">OWNER</TableHead>
-              <TableHead className="text-center">STAFF</TableHead>
-              <TableHead className="text-center">INSTRUCTOR</TableHead>
-              <TableHead className="text-center">LEARNER</TableHead>
-              <TableHead className="text-center">PARENT</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {ROLE_MATRIX.map((row) => (
-              <TableRow key={row.area}>
-                <TableCell className="py-2 font-medium">{row.area}</TableCell>
-                <TableCell className="py-2 text-center"><CellMark allowed={row.OWNER} /></TableCell>
-                <TableCell className="py-2 text-center"><CellMark allowed={row.STAFF} /></TableCell>
-                <TableCell className="py-2 text-center"><CellMark allowed={row.INSTRUCTOR} /></TableCell>
-                <TableCell className="py-2 text-center"><CellMark allowed={row.LEARNER} /></TableCell>
-                <TableCell className="py-2 text-center"><CellMark allowed={row.PARENT} /></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </section>
-
-      {/* Instructor directory */}
-      <section className="space-y-2">
-        <h2 className="text-sm font-bold text-black">School Instructor Accounts</h2>
-        <FilterBar
-          search={search}
-          onSearchChange={(q) => {
-            setSearch(q);
-            setPage(0);
-          }}
-          searchPlaceholder="Search instructor name, code, or email…"
+      <PageSizeBar
+        pageSize={size}
+        onPageSizeChange={(sz) => {
+          setSize(sz);
+          setPage(0);
+        }}
+        totalItems={instructorsQuery.data?.totalItems}
+        isFetching={instructorsQuery.isFetching}
+        onRefresh={() => void instructorsQuery.refetch()}
+      />
+      {instructorsQuery.isError ? (
+        <ErrorState error={instructorsQuery.error} onRetry={() => void instructorsQuery.refetch()} />
+      ) : (
+        <DataTable
+          columns={columns}
+          data={instructorsQuery.data?.items ?? []}
+          rowKey={(i) => i.id}
+          loading={instructorsQuery.isLoading}
+          pageInfo={instructorsQuery.data}
+          onPageChange={setPage}
         />
-        <PageSizeBar
-          pageSize={size}
-          onPageSizeChange={(sz) => {
-            setSize(sz);
-            setPage(0);
-          }}
-          totalItems={instructorsQuery.data?.totalItems}
-          isFetching={instructorsQuery.isFetching}
-          onRefresh={() => void instructorsQuery.refetch()}
-        />
-        {instructorsQuery.isError ? (
-          <ErrorState error={instructorsQuery.error} onRetry={() => void instructorsQuery.refetch()} />
-        ) : (
-          <DataTable
-            columns={columns}
-            data={instructorsQuery.data?.items ?? []}
-            rowKey={(i) => i.id}
-            loading={instructorsQuery.isLoading}
-            pageInfo={instructorsQuery.data}
-            onPageChange={setPage}
-          />
-        )}
-      </section>
-    </div>
+      )}
+    </section>
   );
 }
+
+function PermissionMatrix() {
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white shadow-xs">
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+        <ShieldCheck className="h-4 w-4 text-indigo-600" />
+        <h2 className="text-sm font-bold text-black">FirstGear Permission Matrix</h2>
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Module / Capability</TableHead>
+            <TableHead className="text-center text-primary">OWNER</TableHead>
+            <TableHead className="text-center">STAFF</TableHead>
+            <TableHead className="text-center">INSTRUCTOR</TableHead>
+            <TableHead className="text-center">LEARNER</TableHead>
+            <TableHead className="text-center">PARENT</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {ROLE_MATRIX.map((row) => (
+            <TableRow key={row.area}>
+              <TableCell className="py-2 font-medium">{row.area}</TableCell>
+              <TableCell className="py-2 text-center"><CellMark allowed={row.OWNER} /></TableCell>
+              <TableCell className="py-2 text-center"><CellMark allowed={row.STAFF} /></TableCell>
+              <TableCell className="py-2 text-center"><CellMark allowed={row.INSTRUCTOR} /></TableCell>
+              <TableCell className="py-2 text-center"><CellMark allowed={row.LEARNER} /></TableCell>
+              <TableCell className="py-2 text-center"><CellMark allowed={row.PARENT} /></TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </section>
+  );
+}
+
+const sections = [
+  { id: 'users', label: 'Users' },
+  { id: 'permissions', label: 'Permissions' },
+  { id: 'instructors', label: 'Instructors' },
+];
 
 export function UsersRolesPage() {
   return (
     <OwnerGuard>
-      <UsersRolesContent />
+      <ModuleHeader title="User Management" compact />
+      <Tabs items={sections} defaultValue="users" aria-label="User management"
+        className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+        <TabsContent value="users"><UserRoleManager /></TabsContent>
+        <TabsContent value="permissions" className="p-3"><PermissionMatrix /></TabsContent>
+        <TabsContent value="instructors" className="p-3"><InstructorDirectory /></TabsContent>
+      </Tabs>
     </OwnerGuard>
   );
 }

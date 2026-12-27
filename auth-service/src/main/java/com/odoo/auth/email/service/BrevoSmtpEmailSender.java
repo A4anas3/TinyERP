@@ -1,40 +1,47 @@
 package com.odoo.auth.email.service;
 
 import com.odoo.auth.config.AppMailProperties;
-import java.util.List;
-import java.util.Map;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.util.HtmlUtils;
 
-@Service
-public class BrevoApiEmailSender implements EmailSender {
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
-    private static final Logger log = LoggerFactory.getLogger(BrevoApiEmailSender.class);
-    private static final String ENDPOINT = "https://api.brevo.com/v3/smtp/email";
+/**
+ * Sends plain, clean multipart (plain text + HTML) authentication emails asynchronously via SMTP
+ * (Brevo in production, or Mailpit in local dev). Never logs tokens, full links, or credentials,
+ * and swallows delivery failures so callers never leak account existence or roll back signup.
+ */
+@Service
+public class BrevoSmtpEmailSender implements EmailSender {
+
+    private static final Logger log = LoggerFactory.getLogger(BrevoSmtpEmailSender.class);
+    private static final Pattern TOKEN_QUERY_PARAM = Pattern.compile("token=[^\\s&\"'<>]+");
 
     private static final String VERIFY_SUBJECT = "Verify your email address";
     private static final String RESET_SUBJECT = "Reset your password";
 
-    private final RestClient client;
-    private final String apiKey;
-    private final String from;
+    private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final AppMailProperties mailProperties;
+    private final String smtpHost;
 
-    public BrevoApiEmailSender(@Qualifier("brevoClient") RestClient client,
-                               AppMailProperties mailProperties,
-                               @Value("${app.mail.api-key:}") String apiKey) {
-        this.client = client;
-        this.apiKey = apiKey.strip();
-        this.from = mailProperties.from() == null ? "" : mailProperties.from().strip();
-        if (this.apiKey.isEmpty() || from.isEmpty()) {
-            log.warn("Auth email delivery requires BREVO_API_KEY and MAIL_FROM.");
-        }
+    public BrevoSmtpEmailSender(
+            ObjectProvider<JavaMailSender> mailSenderProvider,
+            AppMailProperties mailProperties,
+            @Value("${spring.mail.host:}") String smtpHost
+    ) {
+        this.mailSenderProvider = mailSenderProvider;
+        this.mailProperties = mailProperties;
+        this.smtpHost = smtpHost;
     }
 
     @Async
@@ -65,7 +72,7 @@ public class BrevoApiEmailSender implements EmailSender {
                 </html>
                 """.formatted(escapedGreeting, escapedLink, escapedLink);
 
-        sendEmail("verification", recipientEmail, VERIFY_SUBJECT, plainText, htmlText);
+        sendEmail("verification", recipientEmail, VERIFY_SUBJECT, plainText, htmlText, verificationLink);
     }
 
     @Async
@@ -96,32 +103,47 @@ public class BrevoApiEmailSender implements EmailSender {
                 </html>
                 """.formatted(escapedGreeting, escapedLink, escapedLink);
 
-        sendEmail("password reset", recipientEmail, RESET_SUBJECT, plainText, htmlText);
+        sendEmail("password reset", recipientEmail, RESET_SUBJECT, plainText, htmlText, resetLink);
     }
 
-    private void sendEmail(String emailType, String recipientEmail, String subject,
-                           String plainText, String htmlText) {
-        if (apiKey.isEmpty() || from.isEmpty() || recipientEmail == null || recipientEmail.isBlank()) {
-            log.error("Cannot send {} email. Check BREVO_API_KEY, MAIL_FROM and recipient.", emailType);
+    private void sendEmail(
+            String emailType,
+            String recipientEmail,
+            String subject,
+            String plainText,
+            String htmlText,
+            String sensitiveLink
+    ) {
+        JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
+        String fromAddress = mailProperties.from();
+        if (mailSender == null || smtpHost == null || smtpHost.isBlank()) {
+            log.error("Cannot send {} email: SMTP host (BREVO_SMTP_HOST) is not configured.", emailType);
             return;
         }
+        if (fromAddress == null || fromAddress.isBlank()) {
+            log.error("Cannot send {} email: sender address (MAIL_FROM) is not configured.", emailType);
+            return;
+        }
+        if (recipientEmail == null || recipientEmail.isBlank()) {
+            log.error("Cannot send {} email: recipient address is missing.", emailType);
+            return;
+        }
+
         try {
-            client.post().uri(ENDPOINT)
-                    .header("api-key", apiKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of(
-                            "sender", Map.of("email", from),
-                            "to", List.of(Map.of("email", recipientEmail.strip())),
-                            "subject", subject,
-                            "textContent", plainText,
-                            "htmlContent", htmlText))
-                    .retrieve()
-                    .onStatus(status -> !status.is2xxSuccessful(), (request, response) ->
-                            log.error("Brevo rejected {} email (HTTP {}).", emailType, response.getStatusCode().value()))
-                    .toBodilessEntity();
-        } catch (RuntimeException ex) {
-            // Provider messages can include the recipient, token or request details.
-            log.error("Failed to send {} email ({}).", emailType, ex.getClass().getSimpleName());
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(
+                    message,
+                    MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
+                    StandardCharsets.UTF_8.name()
+            );
+            helper.setFrom(fromAddress.trim());
+            helper.setTo(recipientEmail);
+            helper.setSubject(subject);
+            helper.setText(plainText, htmlText);
+            mailSender.send(message);
+        } catch (MessagingException | RuntimeException ex) {
+            log.error("Failed to send {} email ({}): {}",
+                    emailType, ex.getClass().getSimpleName(), sanitizeErrorMessage(ex, sensitiveLink));
         }
     }
 
@@ -131,5 +153,25 @@ public class BrevoApiEmailSender implements EmailSender {
         }
         String sanitized = fullName.replace("\r", " ").replace("\n", " ").trim();
         return sanitized.isEmpty() ? "Hi," : "Hi " + sanitized + ",";
+    }
+
+    private static String sanitizeErrorMessage(Throwable ex, String sensitiveLink) {
+        String message = ex.getMessage();
+        if (message == null || message.isBlank()) {
+            return "no details";
+        }
+        String sanitized = sensitiveLink == null || sensitiveLink.isEmpty()
+                ? message
+                : message.replace(sensitiveLink, "[redacted]");
+        if (sensitiveLink != null) {
+            int queryIdx = sensitiveLink.indexOf("?token=");
+            if (queryIdx >= 0) {
+                String rawToken = sensitiveLink.substring(queryIdx + "?token=".length());
+                if (!rawToken.isEmpty()) {
+                    sanitized = sanitized.replace(rawToken, "[redacted]");
+                }
+            }
+        }
+        return TOKEN_QUERY_PARAM.matcher(sanitized).replaceAll("token=[redacted]");
     }
 }

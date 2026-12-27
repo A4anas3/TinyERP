@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { staffApi } from '@/features/staff/api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,7 +26,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
+import { OwnerBackLink } from '../components/OwnerBackLink';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { useDebounce } from '../hooks/useDebounce';
 
@@ -38,6 +38,7 @@ function RatesContent() {
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(20);
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const instructorId = params.get('instructorId');
   const detailQuery = useQuery({
     queryKey: queryKeys.instructors.detail(instructorId),
@@ -134,7 +135,7 @@ function RatesContent() {
       key: 'actions',
       header: 'Actions',
       render: (i) => (
-        <Button size="sm" variant="primary" onClick={() => setParams({ instructorId: i.id })}>
+        <Button size="sm" variant="primary" onClick={() => setParams({ instructorId: i.id }, { state })}>
           <IndianRupee className="h-3.5 w-3.5" />
           Manage Rates
         </Button>
@@ -144,7 +145,7 @@ function RatesContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
+      <OwnerBackLink to="/staff/instructors">Back to Instructors</OwnerBackLink>
 
       <ModuleHeader
         title="Instructor Hourly Rates (OWNER Only)"
@@ -213,7 +214,7 @@ function RatesContent() {
         open={Boolean(selected)}
         onOpenChange={(open) => {
           if (!open) {
-            setParams({}, { replace: true });
+            setParams({}, { replace: true, state });
             setHourlyRate('');
             setFromDate(todayIst());
           }

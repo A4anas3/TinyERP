@@ -1,6 +1,7 @@
 package com.firstgear.training.schedule;
 
 import com.firstgear.shared.api.TrainingApi;
+import com.firstgear.shared.exception.ConflictException;
 import com.firstgear.shared.event.VehicleAvailableAgain;
 import com.firstgear.shared.event.VehicleUnavailable;
 import com.firstgear.shared.event.VehicleSaved;
@@ -251,5 +252,41 @@ class TrainingReassignmentAndApiTest extends IntegrationTestBase {
                 "SELECT COUNT(*) FROM common.notification WHERE template_code = 'LESSON_REMINDER' AND ref_id = ? AND channel = 'SMS'",
                 Integer.class, l.getId());
         assertThat(count2).isEqualTo(2);
+    }
+
+    @Test
+    void bookTrialRespectsSelectedInstructorAndRejectsUnavailableChoice() {
+        UUID ins1 = TrainingTestFixtures.createInstructorWithShiftAndRate(
+                jdbcTemplate, "INS-01", "Ramesh", "ramesh@firstgear.test",
+                InstructorGender.MALE, true, false, new BigDecimal("200.00"), BusinessTime.today().minusDays(1));
+        UUID ins2 = TrainingTestFixtures.createInstructorWithShiftAndRate(
+                jdbcTemplate, "INS-02", "Meera", "meera@firstgear.test",
+                InstructorGender.FEMALE, true, false, new BigDecimal("200.00"), BusinessTime.today().minusDays(1));
+        TrainingTestFixtures.createVehicle(vehicleCopyService, "CAR-01", "MH12AA0001", "CAR", true, "AVAILABLE");
+        UUID car2 = TrainingTestFixtures.createVehicle(vehicleCopyService, "CAR-02", "MH12AA0002", "CAR", true, "AVAILABLE");
+
+        Instant slot = BusinessTime.toInstant(tomorrow, LocalTime.of(10, 0));
+        UUID enquiry1 = UUID.randomUUID();
+        var booked = trainingApi.bookTrial(new TrainingApi.BookTrialCommand(
+                enquiry1, "Asha", "9911000091", "CAR", slot, false, false, null, ins2, car2));
+        assertThat(booked.instructorName()).isEqualTo("Meera");
+        Lesson saved = lessonRepository.findById(booked.trialLessonId()).orElseThrow();
+        assertThat(saved.getInstructorId()).isEqualTo(ins2);
+        assertThat(saved.getVehicleId()).isEqualTo(car2);
+
+        // Requesting Meera again at the exact same slot must fail instead of silently picking Ramesh.
+        UUID enquiry2 = UUID.randomUUID();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                trainingApi.bookTrial(new TrainingApi.BookTrialCommand(
+                        enquiry2, "Priya", "9911000092", "CAR", slot, false, false, null, ins2, null)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Selected instructor");
+
+        // Requesting a male instructor when wantsWomanInstructor=true must also fail cleanly.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                trainingApi.bookTrial(new TrainingApi.BookTrialCommand(
+                        enquiry2, "Priya", "9911000092", "CAR", slot, true, false, null, ins1, null)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Selected instructor");
     }
 }

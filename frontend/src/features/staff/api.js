@@ -30,13 +30,19 @@ export const staffApi = {
     schoolApi.patch(`/api/v1/enquiries/${enc(id)}`, body),
   addFollowUp: (id, body) =>
     schoolApi.post(`/api/v1/enquiries/${enc(id)}/follow-ups`, body),
-  bookTrial: (id, startsAt) =>
-    schoolApi.post(`/api/v1/enquiries/${enc(id)}/trial`, { startsAt }),
+  bookTrial: (id, startsAt, instructorId, vehicleId) =>
+    schoolApi.post(`/api/v1/enquiries/${enc(id)}/trial`, {
+      startsAt,
+      ...(instructorId ? { instructorId } : {}),
+      ...(vehicleId ? { vehicleId } : {}),
+    }),
   cancelTrial: (id, reason) =>
     schoolApi.post(
       `/api/v1/enquiries/${enc(id)}/trial/cancel`,
       reason ? { reason } : {},
     ),
+  learnerMatches: (id, body, signal) =>
+    schoolApi.post(`/api/v1/enquiries/${enc(id)}/learner-matches`, body, undefined, signal),
   convertEnquiry: (id, body) =>
     schoolApi.post(`/api/v1/enquiries/${enc(id)}/convert`, body),
   markEnquiryLost: (id, lostReason) =>

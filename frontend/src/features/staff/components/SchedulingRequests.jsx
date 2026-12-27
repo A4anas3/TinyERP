@@ -7,7 +7,7 @@ import { staffApi } from '../api';
 
 const channels = { CALL: 'Phone', WHATSAPP: 'WhatsApp', IN_PERSON: 'In person' };
 
-export function SchedulingRequests({ learnerId }) {
+export function SchedulingRequests({ learnerId, collapsible = false }) {
   const client = useQueryClient();
   const [channel, setChannel] = useState('CALL');
   const [text, setText] = useState('');
@@ -25,9 +25,9 @@ export function SchedulingRequests({ learnerId }) {
   });
   if (!learnerId) return null;
 
-  return (
+  const content = (
     <section className="my-2 space-y-2 rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-800">
-      <h4 className="font-semibold">Learner requests</h4>
+      {!collapsible && <h4 className="font-semibold">Learner requests</h4>}
       {history.isLoading && <p>Loading requests…</p>}
       {history.isError && <p role="alert">Could not load previous requests.</p>}
       <div className="max-h-36 space-y-2 overflow-auto">
@@ -50,5 +50,15 @@ export function SchedulingRequests({ learnerId }) {
       {save.isError && <p role="alert">Request could not be saved. Try again.</p>}
       <p role="status">{save.isSuccess ? 'Request saved. ' : ''}Saving a request leaves the schedule and confirmation unchanged.</p>
     </section>
+  );
+  if (!collapsible) return content;
+  return (
+    <details>
+      <summary className="cursor-pointer py-1 font-medium text-primary">
+        Learner requests{history.data && ' (' + history.data.length + ')'}
+        {history.isError && ' unavailable'}
+      </summary>
+      {content}
+    </details>
   );
 }

@@ -18,6 +18,7 @@ export function Pagination({
   totalPages,
   itemCount,
   onPageChange,
+  pageSizeControl,
   className,
 }) {
   if (totalItems <= 0) return null;
@@ -34,7 +35,8 @@ export function Pagination({
         className,
       )}
     >
-      <span className="tabular-nums text-muted-foreground">
+      {pageSizeControl}
+      <span className={cn('tabular-nums text-muted-foreground', pageSizeControl && 'sm:mr-auto sm:ml-2')}>
         Showing <strong className="text-foreground">{fromIdx}</strong>–
         <strong className="text-foreground">{toIdx}</strong> of{' '}
         <strong className="text-foreground">{totalItems.toLocaleString('en-IN')}</strong>

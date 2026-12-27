@@ -12,6 +12,7 @@ import com.firstgear.learner.dto.response.EnquiryDetailResponse;
 import com.firstgear.learner.dto.response.EnquirySummaryResponse;
 import com.firstgear.learner.dto.response.FollowUpResponse;
 import com.firstgear.learner.dto.response.LearnerDetailResponse;
+import com.firstgear.learner.dto.response.LearnerMatchResponse;
 import com.firstgear.learner.entity.EnquiryStatus;
 import com.firstgear.learner.service.EnquiryService;
 import com.firstgear.shared.dto.response.PageResponse;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -87,6 +89,12 @@ public class EnquiryController {
     public EnquiryDetailResponse cancelTrial(@PathVariable UUID id,
                                              @Valid @RequestBody(required = false) CancelTrialRequest request) {
         return enquiryService.cancelTrial(id, request);
+    }
+
+    @PostMapping("/{id}/learner-matches")
+    public List<LearnerMatchResponse> learnerMatches(@PathVariable UUID id,
+            @Valid @RequestBody(required = false) ConvertEnquiryRequest request) {
+        return enquiryService.learnerMatches(id, request);
     }
 
     @PostMapping("/{id}/convert")

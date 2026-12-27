@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, CheckCircle2, Copy, ExternalLink, FileCheck2, Send } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Copy, Send } from 'lucide-react';
 import { resolveApiUrl } from '@/config/env';
 import { queryKeys } from '@/lib/queryKeys';
 import { useToast } from '@/context/ToastContext';
@@ -10,7 +10,6 @@ import {
   DateTime,
   EmptyState,
   ErrorState,
-  FileField,
   LoadingSkeleton,
   Money,
   RecordForm,
@@ -21,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CheckboxField, Field, Input, Select } from '@/components/ui/field';
 import { staffApi } from '../api';
+import { LearnerDocuments } from '../components/LearnerDocuments';
 import { InfoItem, ReasonConfirmDialog, StatusBadge } from '../components/StaffShared';
 import { enumLabel, errorDescription } from '../utils';
 
@@ -40,13 +40,6 @@ export function LearnerDetailPage() {
 
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(null);
-
-  // Document upload / reject state
-  const [docOpen, setDocOpen] = useState(false);
-  const [docType, setDocType] = useState('ID_PROOF');
-  const [docLastFour, setDocLastFour] = useState('');
-  const [uploadedDoc, setUploadedDoc] = useState(null);
-  const [rejectDocId, setRejectDocId] = useState(null);
 
   // Enrolment state
   const [enrolOpen, setEnrolOpen] = useState(false);
@@ -70,12 +63,6 @@ export function LearnerDetailPage() {
     queryKey: queryKeys.learners.history(id),
     queryFn: ({ signal }) => staffApi.getLearnerHistory(id, signal),
     enabled: Boolean(id) && ['enrolments', 'licence', 'history'].includes(activeTab),
-  });
-
-  const docsQuery = useQuery({
-    queryKey: queryKeys.learners.documents(id),
-    queryFn: ({ signal }) => staffApi.listLearnerDocuments(id, signal),
-    enabled: Boolean(id) && activeTab === 'documents',
   });
 
   const coursesQuery = useQuery({
@@ -155,45 +142,6 @@ export function LearnerDetailPage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Update failed', description: errorDescription(err) }),
   });
 
-  const addDocMutation = useMutation({
-    mutationFn: () => {
-      if (!uploadedDoc) throw new Error('Please upload a file first.');
-      return staffApi.addLearnerDocument(id, {
-        docType,
-        idLastFour: docLastFour.trim() || null,
-        ...uploadedDoc,
-      });
-    },
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Document saved' });
-      setDocOpen(false);
-      setUploadedDoc(null);
-      setDocLastFour('');
-      invalidateAll();
-    },
-    onError: (err) => pushToast({ tone: 'error', title: 'Document save failed', description: errorDescription(err) }),
-  });
-
-  const verifyDocMutation = useMutation({
-    mutationFn: (docId) => staffApi.verifyDocument(docId),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Document verified' });
-      invalidateAll();
-    },
-    onError: (err) => pushToast({ tone: 'error', title: 'Verify failed', description: errorDescription(err) }),
-  });
-
-  const rejectDocMutation = useMutation({
-    mutationFn: ({ docId, reason }) =>
-      staffApi.rejectDocument(docId, reason),
-    onSuccess: () => {
-      pushToast({ tone: 'success', title: 'Document rejected' });
-      setRejectDocId(null);
-      invalidateAll();
-    },
-    onError: (err) => pushToast({ tone: 'error', title: 'Reject failed', description: errorDescription(err) }),
-  });
-
   const createEnrolMutation = useMutation({
     mutationFn: () =>
       staffApi.createEnrolment({
@@ -258,6 +206,19 @@ export function LearnerDetailPage() {
   const history = historyQuery.data;
   const activityItems = [];
   if (history) {
+    for (const enquiry of history.enquiries ?? []) {
+      activityItems.push({
+        id: `enquiry-${enquiry.id}`,
+        type: 'history',
+        title: (
+          <Link className="text-primary underline underline-offset-2" to={`/staff/enquiries/${enquiry.id}`}>
+            Enquiry {enquiry.enquiryNo}
+          </Link>
+        ),
+        body: enquiry.courseName || 'Converted to learner',
+        occurredAt: enquiry.convertedAt,
+      });
+    }
     for (const log of history.stageLogs) {
       activityItems.push({
         id: `log-${log.id}`,
@@ -434,62 +395,7 @@ export function LearnerDetailPage() {
           )
         )}
 
-        {activeTab === 'documents' && (
-          <div className="space-y-3">
-            <div className="flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setDocOpen(true)}>
-                <FileCheck2 className="h-3.5 w-3.5" /> Upload Document
-              </Button>
-            </div>
-            {docsQuery.isLoading ? (
-              <LoadingSkeleton rows={3} />
-            ) : docsQuery.isError ? (
-              <ErrorState error={docsQuery.error} onRetry={() => void docsQuery.refetch()} />
-            ) : !docsQuery.data?.length ? (
-              <EmptyState title="No documents uploaded" description="Upload ID, address proof, age proof, and photo to complete verification." />
-            ) : (
-              <div className="divide-y divide-slate-200 rounded-md border border-slate-200">
-                {docsQuery.data.map((doc) => (
-                  <div key={doc.id} className="flex flex-col gap-2 p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-black">
-                        {enumLabel(doc.docType)}
-                        {doc.idLastFour ? ` · •••• ${doc.idLastFour}` : ''}
-                      </p>
-                      <p className="truncate text-slate-700">{doc.fileName}</p>
-                      {doc.rejectReason && <p className="text-rose-700">Rejected: {doc.rejectReason}</p>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge status={doc.status} />
-                      {doc.downloadUrl && (
-                        <Button asChild variant="secondary" size="sm">
-                          <a href={resolveApiUrl(doc.downloadUrl, 'school')} target="_blank" rel="noopener noreferrer">
-                            <ExternalLink className="h-3.5 w-3.5" /> Preview
-                          </a>
-                        </Button>
-                      )}
-                      {doc.status !== 'VERIFIED' && (
-                        <Button
-                          variant="success"
-                          size="sm"
-                          loading={verifyDocMutation.isPending}
-                          onClick={() => verifyDocMutation.mutate(doc.id)}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Verify
-                        </Button>
-                      )}
-                      {doc.status !== 'REJECTED' && (
-                        <Button variant="danger" size="sm" onClick={() => setRejectDocId(doc.id)}>
-                          Reject
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {activeTab === 'documents' && <LearnerDocuments key={id} learnerId={id} />}
 
         {activeTab === 'enrolments' && (
           <div className="space-y-3">
@@ -715,50 +621,6 @@ export function LearnerDetailPage() {
           <ActivityPanel title="Learner History" items={activityItems} emptyText="No history events recorded yet." />
         )}
       </RecordForm>
-
-      {/* Upload Document Dialog */}
-      <Dialog open={docOpen} onOpenChange={setDocOpen}>
-        <DialogContent title="Upload Learner Document" size="sm">
-          <div className="space-y-3">
-            <Field label="Document Type" required>
-              <Select value={docType} onChange={(e) => setDocType(e.target.value)}>
-                {(['ID_PROOF', 'ADDRESS_PROOF', 'AGE_PROOF', 'PHOTO', 'LEARNER_LICENCE', 'DRIVING_LICENCE', 'OTHER']).map((t) => (
-                  <option key={t} value={t}>{enumLabel(t)}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Last 4 digits of ID (optional)" hint="Never store full ID numbers.">
-              <Input maxLength={4} value={docLastFour} onChange={(e) => setDocLastFour(e.target.value)} />
-            </Field>
-            <FileField
-              label="Document File"
-              category="learner-docs"
-              required
-              existingFileName={uploadedDoc?.fileName}
-              onUploaded={({ filePath, fileName, mimeType }) =>
-                setUploadedDoc({ filePath, fileName, mimeType })
-              }
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setDocOpen(false)}>Cancel</Button>
-              <Button variant="primary" disabled={!uploadedDoc} loading={addDocMutation.isPending} onClick={() => addDocMutation.mutate()}>
-                Save Document
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <ReasonConfirmDialog
-        open={Boolean(rejectDocId)}
-        onOpenChange={(o) => !o && setRejectDocId(null)}
-        title="Reject Document?"
-        description="Provide a clear reason so the learner can upload a replacement."
-        reasonLabel="Rejection reason"
-        confirmLabel="Reject Document"
-        loading={rejectDocMutation.isPending}
-        onConfirm={(reason) => { if (rejectDocId) rejectDocMutation.mutate({ docId: rejectDocId, reason }); }}
-      />
 
       {/* New Enrolment Dialog */}
       <Dialog open={enrolOpen} onOpenChange={setEnrolOpen}>

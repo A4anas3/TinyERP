@@ -237,6 +237,7 @@ export function InstructorsPage() {
           {canViewRates && (
             <Link
               to={`/owner/rates?instructorId=${encodeURIComponent(r.id)}`}
+              state={{ returnSearch: list.searchParams.toString() }}
               onClick={(e) => e.stopPropagation()}
               className="text-xs font-semibold text-indigo-700 hover:underline"
             >
@@ -358,7 +359,7 @@ export function InstructorsPage() {
                 <div className="flex flex-wrap gap-2">
                   {canViewRates && (
                     <Button asChild size="sm" variant="secondary">
-                      <Link to={`/owner/rates?instructorId=${encodeURIComponent(detail.id)}`}>
+                      <Link to={`/owner/rates?instructorId=${encodeURIComponent(detail.id)}`} state={{ returnSearch: list.searchParams.toString() }}>
                         <Wallet className="h-3.5 w-3.5" /> Manage Rates
                       </Link>
                     </Button>

@@ -19,6 +19,23 @@ public interface LearnerRepository extends JpaRepository<Learner, UUID> {
 
     Optional<Learner> findByEmailIgnoreCase(String email);
 
+    @Query(value = """
+            SELECT l.* FROM learner.learner l
+            WHERE learner.phone_key(l.phone) = learner.phone_key(:phone)
+               OR lower(l.email) = :email
+            ORDER BY (lower(l.email) = :email) DESC NULLS LAST, l.created_at, l.id
+            """, nativeQuery = true)
+    List<Learner> findConversionMatches(@Param("phone") String phone, @Param("email") String email);
+
+    // Serialise conversions across separate enquiries even when no matching learner exists yet.
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtext('learner.phone'), hashtext(learner.phone_key(:phone)))",
+            nativeQuery = true)
+    int lockConversionPhone(@Param("phone") String phone);
+
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtext('learner.email'), hashtext(:email))",
+            nativeQuery = true)
+    int lockConversionEmail(@Param("email") String email);
+
     List<Learner> findByParentEmailIgnoreCaseOrderByFullNameAsc(String parentEmail);
 
     @Query("""

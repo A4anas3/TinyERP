@@ -15,7 +15,6 @@ import { queryKeys } from '@/lib/queryKeys';
 import { AppError } from '@/types/api';
 import { ownerApi } from '../api';
 import { OwnerGuard } from '../components/OwnerGuard';
-import { OwnerSubNav } from '../components/OwnerSubNav';
 import { PageSizeBar } from '../components/PageSizeBar';
 import { useDebounce } from '../hooks/useDebounce';
 
@@ -189,8 +188,6 @@ function CoursesContent() {
 
   return (
     <div className="space-y-3">
-      <OwnerSubNav />
-
       <ModuleHeader
         title="Course Administration"
         subtitle="Manage prices, inclusions, minimum age, and active status. Historic invoice prices are always preserved."

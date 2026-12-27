@@ -262,6 +262,8 @@ public class MockTestService {
     @Transactional(readOnly = true)
     public PageResponse<ReadinessResponse> listReadiness(ProgressVehicleType vehicleType,
                                                          Boolean ready,
+                                                         Boolean attempted,
+                                                         String q,
                                                          Pageable pageable) {
         Pageable safe = ProgressSupport.sanitizePageable(pageable, ALLOWED_READINESS_SORTS, DEFAULT_READINESS_SORT);
         Specification<Readiness> spec = (root, query, cb) -> {
@@ -272,8 +274,12 @@ public class MockTestService {
             if (ready != null) {
                 predicates.add(cb.equal(root.get("mockReady"), ready));
             }
+            if (attempted != null) {
+                predicates.add(attempted ? cb.gt(root.get("testsTaken"), 0) : cb.equal(root.get("testsTaken"), 0));
+            }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+        spec = spec.and(ProgressSupport.textSearch(q, "learnerName", "learnerPhone"));
         Page<ReadinessResponse> page = readinessRepository.findAll(spec, safe)
                 .map(ProgressService::toReadinessResponse);
         return PageResponse.from(page);

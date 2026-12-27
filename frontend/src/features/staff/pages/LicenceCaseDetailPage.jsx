@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, ReceiptIndianRupee } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, FolderOpen, ReceiptIndianRupee } from 'lucide-react';
 import { queryKeys } from '@/lib/queryKeys';
 import { todayIst } from '@/lib/datetime';
 import { generateRequestKey } from '@/lib/requestKey';
@@ -19,8 +19,10 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/field';
 import { staffApi } from '../api';
+import { BookRtoTestForm } from '../components/BookRtoTestForm';
+import { LearnerDocuments } from '../components/LearnerDocuments';
 import { InfoItem, StatusBadge } from '../components/StaffShared';
-import { datetimeLocalToIstIso, enumLabel, errorDescription } from '../utils';
+import { documentLabel, enumLabel, errorDescription } from '../utils';
 
 const STAGES = [
   { key: 'DOCS_PENDING', label: 'Docs Pending' },
@@ -43,12 +45,9 @@ export function LicenceCaseDetailPage() {
 
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(null);
+  const [docsOpen, setDocsOpen] = useState(false);
 
   const [testOpen, setTestOpen] = useState(false);
-  const [testType, setTestType] = useState('LEARNER_LICENCE');
-  const [slotAt, setSlotAt] = useState('');
-  const [rtoOffice, setRtoOffice] = useState('MH-12 Pune');
-  const [bookingRef, setBookingRef] = useState('');
 
   const [feeOpen, setFeeOpen] = useState(false);
   const [feeKey, setFeeKey] = useState(() => generateRequestKey('govfee'));
@@ -105,13 +104,7 @@ export function LicenceCaseDetailPage() {
   });
 
   const bookTestMutation = useMutation({
-    mutationFn: () =>
-      staffApi.bookRtoTest(id, {
-        testType,
-        slotAt: datetimeLocalToIstIso(slotAt),
-        rtoOffice: rtoOffice.trim() || null,
-        bookingRef: bookingRef.trim() || null,
-      }),
+    mutationFn: (body) => staffApi.bookRtoTest(id, body),
     onSuccess: (res) => {
       pushToast({
         tone: res.warning ? 'warning' : 'success',
@@ -121,7 +114,11 @@ export function LicenceCaseDetailPage() {
       setTestOpen(false);
       refresh();
     },
-    onError: (err) => pushToast({ tone: 'error', title: 'Booking failed', description: errorDescription(err) }),
+    onError: (err) => {
+      if (['TEST_TOO_EARLY', 'LL_EXPIRED_FOR_TEST', 'INVALID_STAGE_FOR_TEST'].includes(err.code)) {
+        void caseQuery.refetch();
+      }
+    },
   });
 
   const addFeeMutation = useMutation({
@@ -150,7 +147,7 @@ export function LicenceCaseDetailPage() {
   return (
     <div className="space-y-3">
       <Link to="/staff/licence" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
-        <ArrowLeft className="h-3.5 w-3.5" /> Back to licence board
+        <ArrowLeft className="h-3.5 w-3.5" /> Back to licence cases
       </Link>
 
       <RecordForm
@@ -183,17 +180,33 @@ export function LicenceCaseDetailPage() {
         headerActions={
           <>
             <Button asChild size="sm" variant="secondary"><Link to={`/staff/learners/${lc.learnerId}`}>Open Learner</Link></Button>
-            <Button size="sm" variant="primary" onClick={() => setTestOpen(true)}><CalendarPlus className="h-3.5 w-3.5" /> Book RTO Test</Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-expanded={docsOpen}
+              aria-controls="licence-documents"
+              className="aria-expanded:border-primary aria-expanded:bg-accent aria-expanded:text-primary"
+              onClick={() => setDocsOpen(open => !open)}
+            >
+              <FolderOpen aria-hidden="true" /> Docs
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => { bookTestMutation.reset(); setTestOpen(true); }}><CalendarPlus className="h-3.5 w-3.5" /> Book RTO Test</Button>
             <Button size="sm" variant="secondary" onClick={() => { setFeeKey(generateRequestKey('govfee')); setFeeOpen(true); }}><ReceiptIndianRupee className="h-3.5 w-3.5" /> Add Gov Fee</Button>
           </>
         }
       >
         <div className="space-y-5">
-          {lc.missingDocuments.length > 0 && (
+          {lc.missingDocuments?.length > 0 && (
             <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-              Missing verified documents: <strong>{lc.missingDocuments.join(', ')}</strong>
+              Awaiting verification · <strong>{lc.missingDocuments.map(documentLabel).join(', ')}</strong>
             </div>
           )}
+
+          <div id="licence-documents" hidden={!docsOpen}>
+            {docsOpen && (
+              <LearnerDocuments key={lc.learnerId} learnerId={lc.learnerId} missingDocuments={lc.missingDocuments ?? []} />
+            )}
+          </div>
 
           {isEditing && draft ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -217,7 +230,7 @@ export function LicenceCaseDetailPage() {
               <InfoItem label="Mock Readiness"><Badge tone={lc.mockReady ? 'success' : 'warning'}>{lc.mockReady ? 'Ready' : 'Not Ready'}</Badge></InfoItem>
               <InfoItem label="LL Number">{lc.llNumber || '—'}</InfoItem>
               <InfoItem label="LL Issued"><DateTime value={lc.llIssuedOn} mode="dateOnly" /></InfoItem>
-              <InfoItem label="DL Eligible (30d wait)"><DateTime value={lc.dlEligibleOn} mode="dateOnly" /></InfoItem>
+              <InfoItem label="DL Eligible"><DateTime value={lc.dlEligibleOn} mode="dateOnly" /></InfoItem>
               <InfoItem label="LL Expires (6m)"><DateTime value={lc.llExpiresOn} mode="dateOnly" /></InfoItem>
               <InfoItem label="Test Car">{lc.testVehicleCode || 'Not reserved'}</InfoItem>
               <InfoItem label="DL Number">{lc.dlNumber || '—'}</InfoItem>
@@ -243,15 +256,9 @@ export function LicenceCaseDetailPage() {
         </div>
       </RecordForm>
 
-      <Dialog open={testOpen} onOpenChange={setTestOpen}>
+      <Dialog open={testOpen} onOpenChange={(open) => { if (!bookTestMutation.isPending) setTestOpen(open); }}>
         <DialogContent title="Book RTO Test" size="sm">
-          <div className="space-y-3">
-            <Field label="Test Type"><Select value={testType} onChange={(e) => setTestType(e.target.value)}><option value="LEARNER_LICENCE">Learner Licence</option><option value="DRIVING">Driving Test</option></Select></Field>
-            <Field label="Slot (IST)" required><Input type="datetime-local" value={slotAt} onChange={(e) => setSlotAt(e.target.value)} /></Field>
-            <Field label="RTO Office"><Input value={rtoOffice} onChange={(e) => setRtoOffice(e.target.value)} /></Field>
-            <Field label="Booking Ref"><Input value={bookingRef} onChange={(e) => setBookingRef(e.target.value)} /></Field>
-            <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setTestOpen(false)}>Cancel</Button><Button variant="primary" disabled={!slotAt} loading={bookTestMutation.isPending} onClick={() => bookTestMutation.mutate()}>Book Test</Button></div>
-          </div>
+          <BookRtoTestForm licenceCase={lc} booking={bookTestMutation} onCancel={() => setTestOpen(false)} />
         </DialogContent>
       </Dialog>
 
